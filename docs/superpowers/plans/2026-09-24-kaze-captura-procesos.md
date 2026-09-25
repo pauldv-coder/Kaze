@@ -1926,7 +1926,10 @@ export async function enviarARevision(db: DB, admin: DB, a: { procesoId: string;
   const errores = revisarDiagrama(vista, mv, generarBPMN(vista, mv, {})).errores.length
   const { bloqueos } = reglasEnvio(p.documento, m, a.seleccion, errores)
   if (bloqueos.length) return { ok: false as const, bloqueos }
-  const svg = a.svg ? sanearSvg(a.svg) : null
+  // Decisión 2026-09-25: un SVG que no se puede sanear es un error visible para el analista, no un
+  // envío silencioso sin diagrama. (sanearSvg es lista blanca + escáner lineal desde 91bd098/348a385.)
+  let svg: string | null = null
+  try { svg = a.svg ? sanearSvg(a.svg) : null } catch { return { ok: false as const, error: 'diagrama' } }
   const personas = personasDeSeleccion(p.documento, p.prefijo, a.seleccion).map(x => ({ ...x, codigo_hash: hashCodigo(x.codigo) }))
   const { data, error } = await admin.rpc('aprobacion_enviar', { p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev,
     p_con_vobo: a.seleccion.conVobo, p_token: nuevoToken(), p_fotografia: armarFotografia(p.documento, a.version, numero) as never,
