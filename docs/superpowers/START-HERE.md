@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-09-24**.
+> Léeme primero al retomar. Última actualización: **2026-09-25**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -34,6 +34,56 @@
 
 `npm run e2e` (Playwright) necesita el stack local levantado y seedeado (`npx supabase status`), y
 `.env.local` con `KAZE_URL` y `KAZE_APROBAR_SECRETO`.
+
+## En brainstorming: Editor A3 (otra línea de trabajo, en paralelo a Captura)
+
+**Hay dos líneas de trabajo vivas sobre el mismo `main`:** Captura de procesos (sección de arriba,
+con su propia sesión y su propio prompt más abajo) y el **Editor A3** (esta sección). Usa el prompt
+que toque.
+
+El Editor A3 es la pantalla que se abre al hacer clic en un proyecto de `/proyectos` y que llena
+`a3_content`. **No existe todavía**: hoy la app en producción es solo la portada (lista + `/admin`).
+El usuario lo priorizó el 2026-09-25.
+
+**Estado:** a mitad de `superpowers:brainstorming`. **6 decisiones tomadas + enfoque A** (una ruta por
+paso, `/proyectos/A3-014/4`). La **Sección 1 de 4** del diseño está presentada y **pendiente de
+aprobación**. Todo el detalle —decisiones, hechos verificados, borrador de las Secciones 2–4 y reglas
+de coordinación con Captura— está en:
+
+**`docs/superpowers/specs/2026-09-25-kaze-editor-a3-brainstorming.md`** (notas de trabajo, no es el spec).
+
+Dos hechos que cambian el diseño y no hay que redescubrir: **`a3_content` está vacío (`{}`) en los
+tres proyectos de producción** (el seed nunca cargó el contenido del prototipo), y **las tablas
+`kpis`, `actions` y `business_cases` sí tienen datos** de A3-014 y A3-012.
+
+### Prompt para retomar el Editor A3 (copiar y pegar)
+
+```
+Retoma el proyecto Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md,
+AGENTS.md y docs/superpowers/specs/2026-09-25-kaze-editor-a3-brainstorming.md, y verifica
+git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
+
+ALCANCE DE ESTA SESIÓN: el Editor A3 (la pantalla que se abre al hacer clic en un proyecto
+de /proyectos y que llena a3_content). Estamos a mitad de superpowers:brainstorming: hay 6
+decisiones tomadas y el enfoque A elegido (una ruta por paso, /proyectos/A3-014/4), todo en
+el archivo de notas. La Sección 1 de 4 del diseño se presentó y está PENDIENTE de mi
+aprobación. Retoma el skill desde ahí: vuelve a presentarme la Sección 1 (y confírmame el
+vínculo propuesto con Captura en el paso 2), luego las Secciones 2-4 una a una, escribe el
+spec en docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md y, aprobado, pasa a
+superpowers:writing-plans. No escribas código antes de que apruebe el diseño.
+
+Si te sirve para las preguntas, ábreme el prototipo en el panel del navegador:
+file:///C:/Users/pauld/dev/cota/reference/prototype/Cota%20-%20Editor%20A3%20v2.dc.html
+
+OJO: Captura de procesos lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
+lib/captura, app/(app)/procesos, reference/captura ni su plan/spec; haz git add por nombre
+de archivo (nunca -A ni .); no reescribas su sección ni su prompt en START-HERE; y no hagas
+push sin preguntarme (push = deploy y arrastra también sus commits).
+
+No introduzcas contraseñas ni pegues claves en servicios externos: eso lo hago yo. A los
+subagentes, TODO en primer plano (nunca run_in_background). En bash usa rutas /c/Users/...,
+no C:\Users\...
+```
 
 ## ✅ Estado a 2026-09-25: SSO FUNCIONANDO en las TRES apps
 
@@ -223,11 +273,11 @@ Escaneo reutilizable (solo reporta si aparece; nunca imprime el valor):
 U="https://<deployment>.vercel.app"; T=$(mktemp -d); curl -s "$U/login" -o "$T/p.html"; grep -oE '/_next/static/[^"'"'"' ]+\.js' "$T/p.html" | sort -u | while read -r c; do curl -s "$U$c" | grep -q "sb_secret_" && echo "!! sb_secret_ en $c"; done; grep -q sb_secret_ "$T/p.html" && echo "!! en el HTML"; echo "escaneo terminado"; rm -rf "$T"
 ```
 
-## Plan de migración a esquema `kaze` + SSO — en pausa en la T11
+## Plan de migración a esquema `kaze` + SSO — ✅ cerrado (2026-09-25)
 
-**En pausa en la T11**: `73cd257` (cookie de apex) está en `main` **sin push**; no hacer push sin
-coordinar con el usuario, corta las sesiones de las 3 apps (HUB, CMS, Kaze). Se retoma después del
-plan de Captura de procesos (arriba).
+**Cerrado.** Las 14 tareas hechas y desplegadas, con el SSO verificado en las tres apps (ver "Estado a
+2026-09-25" arriba). Solo queda sin hacer el **Step 2 de la T12** (no-miembro en producción), que
+necesita una cuenta desechable: está en "Pendientes conocidos".
 
 **Plan:** `docs/superpowers/plans/2026-09-20-kaze-migracion-esquema-sso.md` (14 tareas, 5 fases).
 **Spec:** `docs/superpowers/specs/2026-09-20-kaze-migracion-esquema-sso-design.md` (aprobado).
@@ -293,10 +343,14 @@ A3-030), **3 clientes**, **1 perfil** (`info@ventosolutions.ca`, rol `admin`), *
 
 ## Siguiente después de la migración
 
-El diagramador BPMN ya no es lo siguiente: el spec `docs/superpowers/specs/2026-07-26-kaze-diagramador-bpmn-design.md`
-queda **reemplazado** por `docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md` — el
-módulo de Captura de procesos (ficha + procedimiento Word + diagrama BPMN, ver sección de arriba) es
-el que se está ejecutando ahora. El SSO (T11–T14 del plan de migración) queda para después de Captura.
+La migración y el SSO están **cerrados**. Lo que sigue, en paralelo y en sesiones distintas:
+
+- **Captura de procesos**: en ejecución (ver la primera sección). Reemplazó al diagramador BPMN: el
+  spec `docs/superpowers/specs/2026-07-26-kaze-diagramador-bpmn-design.md` queda **sustituido** por
+  `docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md`.
+- **Editor A3**: en brainstorming (ver "En brainstorming: Editor A3").
+
+Después, el orden previsto sigue siendo: Casos de negocio → Indicadores → Kanban → Vista de Cliente.
 
 ## Prompt para retomar (copiar y pegar en la siguiente sesión)
 
