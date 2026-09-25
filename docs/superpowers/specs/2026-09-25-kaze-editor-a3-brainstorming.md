@@ -1,9 +1,9 @@
 # Editor A3 — notas de brainstorming (EN CURSO, no es el spec aprobado)
 
 > **Estado a 2026-09-25:** brainstorming a medias con `superpowers:brainstorming`. Hay **6 decisiones
-> tomadas y el enfoque elegido**. La **Sección 1 de 4** del diseño se presentó y está **pendiente de
-> aprobación**. Faltan las Secciones 2–4, escribir el spec, su auto-revisión, la revisión del usuario y
-> después `superpowers:writing-plans`.
+> tomadas y el enfoque elegido**. La **Sección 1 de 4 está APROBADA** (con correcciones sobre los pasos
+> 5–7, ver esa sección). Faltan las Secciones 2–4, escribir el spec, su auto-revisión, la revisión del
+> usuario y después `superpowers:writing-plans`.
 >
 > Cuando el diseño esté aprobado, el spec va a `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md`.
 > Este archivo es la memoria de trabajo del brainstorming; no lo trates como spec.
@@ -115,7 +115,32 @@ en conciliaciones»):
 `@playwright/test` (lo añadió Captura) y `bpmn-js`. **Criterio: cero dependencias nuevas** — diagramas
 con SVG a mano como el prototipo, validación con normalizadores escritos a mano como hace Captura.
 
-## Sección 1 de 4 — presentada, PENDIENTE DE APROBACIÓN
+## Sección 1 de 4 — ✅ APROBADA (2026-09-25, segunda sesión) con estas correcciones
+
+Al retomar se leyó el código del prototipo v2 y **las notas tenían mal los pasos 5–7** (venían del spec
+de Fundación, no del prototipo). Lo aprobado es esto, y **manda sobre el borrador de abajo**:
+
+- **Lo que pasa al plan es la CONTRAMEDIDA, no la propuesta.** Cada propuesta (P1, T1, M1…) lleva
+  `cm` (C1–C5) y varias convergen en una (P1 y M1 → C1). El paso 6 muestra una fila por contramedida
+  con ≥1 propuesta «Al plan»; cada fila tiene `resp`, `inicio`, `fin`, `peso`, `iniciada` y
+  **actividades** (`subs`: nombre, resp, inicio, fin, peso; suman 100 %). La decisión 5 sigue, con esa
+  unidad: marcar la primera propuesta de C1 crea la acción C1; desmarcar la última la retira con guardia.
+- **Paso 6 tiene «Control de cambios»**: cambiar la fecha de cierre (acción o actividad) pide motivo y
+  quién autorizó, y queda registrado.
+- **La «bitácora» del paso 7 son reuniones con compromisos** (`reuniones[{fecha, tema, notas,
+  compromisos[{texto, resp, hecho}]}]`).
+- Esquema aprobado: `actions` + `inicio`, `peso`, `contramedida` con `unique (project_id,
+  contramedida)` (las acciones existentes quedan con `contramedida` nula: en el Kanban, fuera del
+  Gantt); tablas nuevas `actividades` (responsable = texto libre), `cambios_plan` (solo inserción),
+  `reuniones` + `compromisos`, y **`a3_pasos(project_id, paso 1–7, estado, rev, updated_by)`** en
+  vez de meter estado y `rev` en `a3_content` (fila ausente = `todo`, rev 0; `avance_pasos` = nº de
+  `done`). Todo con RLS `es_miembro()` y GRANTs explícitos.
+- **Vínculo con Captura aprobado**: tarjeta de solo lectura «Procesos vinculados» en el paso 2
+  (nombre, código, enlace a `/procesos/[id]`); el A3 conserva sus flujos simples; nada se sincroniza.
+  Es **la última tarea del plan** y solo se hace si la migración de `kaze.procesos` ya está en `main`
+  (sin detección en tiempo de ejecución).
+
+Lo que se había presentado la primera vez (histórico):
 
 **Rutas**
 
