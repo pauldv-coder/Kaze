@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { sanearSvg, MAX_SVG, MAX_PROFUNDIDAD } from '@/lib/captura/svg'
+import { sanearSvg, MAX_SVG, MAX_PROFUNDIDAD, MAX_ATRIBUTOS } from '@/lib/captura/svg'
 
 const NS = 'xmlns="http://www.w3.org/2000/svg"'
 const envolver = (cuerpo: string): string => `<svg ${NS}>${cuerpo}</svg>`
@@ -216,9 +216,10 @@ describe('sanearSvg: vectores de la revisión', () => {
   })
 
   it('atributos de presentación con url( externo, entidades, javascript: o @ se quitan', () => {
-    const s = sanearSvg(envolver('<rect fill="url(https://mal.co/a)" stroke="u&#x72;l(//mal.co)" ' +
+    // <path> y no <rect>: marker-end solo se admite en path/line/polyline/polygon (ver abajo).
+    const s = sanearSvg(envolver('<path fill="url(https://mal.co/a)" stroke="u&#x72;l(//mal.co)" ' +
       'class="&#106;avascript:x" id="a@b" font-family="x&y" opacity="data:,1" marker-end="url(#m)" x="1"/>'))
-    expect(s).toBe(envolver('<rect marker-end="url(#m)" x="1"/>'))
+    expect(s).toBe(envolver('<path marker-end="url(#m)" x="1"/>'))
   })
 
   it(`conserva url(#id), url('#id') y url("#id") en atributos y en style`, () => {
@@ -295,6 +296,153 @@ describe('sanearSvg: vectores de la revisión', () => {
   })
 })
 
+/** PoC de la revisión: `<marker>` encadenados. marker-start/marker-end son propiedades HEREDADAS:
+ *  si el propio `<marker>` m(k) o un ancestro suyo las lleva apuntando a m(k-1), cada trazo del
+ *  contenido de m(k) pinta m(k-1), que pinta B trazos que pintan m(k-2)… (×B por nivel). `via` es
+ *  por dónde llega la herencia. Devuelve el SVG sucio y lo que tiene que salir. */
+type Via = 'atributo en <marker>' | 'style en <marker>' | 'atributo y style en <marker>' | 'ancestro <g>' | 'ancestro <svg> anidado'
+const TRAZO = '<path d="M2 2L18 18"/>'
+const GEOMETRIA_MARCADOR = 'viewBox="0 0 20 20" refX="10" refY="10" markerWidth="20" markerHeight="20" orient="auto"'
+
+function markersEncadenados(L: number, B: number, via: Via): { sucio: string; limpio: string } {
+  const sucio: string[] = []
+  const limpio: string[] = []
+  for (let k = 0; k <= L; k++) {
+    const ref = `url(#m${k - 1})`
+    const marcador = (extra: string): string => `<marker id="m${k}"${extra} ${GEOMETRIA_MARCADOR}>${TRAZO.repeat(B)}</marker>`
+    switch (via) {
+      case 'atributo en <marker>':
+        sucio.push(marcador(` marker-start="${ref}" marker-end="${ref}"`))
+        limpio.push(marcador(''))
+        break
+      case 'style en <marker>':
+        sucio.push(marcador(` style="marker-start: ${ref}; marker-end: ${ref}; fill: none;"`))
+        limpio.push(marcador(' style="fill: none;"'))
+        break
+      case 'atributo y style en <marker>':
+        sucio.push(marcador(` marker-start="${ref}" style="marker-end: ${ref};"`))
+        limpio.push(marcador(''))
+        break
+      case 'ancestro <g>':
+        sucio.push(`<g marker-start="${ref}" marker-end="${ref}"><defs>${marcador('')}</defs></g>`)
+        limpio.push(`<g><defs>${marcador('')}</defs></g>`)
+        break
+      case 'ancestro <svg> anidado':
+        sucio.push(`<svg marker-start="${ref}" style="marker-end: ${ref};"><defs>${marcador('')}</defs></svg>`)
+        limpio.push(`<svg><defs>${marcador('')}</defs></svg>`)
+        break
+    }
+  }
+  const envolverDefs = (partes: string[]): string => (via.endsWith('<marker>') ? `<defs>${partes.join('')}</defs>` : partes.join(''))
+  const final = `<path d="M0 0L200 200" marker-end="url(#m${L})"/>`
+  return { sucio: envolver(envolverDefs(sucio) + final), limpio: envolver(envolverDefs(limpio) + final) }
+}
+
+describe('sanearSvg: markers encadenados (DoS de renderizado)', () => {
+  const VIAS: Via[] = ['atributo en <marker>', 'style en <marker>', 'atributo y style en <marker>', 'ancestro <g>', 'ancestro <svg> anidado']
+
+  it.each(VIAS)('PoC L=8, B=10 por %s: ningún marker-* sobrevive salvo el del trazo final', (via) => {
+    const { sucio, limpio } = markersEncadenados(8, 10, via)
+    expect(contar(sucio, /marker-(?:start|end)/g)).toBeGreaterThan(9)
+    const s = sanearSvg(sucio)
+    expect(s).toBe(limpio)
+    expect(contar(s, /marker-(?:start|end)/g)).toBe(1)
+    expect(contar(s, /<marker\b/g)).toBe(9)
+  })
+
+  it('el <svg> raíz tampoco puede llevar marker-* (lo heredaría todo el documento)', () => {
+    const svg = `<svg ${NS} marker-start="url(#m)" style="marker-end: url(#m); fill: none;">` +
+      `<defs><marker id="m">${TRAZO}</marker></defs></svg>`
+    expect(sanearSvg(svg)).toBe(`<svg ${NS} style="fill: none;"><defs><marker id="m">${TRAZO}</marker></defs></svg>`)
+  })
+
+  it.each(['g', 'defs', 'rect', 'circle', 'ellipse', 'text', 'svg', 'title', 'desc'])(
+    'marker-* (atributo y style) se quita de <%s>', (el) => {
+      const svg = envolver(`<${el} marker-start="url(#m)" marker-end="url(#m)" ` +
+        'style="marker-start: url(#m); marker-end: url(#m); marker: url(#m); fill: red;"/>')
+      expect(sanearSvg(svg)).toBe(envolver(`<${el} style="fill: red;"/>`))
+    })
+
+  it.each(['path', 'line', 'polyline', 'polygon'])('marker-* se conserva en <%s> fuera de un <marker>', (el) => {
+    const svg = envolver(`<${el} marker-start="url(#m)" style="marker-end: url('#m'); fill: red;"/>`)
+    expect(sanearSvg(svg)).toBe(svg)
+  })
+
+  it('<marker> solo como hijo de <defs>: fuera (raíz, <g>, otro <marker>) se va con su subárbol', () => {
+    const svg = envolver('<marker id="a"><path d="M0 0"/></marker>' +
+      '<g><marker id="b"><path d="M0 0"/></marker><rect width="1"/></g>' +
+      '<defs><g><marker id="c"/></g></defs>' +
+      '<defs><marker id="d"><defs><marker id="e"><path d="M1 1"/></marker></defs><path d="M0 0"/></marker></defs>' +
+      '<path d="M0 0" marker-end="url(#d)"/>')
+    expect(sanearSvg(svg)).toBe(envolver('<g><rect width="1"/></g>' +
+      '<defs><g></g></defs>' +
+      '<defs><marker id="d"><defs></defs><path d="M0 0"/></marker></defs>' +
+      '<path d="M0 0" marker-end="url(#d)"/>'))
+  })
+
+  it('las formas solo tienen hijos <title>/<desc>, y estos solo texto: un <marker> dentro de un <path> heredaría su marker-*', () => {
+    const svg = envolver('<path d="M0 0" marker-end="url(#m)"><marker id="m">' + TRAZO + '</marker></path>' +
+      '<path d="M0 0" marker-start="url(#n)"><title>Tarea</title><defs><marker id="n">' + TRAZO + '</marker></defs>' +
+      '<desc>d</desc><g><rect/></g><text>x</text></path>' +
+      '<path d="M0 0" marker-end="url(#o)"><title>t<defs><marker id="o">' + TRAZO + '</marker></defs></title></path>' +
+      '<rect width="1"><circle r="1"/>hola</rect><line x1="0"><polyline/></line><polygon><svg/></polygon>')
+    expect(sanearSvg(svg)).toBe(envolver('<path d="M0 0" marker-end="url(#m)"></path>' +
+      '<path d="M0 0" marker-start="url(#n)"><title>Tarea</title><desc>d</desc></path>' +
+      '<path d="M0 0" marker-end="url(#o)"><title>t</title></path>' +
+      '<rect width="1">hola</rect><line x1="0"></line><polygon></polygon>'))
+  })
+})
+
+describe('sanearSvg: tope de atributos y valores de id/class', () => {
+  const conAtributos = (el: string, n: number): string =>
+    envolver(`<${el}` + Array.from({ length: n }, (_, k) => ` a${k}="1"`).join('') + '/>')
+
+  it(`hasta ${MAX_ATRIBUTOS} atributos por elemento pasan; uno más lanza (también en un elemento descartado)`, () => {
+    expect(MAX_ATRIBUTOS).toBe(64)
+    expect(sanearSvg(conAtributos('rect', MAX_ATRIBUTOS))).toBe(envolver('<rect/>'))
+    expect(() => sanearSvg(conAtributos('rect', MAX_ATRIBUTOS + 1))).toThrow(/atributos/)
+    expect(() => sanearSvg(conAtributos('script', MAX_ATRIBUTOS + 1))).toThrow(/atributos/)
+    expect(() => sanearSvg(envolver('<g><script><b' + ' a'.repeat(MAX_ATRIBUTOS + 1) + '/></script></g>'))).toThrow(/atributos/)
+    expect(() => sanearSvg('<svg' + ' a'.repeat(MAX_ATRIBUTOS + 1) + '></svg>')).toThrow(/atributos/)
+  })
+
+  it('el caso de la revisión (1 M de atributos sin valor en una etiqueta) lanza sin recorrerlos todos', () => {
+    const svg = '<svg><rect' + ' a'.repeat(1e6) + '/></svg>'
+    const t0 = performance.now()
+    expect(() => sanearSvg(svg)).toThrow(/atributos/)
+    expect(performance.now() - t0).toBeLessThan(100)
+  })
+
+  it.each([
+    ['marker-2bncus634ggy0wbeztq0ufdtl'], ['g.1:x-y_Z'], ['a'.repeat(128)],
+  ])('id válido se conserva: %s', (id) => {
+    expect(sanearSvg(envolver(`<rect id="${id}" x="1"/>`))).toBe(envolver(`<rect id="${id}" x="1"/>`))
+  })
+
+  it.each([
+    ['vacío', ''], ['con espacio', 'a b'], ['con tab (entidad)', 'a&#9;b'], ['con tilde', 'acción'],
+    ['con comillas', 'a&quot;b'], ['con <', 'a&lt;b'], ['con /', 'a/b'], ['con #', 'a#b'], ['con (', 'a(b)'],
+    ['de 129 caracteres', 'a'.repeat(129)],
+  ])('id %s se quita', (_, id) => {
+    expect(sanearSvg(envolver(`<rect id="${id}" x="1"/>`))).toBe(envolver('<rect x="1"/>'))
+  })
+
+  it.each([
+    ['djs-element djs-shape djs-frame'], ['kz-lienzo-icono kz-lienzo-icono--persona'], ['a_B-9'], [' a  b '],
+    ['a'.repeat(256)],
+  ])('class válida se conserva: «%s»', (clase) => {
+    expect(sanearSvg(envolver(`<rect class="${clase}" x="1"/>`))).toBe(envolver(`<rect class="${clase}" x="1"/>`))
+  })
+
+  it.each([
+    ['vacía', ''], ['solo espacios', '   '], ['con ;', 'a;b'], ['con :', 'a:b'], ['con .', 'a.b'], ['con ,', 'a,b'],
+    ['con tilde', 'acción'], ['con llaves', 'a{b}'], ['con comentario', 'a/**/b'], ['javascript:', 'javascript:x'],
+    ['de 257 caracteres', 'a'.repeat(257)],
+  ])('class %s se quita', (_, clase) => {
+    expect(sanearSvg(envolver(`<rect class="${clase}" x="1"/>`))).toBe(envolver('<rect x="1"/>'))
+  })
+})
+
 describe('sanearSvg: rendimiento lineal a ~2 MB', () => {
   const PRESUPUESTO_MS = 500
   const N = MAX_SVG - 64
@@ -317,7 +465,18 @@ describe('sanearSvg: rendimiento lineal a ~2 MB', () => {
     ["'<svg>' + '<!--'×n", () => '<svg>' + '<!--'.repeat(Math.floor(N / 4)), 'lanza'],
     ['style con url(×n', () => '<svg><rect style="fill: ' + 'url('.repeat(Math.floor(N / 4)) + '"/></svg>', 'pasa'],
     ['atributo con un identificador de 2 MB', () => '<svg><rect fill="' + 'a'.repeat(N) + '"/></svg>', 'pasa'],
-    ['2 MB de atributos', () => '<svg><rect' + ' a="b"'.repeat(Math.floor(N / 6)) + '/></svg>', 'pasa'],
+    // Antes 'pasa': desde el tope de MAX_ATRIBUTOS por elemento, una sola etiqueta con 2 MB de
+    // atributos lanza (y lo que se sigue midiendo en lineal son los dos casos siguientes).
+    ['2 MB de atributos en una sola etiqueta', () => '<svg><rect' + ' a="b"'.repeat(Math.floor(N / 6)) + '/></svg>', 'lanza'],
+    ['2 MB de <rect> con 64 atributos', () => {
+      const r = '<rect' + ' x="1"'.repeat(64) + '/>'
+      return '<svg>' + r.repeat(Math.floor((N - 11) / r.length)) + '</svg>'
+    }, 'pasa'],
+    ['2 MB de <script> descartados con 64 atributos', () => {
+      const r = '<script' + ' a="b"'.repeat(64) + '></script>'
+      return '<svg>' + r.repeat(Math.floor((N - 11) / r.length)) + '</svg>'
+    }, 'pasa'],
+    ['1 M de atributos sin valor (caso de la revisión)', () => '<svg><rect' + ' a'.repeat(Math.floor((N - 16) / 2)) + '/></svg>', 'lanza'],
     ['style con 2 MB de ;', () => '<svg><rect style="' + ';'.repeat(N) + '"/></svg>', 'pasa'],
     ['valor entre comillas sin cerrar', () => '<svg a="' + 'x'.repeat(N), 'lanza'],
     ["2 MB de '&#' en el texto", () => '<svg><text>' + '&#'.repeat(Math.floor(N / 2)) + '</text></svg>', 'lanza'],

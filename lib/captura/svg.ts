@@ -22,9 +22,18 @@
    5. el texto se re-escapa y la salida se serializa desde los tokens, así que ninguna sintaxis
       rara del original (comillas, espacios, entidades, CDATA, comentarios) llega a la salida;
    6. todo lo mal formado LANZA (se falla cerrado): etiquetas sin cerrar, cierres cruzados, `<?` o
-      `<!` dentro del raíz, contenido después de `</svg>`, más de MAX_PROFUNDIDAD niveles.
+      `<!` dentro del raíz, contenido después de `</svg>`, más de MAX_PROFUNDIDAD niveles, más de
+      MAX_ATRIBUTOS atributos en una etiqueta (también en las que se descartan);
+   7. markers encadenados (DoS de renderizado en el navegador del aprobador): marker-start y
+      marker-end son propiedades HEREDADAS, así que un `<marker>` que las lleve (o cuyo ancestro las
+      lleve) hace que cada trazo de su contenido pinte otro marcador, ×B por nivel. Se corta por
+      estructura: marker-* solo en path/line/polyline/polygon fuera de todo `<marker>`; esas formas
+      (y rect/circle/ellipse) solo admiten hijos `<title>`/`<desc>`, que a su vez solo llevan texto;
+      y `<marker>` solo es hijo directo de `<defs>` y nunca está dentro de otro `<marker>`. Así ningún
+      ancestro de un `<marker>` ni nada de su contenido puede llevar un marker-*.
    Complejidad O(n): un índice que solo avanza; cada `indexOf` arranca donde quedó el índice y, si
-   no encuentra, se lanza. Ningún regex corre sobre la entrada.
+   no encuentra, se lanza. Ningún regex corre sobre la entrada. Memoria O(n): los atributos solo
+   se guardan para las etiquetas que se emiten, y nunca más de MAX_ATRIBUTOS por etiqueta.
 
    No toca `window`/`document`, no importa `server-only`: corre en Node (server action) y en los
    tests de Vitest (entorno `node`). */
@@ -33,6 +42,12 @@
 export const MAX_SVG = 2 * 1024 * 1024
 /** Niveles de anidamiento admitidos, contando el `<svg>` raíz (el real de bpmn.io anda por 10). */
 export const MAX_PROFUNDIDAD = 200
+/** Atributos por etiqueta (el SVG real de bpmn.io tiene como mucho 8, en `<circle>`). Más, lanza:
+ *  sin tope, `<rect a a a …>` con 1 M de atributos pedía ~90 MB de heap para 2 MB de entrada. */
+export const MAX_ATRIBUTOS = 64
+/** Largo máximo de un `id` y de un `class` (el real de bpmn.io: 27 ids de 32 y clases de ≤ 40). */
+const MAX_ID = 128
+const MAX_CLASE = 256
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const XLINK_NS = 'http://www.w3.org/1999/xlink'
@@ -69,6 +84,24 @@ const ELEMENTOS: ReadonlySet<string> = new Set([
   // contenido activo posible, se admiten para no romper un diagrama futuro.
   'line', 'polyline', 'ellipse', 'title', 'desc',
 ])
+
+/** Las únicas que pueden llevar marker-start / marker-end (y solo fuera de un `<marker>`). En el
+ *  SVG real, los 27 marker-* van en 23 `<path>`. */
+const CON_MARCADORES: ReadonlySet<string> = new Set(['path', 'line', 'polyline', 'polygon'])
+
+/** Formas: sus únicos hijos admitidos son `<title>`/`<desc>` (bpmn.io no les pone ninguno). */
+const FORMAS: ReadonlySet<string> = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'])
+
+/** ¿Se emite `hijo` (ya en ELEMENTOS) como hijo directo de `padre`? Es lo que impide que un
+ *  `<marker>` herede un marker-*: ningún ancestro suyo puede llevarlo (solo lo llevan formas, y
+ *  dentro de una forma solo hay title/desc de solo texto) ni lo lleva nada de su contenido (se
+ *  quita dentro de un `<marker>`). Lo que no se admite se descarta con todo su subárbol. */
+function hijoAdmitido(padre: string, hijo: string, dentroDeMarcador: boolean): boolean {
+  if (padre === 'title' || padre === 'desc') return false
+  if (FORMAS.has(padre)) return hijo === 'title' || hijo === 'desc'
+  if (hijo === 'marker') return padre === 'defs' && !dentroDeMarcador
+  return true
+}
 
 const ATRIBUTOS: ReadonlySet<string> = new Set([
   // Documento. Los únicos con `:`; los valores de xmlns/xmlns:xlink/xml:space se fijan abajo.
@@ -379,7 +412,7 @@ function declaracionBienFormada(v: string): boolean {
 /** `style`: se parte por `;`, cada `prop: valor` con prop en PROPIEDADES_CSS y valor seguro; lo
  *  demás se descarta. Se re-serializa como `prop: valor; prop: valor;` (el formato de bpmn.io).
  *  null si no queda ninguna declaración. */
-function sanearEstilo(v: string, dentroDeMarcador: boolean): string | null {
+function sanearEstilo(v: string, admiteMarcadores: boolean): string | null {
   const salida: string[] = []
   for (const decl of v.split(';')) {
     const k = decl.indexOf(':')
@@ -387,27 +420,54 @@ function sanearEstilo(v: string, dentroDeMarcador: boolean): string | null {
     const prop = decl.slice(0, k).trim().toLowerCase()
     const valor = decl.slice(k + 1).trim()
     if (!PROPIEDADES_CSS.has(prop) || valor === '') continue
-    if (dentroDeMarcador && esPropiedadDeMarcador(prop)) continue
+    if (!admiteMarcadores && esPropiedadDeMarcador(prop)) continue
     if (!declaracionBienFormada(valor) || !valorSeguro(valor)) continue
     salida.push(prop + ': ' + valor + ';')
   }
   return salida.length > 0 ? salida.join(' ') : null
 }
 
-/** marker-start / marker-end. Dentro del contenido de un `<marker>` se quitan: un marcador cuyo
- *  contenido usa marcadores es el `<use>` encadenado de siempre (10 trazos que usan un marcador
- *  con 10 trazos que usan otro… crece exponencial al pintar). bpmn.io nunca los anida. */
+/** marker-start / marker-end (atributo o declaración de `style`). Solo se admiten en CON_MARCADORES
+ *  fuera de todo `<marker>`; en cualquier otro elemento se quitan. Un marcador cuyo contenido usa
+ *  marcadores —sea porque lo lleva un trazo suyo o porque lo HEREDA del `<marker>` o de un
+ *  ancestro— es el `<use>` encadenado de siempre: 10 trazos que usan un marcador con 10 trazos que
+ *  usan otro… crece exponencial al pintar. bpmn.io nunca los anida. */
 const esPropiedadDeMarcador = (nombre: string): boolean => nombre === 'marker-start' || nombre === 'marker-end'
 
+const esCharClase = (c: number): boolean => esLetra(c) || esDigito(c) || c === 0x5f || c === 0x2d
+
+/** `id`: de 1 a MAX_ID caracteres de [A-Za-z0-9_.:-], los mismos que admite `url(#id)`. */
+function esId(v: string): boolean {
+  if (v.length === 0 || v.length > MAX_ID) return false
+  for (let i = 0; i < v.length; i++) if (!esCharId(v.charCodeAt(i))) return false
+  return true
+}
+
+/** `class`: tokens de [A-Za-z0-9_-] separados por espacios (el valor ya decodificado tiene tab, LF y
+ *  CR convertidos en espacio), al menos uno y hasta MAX_CLASE caracteres en total. */
+function esClase(v: string): boolean {
+  if (v.length > MAX_CLASE) return false
+  let hayToken = false
+  for (let i = 0; i < v.length; i++) {
+    const c = v.charCodeAt(i)
+    if (c === ESPACIO) continue
+    if (!esCharClase(c)) return false
+    hayToken = true
+  }
+  return hayToken
+}
+
 /** Valor saneado de un atributo de la lista blanca, o null para quitarlo. */
-function sanearAtributo(nombre: string, crudo: string, dentroDeMarcador: boolean): string | null {
-  if (dentroDeMarcador && esPropiedadDeMarcador(nombre)) return null
+function sanearAtributo(nombre: string, crudo: string, admiteMarcadores: boolean): string | null {
+  if (!admiteMarcadores && esPropiedadDeMarcador(nombre)) return null
   const v = decodificarValor(crudo)
   if (v === null) return null
   if (nombre === 'xmlns') return v === SVG_NS ? v : null
   if (nombre === 'xmlns:xlink') return v === XLINK_NS ? v : null
   if (nombre === 'xml:space') return v === 'default' || v === 'preserve' ? v : null
-  if (nombre === 'style') return sanearEstilo(v, dentroDeMarcador)
+  if (nombre === 'id') return esId(v) && valorSeguro(v) ? v : null
+  if (nombre === 'class') return esClase(v) ? v : null
+  if (nombre === 'style') return sanearEstilo(v, admiteMarcadores)
   return valorSeguro(v) ? v : null
 }
 
@@ -418,6 +478,9 @@ const escaparAtributo = (v: string): string => v.replace(/[&<>"]/g, (c) => ESCAP
 
 interface Etiqueta {
   nombre: string
+  /** Si se emite. Si no, `atributos` queda vacío: se leen (hay que saber dónde acaba la etiqueta y
+   *  contarlos) pero no se guardan. */
+  admitida: boolean
   /** [nombre, valor crudo tal cual venía entre comillas | null si no traía valor]. */
   atributos: Array<[string, string | null]>
   autocierre: boolean
@@ -436,28 +499,34 @@ function saltarEspacios(s: string, i: number): number {
   return i
 }
 
-/** s[i] === '<' y lo que sigue no es `/`, `!` ni `?`. */
-function leerApertura(s: string, i: number): Etiqueta {
+/** s[i] === '<' y lo que sigue no es `/`, `!` ni `?`. `admitir(nombre)` dice si la etiqueta se
+ *  emite; si no, sus atributos se leen y se cuentan pero no se guardan. Más de MAX_ATRIBUTOS
+ *  atributos lanza, se emita o no. */
+function leerApertura(s: string, i: number, admitir: (nombre: string) => boolean): Etiqueta {
   const n = s.length
   let j = finDeNombre(s, i + 1)
   if (j === i + 1) falla('etiqueta sin nombre')
   const nombre = s.slice(i + 1, j)
+  const admitida = admitir(nombre)
   const atributos: Array<[string, string | null]> = []
+  let cuenta = 0
   for (;;) {
     const antes = j
     j = saltarEspacios(s, j)
     if (j >= n) falla('etiqueta <' + recorte(nombre) + '> sin cerrar')
     const c = s.charCodeAt(j)
-    if (c === MAYOR) return { nombre, atributos, autocierre: false, fin: j + 1 }
+    if (c === MAYOR) return { nombre, admitida, atributos, autocierre: false, fin: j + 1 }
     if (c === BARRA) {
-      if (j + 1 < n && s.charCodeAt(j + 1) === MAYOR) return { nombre, atributos, autocierre: true, fin: j + 2 }
+      if (j + 1 < n && s.charCodeAt(j + 1) === MAYOR) return { nombre, admitida, atributos, autocierre: true, fin: j + 2 }
       falla('«/» suelto dentro de <' + recorte(nombre) + '>')
     }
     if (j === antes) falla('atributos sin espacio entre ellos en <' + recorte(nombre) + '>')
     const finNombre = finDeNombre(s, j)
     if (finNombre === j) falla('carácter inesperado dentro de <' + recorte(nombre) + '>')
+    if (++cuenta > MAX_ATRIBUTOS) falla('más de ' + MAX_ATRIBUTOS + ' atributos en <' + recorte(nombre) + '>')
     const atributo = s.slice(j, finNombre)
     j = finNombre
+    let valor: string | null = null // atributo sin valor (sintaxis HTML): se descarta
     let k = saltarEspacios(s, j)
     if (k < n && s.charCodeAt(k) === IGUAL) {
       k = saltarEspacios(s, k + 1)
@@ -466,18 +535,17 @@ function leerApertura(s: string, i: number): Etiqueta {
       if (q === COMILLA || q === APOSTROFO) {
         const cierre = s.indexOf(q === COMILLA ? '"' : "'", k + 1)
         if (cierre < 0) falla('valor de atributo sin cerrar')
-        atributos.push([atributo, s.slice(k + 1, cierre)])
+        if (admitida) valor = s.slice(k + 1, cierre)
         j = cierre + 1
       } else {
         const ini = k
         while (k < n && esCharSinComillas(s.charCodeAt(k))) k++
         if (k === ini) falla('atributo con «=» y sin valor')
-        atributos.push([atributo, s.slice(ini, k)])
+        if (admitida) valor = s.slice(ini, k)
         j = k
       }
-    } else {
-      atributos.push([atributo, null]) // atributo sin valor (sintaxis HTML): se descarta
     }
+    if (admitida) atributos.push([atributo, valor])
   }
 }
 
@@ -500,7 +568,8 @@ function finDe(s: string, marca: string, desde: number, que: string): number {
 /** Nombres en mensajes de error: acotados, que el mensaje no cargue 2 MB. */
 const recorte = (t: string): string => (t.length > 40 ? t.slice(0, 40) + '…' : t)
 
-function serializarApertura(e: Etiqueta, dentroDeMarcador: boolean): string {
+/** `admiteMarcadores`: si puede llevar marker-start / marker-end (ver esPropiedadDeMarcador). */
+function serializarApertura(e: Etiqueta, admiteMarcadores: boolean): string {
   const cierre = e.autocierre ? '/>' : '>'
   if (e.atributos.length === 0) return '<' + e.nombre + cierre
   let r = '<' + e.nombre
@@ -509,7 +578,7 @@ function serializarApertura(e: Etiqueta, dentroDeMarcador: boolean): string {
     if (!ATRIBUTOS.has(nombre) || vistos.has(nombre)) continue
     vistos.add(nombre) // atributo repetido: vale el primero
     if (crudo === null) continue
-    const valor = sanearAtributo(nombre, crudo, dentroDeMarcador)
+    const valor = sanearAtributo(nombre, crudo, admiteMarcadores)
     if (valor !== null) r += ' ' + nombre + '="' + escaparAtributo(valor) + '"'
   }
   return r + cierre
@@ -579,8 +648,8 @@ export function sanearSvg(svg: string): string {
   let i = saltarPrologo(s)
   const c1 = i + 1 < n ? s.charCodeAt(i + 1) : -1
   if (c1 === BARRA || c1 === EXCLAMACION || c1 === INTERROGACION) falla('declaración no permitida antes del elemento raíz')
-  const raiz = leerApertura(s, i)
-  if (raiz.nombre !== 'svg') falla('el elemento raíz no es <svg>')
+  const raiz = leerApertura(s, i, (nombre) => nombre === 'svg')
+  if (!raiz.admitida) falla('el elemento raíz no es <svg>')
   const out = new Salida()
   out.escribir(serializarApertura(raiz, false))
   i = raiz.fin
@@ -621,11 +690,14 @@ export function sanearSvg(svg: string): string {
       }
       if (c2 === INTERROGACION) falla('instrucción <? dentro del SVG')
       if (pila.length >= MAX_PROFUNDIDAD) falla('más de ' + MAX_PROFUNDIDAD + ' niveles de anidamiento')
-      const e = leerApertura(s, i)
+      // Mientras no se descarta nada, el tope de la pila es el padre emitido.
+      const padre = pila[pila.length - 1]
+      const e = leerApertura(s, i, (nombre) =>
+        descarteDesde < 0 && ELEMENTOS.has(nombre) && hijoAdmitido(padre, nombre, marcadores > 0))
       i = e.fin
       if (descarteDesde < 0) {
-        if (ELEMENTOS.has(e.nombre)) {
-          out.escribir(serializarApertura(e, marcadores > 0))
+        if (e.admitida) {
+          out.escribir(serializarApertura(e, marcadores === 0 && CON_MARCADORES.has(e.nombre)))
           if (e.nombre === 'marker' && !e.autocierre) marcadores++
         } else if (!e.autocierre) {
           descarteDesde = pila.length
