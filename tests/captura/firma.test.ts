@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { createHmac } from 'node:crypto'
 import { hashCodigo, hashIp, nuevoToken, TOKEN_RE } from '@/lib/aprobar/hash'
-import { firmarAcceso, leerAcceso, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
+import { firmarAcceso, leerAcceso, exigirSecreto, subclave, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
 
 const S = 'secreto-de-prueba-de-32-bytes-o-mas!!'
 const SOL = '11111111-1111-4111-8111-111111111111', PER = '22222222-2222-4222-8222-222222222222'
@@ -18,6 +19,11 @@ describe('hash', () => {
     expect(hashIp('1.2.3.4', S)).not.toContain('1.2.3.4')
     expect(hashIp('190.10.20.30', S)).not.toContain('190.10.20.30')
   })
+  it('hashIp: 64 hex, determinista, distinto con otra sal', () => {
+    expect(hashIp('1.2.3.4', S)).toMatch(/^[0-9a-f]{64}$/)
+    expect(hashIp('1.2.3.4', S)).toBe(hashIp('1.2.3.4', S))
+    expect(hashIp('1.2.3.4', S)).not.toBe(hashIp('1.2.3.4', S + 'x'))
+  })
   it('token de 192 bits en base64url', () => {
     const t = nuevoToken(); expect(t).toMatch(TOKEN_RE); expect(nuevoToken()).not.toBe(t)
   })
@@ -28,18 +34,68 @@ describe('hash', () => {
   })
 })
 
+describe('exigirSecreto', () => {
+  it('lanza si el secreto falta', () => {
+    expect(() => exigirSecreto(undefined)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('lanza con secreto vacío', () => {
+    expect(() => exigirSecreto('')).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('lanza con 31 caracteres', () => {
+    expect(() => exigirSecreto('a'.repeat(31))).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('acepta 32 caracteres exactos', () => {
+    expect(exigirSecreto('a'.repeat(32))).toBe('a'.repeat(32))
+  })
+})
+
+describe('exigirSecreto aplicado por firmarAcceso, leerAcceso y hashIp', () => {
+  it('firmarAcceso lanza con secreto vacío o de 31 caracteres', () => {
+    expect(() => firmarAcceso('', { solicitud: SOL, persona: PER }, 1000)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+    expect(() => firmarAcceso('a'.repeat(31), { solicitud: SOL, persona: PER }, 1000)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('leerAcceso lanza con secreto vacío o de 31 caracteres', () => {
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(() => leerAcceso('', v, { solicitud: SOL }, 2000)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+    expect(() => leerAcceso('a'.repeat(31), v, { solicitud: SOL }, 2000)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('hashIp lanza con sal vacía o de 31 caracteres', () => {
+    expect(() => hashIp('1.2.3.4', '')).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+    expect(() => hashIp('1.2.3.4', 'a'.repeat(31))).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+})
+
+describe('subclave: separación de dominio', () => {
+  it('la mac de la cookie ya no es un HMAC directo con el secreto raíz', () => {
+    const ahora = 1000
+    const datos = `${SOL}.${PER}.${ahora + DURACION_ACCESO_MS}`
+    const macDirecto = createHmac('sha256', S).update(datos).digest('base64url')
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, ahora)
+    const macReal = v.split('.')[3]
+    expect(macReal).not.toBe(macDirecto)
+  })
+  it('subclave distinta por uso, aunque el secreto raíz sea el mismo', () => {
+    expect(subclave(S, 'acceso').equals(subclave(S, 'ip'))).toBe(false)
+  })
+})
+
 describe('firma de acceso', () => {
   it('ida y vuelta', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-    expect(leerAcceso(S, v, 1000 + 60_000)).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + 60_000)).toEqual({ solicitud: SOL, persona: PER })
   })
-  it('rechaza alterada, vencida, otra clave y basura', () => {
+  it('rechaza alterada, vencida, otra clave, otra solicitud esperada y basura', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-    expect(leerAcceso(S, v.replace(PER, SOL), 2000)).toBeNull()
-    expect(leerAcceso(S, v, 1000 + 8 * 3600_000 + 1)).toBeNull()
-    expect(leerAcceso(S + 'x', v, 2000)).toBeNull()
-    expect(leerAcceso(S, 'a.b.c', 2000)).toBeNull()
-    expect(leerAcceso(S, undefined, 2000)).toBeNull()
+    expect(leerAcceso(S, v.replace(PER, SOL), { solicitud: SOL }, 2000)).toBeNull()
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + 8 * 3600_000 + 1)).toBeNull()
+    expect(leerAcceso(S + 'x', v, { solicitud: SOL }, 2000)).toBeNull()
+    expect(leerAcceso(S, 'a.b.c', { solicitud: SOL }, 2000)).toBeNull()
+    expect(leerAcceso(S, undefined, { solicitud: SOL }, 2000)).toBeNull()
+    expect(leerAcceso(S, v, { solicitud: OTRO }, 2000)).toBeNull()
+  })
+  it('cookie válida de la solicitud A leída con esperada B → null', () => {
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(leerAcceso(S, v, { solicitud: OTRO }, 1000 + 60_000)).toBeNull()
   })
   it('firmarAcceso es determinista para las mismas entradas y el mismo "ahora"', () => {
     const v1 = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
@@ -48,8 +104,8 @@ describe('firma de acceso', () => {
   })
   it('en el instante exacto de vencimiento todavía vale (Number(vence) < ahora)', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-    expect(leerAcceso(S, v, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER })
-    expect(leerAcceso(S, v, 1000 + DURACION_ACCESO_MS + 1)).toBeNull()
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS + 1)).toBeNull()
   })
 
   describe('leerAcceso: formato inválido', () => {
@@ -57,13 +113,13 @@ describe('firma de acceso', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
       const partes = v.split('.')
       const truncado = [...partes.slice(0, 3), partes[3].slice(0, -4)].join('.')
-      expect(leerAcceso(S, truncado, 2000)).toBeNull()
+      expect(leerAcceso(S, truncado, { solicitud: SOL }, 2000)).toBeNull()
     })
     it('vence no numérico', () => {
-      expect(leerAcceso(S, `${SOL}.${PER}.abc.firmaquesea`, 2000)).toBeNull()
+      expect(leerAcceso(S, `${SOL}.${PER}.abc.firmaquesea`, { solicitud: SOL }, 2000)).toBeNull()
     })
     it('vence negativo', () => {
-      expect(leerAcceso(S, `${SOL}.${PER}.-1000.firmaquesea`, 2000)).toBeNull()
+      expect(leerAcceso(S, `${SOL}.${PER}.-1000.firmaquesea`, { solicitud: SOL }, 2000)).toBeNull()
     })
     it('UUID en mayúsculas se rechaza: la regex solo acepta minúsculas ' +
       '(crypto.randomUUID() y Postgres siempre devuelven minúsculas; es intencional, no un bug)', () => {
@@ -71,28 +127,28 @@ describe('firma de acceso', () => {
       // UUID con letras hex para que la prueba de mayúsculas sea real.
       const conLetras = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
       const vMayus = firmarAcceso(S, { solicitud: conLetras.toUpperCase(), persona: PER }, 1000)
-      expect(leerAcceso(S, vMayus, 2000)).toBeNull()
+      expect(leerAcceso(S, vMayus, { solicitud: conLetras.toUpperCase() }, 2000)).toBeNull()
       // Y en minúsculas sí funciona (confirma que el rechazo es por el case, no por otra cosa).
       const vMinus = firmarAcceso(S, { solicitud: conLetras, persona: PER }, 1000)
-      expect(leerAcceso(S, vMinus, 2000)).toEqual({ solicitud: conLetras, persona: PER })
+      expect(leerAcceso(S, vMinus, { solicitud: conLetras }, 2000)).toEqual({ solicitud: conLetras, persona: PER })
     })
     it('valor con 5 partes', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-      expect(leerAcceso(S, `${v}.extra`, 2000)).toBeNull()
+      expect(leerAcceso(S, `${v}.extra`, { solicitud: SOL }, 2000)).toBeNull()
     })
     it('valor con espacios', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-      expect(leerAcceso(S, v.replace(SOL, SOL + ' '), 2000)).toBeNull()
-      expect(leerAcceso(S, ' ' + v, 2000)).toBeNull()
+      expect(leerAcceso(S, v.replace(SOL, SOL + ' '), { solicitud: SOL }, 2000)).toBeNull()
+      expect(leerAcceso(S, ' ' + v, { solicitud: SOL }, 2000)).toBeNull()
     })
     it('valor vacío', () => {
-      expect(leerAcceso(S, '', 2000)).toBeNull()
+      expect(leerAcceso(S, '', { solicitud: SOL }, 2000)).toBeNull()
     })
     it('firmado con otro "persona" pero con el mac del original', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
       const [solicitud, , vence, firma] = v.split('.')
       const tampered = [solicitud, OTRO, vence, firma].join('.')
-      expect(leerAcceso(S, tampered, 2000)).toBeNull()
+      expect(leerAcceso(S, tampered, { solicitud: SOL }, 2000)).toBeNull()
     })
   })
 })
