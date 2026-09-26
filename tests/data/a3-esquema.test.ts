@@ -168,6 +168,8 @@ describe('permisos positivos de un miembro en las tablas nuevas (spec §3.4)', (
   let actionId: string
   let actividadId: string
   let reunionId: string
+  let cambioId: string
+  let compromisoId: string
 
   beforeAll(async () => {
     carmen = await sesion('carmen@cota.test')
@@ -198,21 +200,51 @@ describe('permisos positivos de un miembro en las tablas nuevas (spec §3.4)', (
       .select('id').single()
     if (eReunion) throw eReunion
     reunionId = reunion.id
+
+    // Filas en cambios_plan y compromisos también, para que la prueba de lectura cubra las 5 tablas.
+    const { data: cambio, error: eCambio } = await admin.from('cambios_plan')
+      .insert({
+        action_id: actionId, actividad_id: actividadId,
+        fin_anterior: '2026-06-20', fin_nuevo: '2026-06-25',
+        motivo: 'Cambio de prueba (permisos, lectura)', autorizo: 'Prueba',
+      })
+      .select('id').single()
+    if (eCambio) throw eCambio
+    cambioId = cambio.id
+
+    const { data: compromiso, error: eCompromiso } = await admin.from('compromisos')
+      .insert({ reunion_id: reunionId, orden: 1, texto: 'Compromiso de prueba (permisos, lectura)' })
+      .select('id').single()
+    if (eCompromiso) throw eCompromiso
+    compromisoId = compromiso.id
+
+    // Fila en a3_pasos para el mismo proyecto, con el mismo propósito.
+    const { error: ePaso } = await admin.from('a3_pasos').insert({ project_id: p.id, paso: 4 })
+    if (ePaso) throw ePaso
   })
 
   afterAll(() => p.borrar())
 
   it('carmen sí ve las filas de las 5 tablas', async () => {
-    const a3 = await carmen.from('a3_pasos').select('paso').eq('project_id', p.id)
+    const a3 = await carmen.from('a3_pasos').select('paso').eq('project_id', p.id).eq('paso', 4)
     expect(a3.error).toBeNull()
+    expect(a3.data).toHaveLength(1)
 
     const act = await carmen.from('actividades').select('id').eq('id', actividadId)
     expect(act.error).toBeNull()
     expect(act.data).toHaveLength(1)
 
+    const cam = await carmen.from('cambios_plan').select('id').eq('id', cambioId)
+    expect(cam.error).toBeNull()
+    expect(cam.data).toHaveLength(1)
+
     const reu = await carmen.from('reuniones').select('id').eq('id', reunionId)
     expect(reu.error).toBeNull()
     expect(reu.data).toHaveLength(1)
+
+    const com = await carmen.from('compromisos').select('id').eq('id', compromisoId)
+    expect(com.error).toBeNull()
+    expect(com.data).toHaveLength(1)
   })
 
   it('carmen inserta, actualiza y borra en a3_pasos, actividades, reuniones y compromisos', async () => {
@@ -299,32 +331,36 @@ describe('cambios_plan es solo inserción', () => {
 describe('integridad referencial de cambios_plan (spec §3.3)', () => {
   it('no se puede borrar una actividad con cambios registrados; borrar el proyecto sí, sin dejar huérfanos', async () => {
     const p = await proyectoDePrueba()
-    const { data: accion, error: eAccion } = await admin.from('actions')
-      .insert({ code: `T-AC-${Date.now()}-fk`, project_id: p.id, titulo: 'Acción de prueba (FK)', contramedida: 'C3' })
-      .select('id').single()
-    if (eAccion) throw eAccion
+    try {
+      const { data: accion, error: eAccion } = await admin.from('actions')
+        .insert({ code: `T-AC-${Date.now()}-fk`, project_id: p.id, titulo: 'Acción de prueba (FK)', contramedida: 'C3' })
+        .select('id').single()
+      if (eAccion) throw eAccion
 
-    const { data: actividad, error: eActividad } = await admin.from('actividades')
-      .insert({ action_id: accion.id, orden: 1, nombre: 'Actividad de prueba (FK)' })
-      .select('id').single()
-    if (eActividad) throw eActividad
+      const { data: actividad, error: eActividad } = await admin.from('actividades')
+        .insert({ action_id: accion.id, orden: 1, nombre: 'Actividad de prueba (FK)' })
+        .select('id').single()
+      if (eActividad) throw eActividad
 
-    const { data: cambio, error: eCambio } = await admin.from('cambios_plan')
-      .insert({
-        action_id: accion.id, actividad_id: actividad.id,
-        fin_anterior: '2026-06-20', fin_nuevo: '2026-06-25',
-        motivo: 'Cambio de prueba (FK)', autorizo: 'Prueba',
-      })
-      .select('id').single()
-    if (eCambio) throw eCambio
+      const { data: cambio, error: eCambio } = await admin.from('cambios_plan')
+        .insert({
+          action_id: accion.id, actividad_id: actividad.id,
+          fin_anterior: '2026-06-20', fin_nuevo: '2026-06-25',
+          motivo: 'Cambio de prueba (FK)', autorizo: 'Prueba',
+        })
+        .select('id').single()
+      if (eCambio) throw eCambio
 
-    const borrado = await admin.from('actividades').delete().eq('id', actividad.id)
-    expect(borrado.error?.code).toBe('23503')
+      const borrado = await admin.from('actividades').delete().eq('id', actividad.id)
+      expect(borrado.error?.code).toBe('23503')
 
-    await p.borrar()
+      await p.borrar()
 
-    const { data: huerfano, error: eHuerfano } = await admin.from('cambios_plan').select('id').eq('id', cambio.id)
-    if (eHuerfano) throw eHuerfano
-    expect(huerfano).toEqual([])
+      const { data: huerfano, error: eHuerfano } = await admin.from('cambios_plan').select('id').eq('id', cambio.id)
+      if (eHuerfano) throw eHuerfano
+      expect(huerfano).toEqual([])
+    } finally {
+      await p.borrar()
+    }
   })
 })
