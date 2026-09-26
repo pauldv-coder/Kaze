@@ -3,6 +3,8 @@
    Cada función recibe DOS clientes:
    - `db`: la sesión del miembro. Con él se lee (RLS): lo que el miembro no puede leer no existe para
      esta capa. Un autenticado sin perfil en kaze.profiles (CMS, HUB) no lee nada y recibe 'no_existe'.
+     La atribución (remitente de un envío, registrador de una respuesta a mano) también sale de esta
+     sesión (auth.getUser() y su fila de profiles), nunca de un parámetro.
    - `admin`: la clave de servicio. Solo para las funciones SQL de 20260924000002, que ejecuta
      únicamente service_role. Se llama a una función SOLO después de comprobar con `db` que el miembro
      puede leer lo que va a tocar: la clave de servicio salta la RLS y sin esa comprobación bastaría
@@ -12,7 +14,7 @@
    no llegar a ellas con algo que ya se sabe rechazado, o para devolver un código más útil. Sus
    respuestas se traducen a tipos cerrados: un código que no está en la lista lanza (sería un
    desacuerdo entre esta capa y la migración, no algo que la interfaz sepa mostrar). */
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { isAuthApiError, isAuthSessionMissingError, type SupabaseClient, type User } from '@supabase/supabase-js'
 import type { Database, Json } from '@/lib/database.types'
 import type { VersionId } from '@/lib/captura/tipos'
 import { selectAllRows } from '@/lib/data/query'
@@ -51,11 +53,44 @@ async function puedeLeer(db: DB, tabla: 'procesos' | 'aprobacion_solicitudes', i
   return data !== null
 }
 
+/** El usuario de la sesión de `db`, o null si no hay sesión válida. Un fallo que no sea «sin sesión»
+ *  o un rechazo del servidor de auth (p. ej. la red) lanza: no es lo mismo que no tener sesión. */
+async function usuarioDeSesion(db: DB): Promise<User | null> {
+  const { data, error } = await db.auth.getUser()
+  if (error && !isAuthSessionMissingError(error) && !isAuthApiError(error)) throw error
+  return data.user
+}
+
+/* ---------- límites de aprobacion_enviar (20260924000002) ---------- */
+
+/** Personas por solicitud (`jsonb_array_length(p_personas) not between 1 and 100`). */
+export const MAX_PERSONAS = 100
+/** Caracteres por campo de cada persona (`length(x->>'nombre') <= 200`…). `length` de Postgres cuenta
+ *  caracteres (puntos de código), no unidades UTF-16: aquí se cuentan igual. */
+export const MAX_CAMPO_PERSONA = { nombre: 200, cargo: 200, area: 200, correo: 320 } as const
+export type CampoPersona = keyof typeof MAX_CAMPO_PERSONA
+/** Tope de la función para la fotografía: `pg_column_size(p_fotografia) > 2097152` (§6.5, 2 MB). */
+export const MAX_FOTOGRAFIA_SQL = 2 * 1024 * 1024
+/** pg_column_size mide el jsonb binario, que no es el texto JSON: cada valor lleva una cabecera de
+ *  4 bytes (JEntry) y los números van como numeric, pero sin comillas, comas ni dos puntos. Medido
+ *  (2026-09-26) contra `JSON.stringify` en UTF-8: semilla 1,110; grande 1,096; 3000 actividades
+ *  vacías 1,067; 3000 con tiempos numéricos 1,113. Con 1,25 queda holgura para contenido más
+ *  «estructural»; solo algo patológico (miles de cadenas vacías en listas, ~1,33) podría pasar este
+ *  tope y aun así chocar con el de la función, que sigue siendo la autoridad ('invalido'). */
+const HOLGURA_JSONB = 1.25
+/** Bytes UTF-8 de `JSON.stringify(fotografia)` que se admiten (≈ 1,6 MB). */
+export const MAX_FOTOGRAFIA_JSON = Math.floor(MAX_FOTOGRAFIA_SQL / HOLGURA_JSONB)
+
+const largoMayorQue = (s: string, max: number): boolean => s.length > max && [...s].length > max
+const recortar = (s: string, n: number): string => [...s].slice(0, n).join('')
+const bytesJson = (x: unknown): number => new TextEncoder().encode(JSON.stringify(x)).byteLength
+
 /* ---------- enviar a revisión (§6.1 paso 2) ---------- */
 
 /** Lo que devuelve aprobacion_enviar como error. */
 const ERRORES_ENVIO_SQL = ['invalido', 'no_existe', 'sin_version', 'rev', 'abierta', 'aprobada', 'sin_final', 'vobo_vacio', 'repetidos'] as const
-/** - `rev`: el proceso cambió desde el rev que mandó el editor (recargar).
+/** - `no_existe`: el proceso no existe o el miembro no lo puede leer; también sin sesión o sin perfil.
+ *  - `rev`: el proceso cambió desde el rev que mandó el editor (recargar).
  *  - `sin_version`: la versión no existe (To-Be sin crear).
  *  - `abierta`: ya hay una solicitud en revisión de esa versión. `aprobada`: esa versión y número ya
  *    están aprobados (hay que crear la siguiente, §5.7).
@@ -63,14 +98,20 @@ const ERRORES_ENVIO_SQL = ['invalido', 'no_existe', 'sin_version', 'rev', 'abier
  *    normalmente llegan antes como `bloqueos`.
  *  - `diagrama`: el SVG del cliente no se pudo sanear (decisión 2026-09-25: error visible, no un envío
  *    silencioso sin diagrama).
- *  - `invalido`: entrada mal formada (una persona de la selección que no está en el documento, un
- *    remitente sin nombre o sin correo, un contacto con más de 200 caracteres de nombre, más de 100
- *    personas, una fotografía de más de 2 MB…). */
-export type ErrorEnvio = typeof ERRORES_ENVIO_SQL[number] | 'diagrama'
+ *  - `documento_grande`: la fotografía pasa de MAX_FOTOGRAFIA_JSON.
+ *  - `invalido`: entrada mal formada que el analista no provoca: una persona de la selección que no
+ *    está en el documento, un remitente sin nombre o sin correo (o que pasa de 200/320)… */
+export type ErrorEnvio = typeof ERRORES_ENVIO_SQL[number] | 'diagrama' | 'documento_grande'
+/** Los bloqueos de reglasEnvio (§6.1) y `demasiadas_personas` (más de MAX_PERSONAS elegidas). */
+export type BloqueoEnvio = Bloqueo | 'demasiadas_personas'
+/** Un dato de una persona elegida pasa del máximo de la función. `contacto`: su nombre, recortado
+ *  a 60 caracteres; `campo`: el primero que pasa (nombre, cargo, área, correo); `maximo`: su tope. */
+export type ErrorDatosPersona = { ok: false; error: 'datos_persona'; contacto: string; campo: CampoPersona; maximo: number }
 export type ResultadoEnvio =
   | { ok: true; solicitudId: string; rev: number }
-  | { ok: false; bloqueos: Bloqueo[] }
+  | { ok: false; bloqueos: BloqueoEnvio[] }
   | { ok: false; error: ErrorEnvio }
+  | ErrorDatosPersona
 
 export type DatosEnvio = {
   procesoId: string; version: VersionId
@@ -79,14 +120,27 @@ export type DatosEnvio = {
   seleccion: Seleccion
   /** Lo que renderizó bpmn.io en el navegador (no confiable: se sanea aquí). null = sin diagrama. */
   svg: string | null
-  /** El usuario de la sesión: su id de perfil, el nombre del perfil y el correo de su cuenta. */
-  remitente: { id: string; nombre: string; correo: string }
+}
+
+/** Remitente = el usuario de la sesión: su id, el nombre de su perfil (leído con la misma sesión) y
+ *  el correo de su cuenta (§6.1: desaparecen «tus datos para las respuestas»). null sin sesión o sin
+ *  perfil: sin perfil no es miembro de Kaze. */
+async function remitenteDeSesion(db: DB): Promise<{ id: string; nombre: string; correo: string } | null> {
+  const user = await usuarioDeSesion(db)
+  if (!user) return null
+  const { data: perfil, error } = await db.from('profiles').select('nombre').eq('id', user.id).maybeSingle()
+  if (error) throw error
+  if (!perfil) return null
+  return { id: user.id, nombre: perfil.nombre, correo: user.email ?? '' }
 }
 
 /** Relee el documento GUARDADO (no confía en el del cliente), vuelve a aplicar las reglas de envío con
- *  los errores del diagrama calculados aquí, arma la fotografía, sanea el SVG, calcula códigos y
- *  hashes y llama a aprobacion_enviar, que crea la solicitud y sube el rev en una transacción. */
+ *  los errores del diagrama calculados aquí, comprueba los límites de la función que el analista sí
+ *  puede provocar, arma la fotografía, sanea el SVG, calcula códigos y hashes y llama a
+ *  aprobacion_enviar, que crea la solicitud y sube el rev en una transacción. */
 export async function enviarARevision(db: DB, admin: DB, a: DatosEnvio): Promise<ResultadoEnvio> {
+  const remitente = await remitenteDeSesion(db)
+  if (!remitente) return { ok: false, error: 'no_existe' }
   const p = await obtenerProceso(db, a.procesoId)
   if (!p) return { ok: false, error: 'no_existe' }
   // El documento que se revisa y se fotografía es el de ESTE rev; la función exige el mismo bajo
@@ -107,19 +161,29 @@ export async function enviarARevision(db: DB, admin: DB, a: DatosEnvio): Promise
   if (!elegidos.every(id => ids.has(id))) return { ok: false, error: 'invalido' }
 
   const errores = revisarDiagrama(p.documento, m, generarBPMN(p.documento, m, {})).errores.length
-  const { bloqueos } = reglasEnvio(p.documento, m, a.seleccion, errores)
+  const bloqueos: BloqueoEnvio[] = reglasEnvio(p.documento, m, a.seleccion, errores).bloqueos
+  if (elegidos.length > MAX_PERSONAS) bloqueos.push('demasiadas_personas')
   if (bloqueos.length) return { ok: false, bloqueos }
-  let svg: string | null = null
-  try { svg = a.svg ? sanearSvg(a.svg) : null } catch { return { ok: false, error: 'diagrama' } }
 
   // La función rechaza un nombre que quede vacío tras trim; personasDeSeleccion solo cambia por
   // «Sin nombre» el que está vacío del todo (tieneValor('  ') es true).
   const personas = personasDeSeleccion(p.documento, p.prefijo, a.seleccion)
     .map(x => ({ ...x, nombre: x.nombre.trim() || 'Sin nombre', codigo_hash: hashCodigo(x.codigo) }))
+  // Lo que la función rechazaría como 'invalido' y sale de los contactos que escribió el analista:
+  // se mide lo que viaja, en el orden del envío (visto bueno primero, como personasDeSeleccion).
+  for (const x of personas) {
+    const campo = (Object.keys(MAX_CAMPO_PERSONA) as CampoPersona[]).find(c => largoMayorQue(x[c], MAX_CAMPO_PERSONA[c]))
+    if (campo) return { ok: false, error: 'datos_persona', contacto: recortar(x.nombre, 60), campo, maximo: MAX_CAMPO_PERSONA[campo] }
+  }
+  const fotografia = armarFotografia(p.documento, a.version, numero)
+  if (bytesJson(fotografia) > MAX_FOTOGRAFIA_JSON) return { ok: false, error: 'documento_grande' }
+  let svg: string | null = null
+  try { svg = a.svg ? sanearSvg(a.svg) : null } catch { return { ok: false, error: 'diagrama' } }
+
   const { data, error } = await admin.rpc('aprobacion_enviar', {
     p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev, p_con_vobo: a.seleccion.conVobo, p_token: nuevoToken(),
-    p_fotografia: armarFotografia(p.documento, a.version, numero) as never, p_svg: svg as never,
-    p_remitente_nombre: a.remitente.nombre, p_remitente_correo: a.remitente.correo, p_enviada_por: a.remitente.id,
+    p_fotografia: fotografia as never, p_svg: svg as never,
+    p_remitente_nombre: remitente.nombre, p_remitente_correo: remitente.correo, p_enviada_por: remitente.id,
     p_personas: personas as never,
   })
   if (error) throw error
@@ -201,12 +265,11 @@ export type DatosRegistro = {
   solicitudId: string; personaId: string; decision: 'aprobado' | 'cambios'; comentario?: string | null
   /** Día declarado de la respuesta, 'AAAA-MM-DD' (día de Bogotá). */
   fecha: string
-  /** Quién lo registra (perfil de la sesión): queda en registrada_por. */
-  userId: string
 }
 
 /** Registra a mano la respuesta de una persona pendiente (via 'manual'). Antes comprueba con la
- *  sesión que la solicitud se puede leer y que la persona es de ella. */
+ *  sesión que la solicitud se puede leer y que la persona es de ella. Quien registra (registrada_por)
+ *  es el usuario de esa misma sesión. */
 export async function registrarManual(db: DB, admin: DB, a: DatosRegistro): Promise<ResultadoRegistro> {
   if (!(await puedeLeer(db, 'aprobacion_solicitudes', a.solicitudId))) return 'no_existe'
   const { data: per, error: e } = await db.from('aprobacion_personas').select('id')
@@ -215,9 +278,12 @@ export async function registrarManual(db: DB, admin: DB, a: DatosRegistro): Prom
   if (!per) return 'persona'
   const fecha = mediodiaEnBogota(a.fecha)
   if (fecha === null) return 'fecha'
+  // Quien lee la solicitud con RLS es miembro (tiene perfil), así que existe en profiles.
+  const user = await usuarioDeSesion(db)
+  if (!user) return 'no_existe'
   const { data, error } = await admin.rpc('aprobacion_registrar', {
     p_solicitud: a.solicitudId, p_persona: a.personaId, p_decision: a.decision, p_comentario: (a.comentario ?? null) as never,
-    p_via: 'manual', p_registrada_por: a.userId, p_fecha: fecha,
+    p_via: 'manual', p_registrada_por: user.id, p_fecha: fecha,
   })
   if (error) throw error
   return codigoDe(data, RESULTADOS_REGISTRO, 'aprobacion_registrar')

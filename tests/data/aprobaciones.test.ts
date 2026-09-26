@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { adminDb, sesionDe, crearProcesoPrueba, limpiarProcesos, docSemilla, type DB } from './_captura'
+import { adminDb, anonDb, sesionDe, crearProcesoPrueba, limpiarProcesos, docSemilla, type DB } from './_captura'
 import * as A from '@/lib/data/aprobaciones'
 import { obtenerProceso } from '@/lib/data/procesos'
 import { seleccionInicial } from '@/lib/captura/aprobacion'
 import * as M from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
+import { armarFotografia } from '@/lib/captura/fotografia'
 import { hashCodigo } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
-import type { ProcesoDoc } from '@/lib/captura/tipos'
+import type { Contacto, ProcesoDoc } from '@/lib/captura/tipos'
 
 const admin = adminDb()
 const NINGUNO = '00000000-0000-4000-8000-000000000000'
@@ -16,10 +17,11 @@ const SVG_SUCIO = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10
 /** Códigos de la semilla (prefijo CBM, VERIF de _captura): vobo Marta y Carlos, final Rosa y Laura. */
 const CODIGOS = { marta: 'CBM-01-P3GM', carlos: 'CBM-04-C8WQ', rosa: 'CBM-03-R4TN', laura: 'CBM-05-L5HZ' }
 
-let db: DB, userId: string, ajeno: DB
+let db: DB, userId: string, ajeno: DB, diego: DB, diegoId: string
 beforeAll(async () => {
   ({ db, userId } = await sesionDe('carmen@cota.test'))
   ;({ db: ajeno } = await sesionDe('ajeno@cota.test'))
+  ;({ db: diego, userId: diegoId } = await sesionDe('diego@cota.test'))
 })
 afterAll(() => limpiarProcesos())
 
@@ -28,9 +30,15 @@ const diaBogota = (n: number) => diaDelNegocio(new Date(Date.now() + n * 86_400_
 /** La selección que prellenaría la pestaña con la RACI de la semilla. */
 const seleccion = () => seleccionInicial(docSemilla().participantes, null)
 const datosEnvio = (p: { id: string; rev: number }, extra: Partial<A.DatosEnvio> = {}): A.DatosEnvio => ({
-  procesoId: p.id, version: 'asis', rev: p.rev, seleccion: seleccion(), svg: SVG_SUCIO,
-  remitente: { id: userId, nombre: 'Carmen Vidal', correo: 'carmen@cota.test' }, ...extra,
+  procesoId: p.id, version: 'asis', rev: p.rev, seleccion: seleccion(), svg: SVG_SUCIO, ...extra,
 })
+/** Proceso de prueba (escrito como el servidor) con la semilla cambiada por `cambiar`. */
+function procesoCon(cambiar: (d: ProcesoDoc) => void) {
+  const doc = docSemilla(); doc.nombre = 'TEST · ' + doc.nombre
+  cambiar(doc)
+  return crearProcesoPrueba(admin, { documento: doc as never })
+}
+const bytesJson = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).byteLength
 const enviar = (p: { id: string; rev: number }, extra: Partial<A.DatosEnvio> = {}) => A.enviarARevision(db, admin, datosEnvio(p, extra))
 /** Envía y exige que entre: devuelve la solicitud y el rev nuevo. */
 async function enviado(p: { id: string; rev: number }, extra: Partial<A.DatosEnvio> = {}) {
@@ -85,6 +93,27 @@ describe('enviarARevision', () => {
     const c = (await obtenerProceso(db, p.id))!
     expect(c.rev).toBe(p.rev + 1)
     expect(c.estados.asis).toBe('revision')
+  })
+
+  it('el remitente sale de la sesión (perfil y cuenta), no del llamador: con otro miembro queda ese otro', async () => {
+    const perfil = async (id: string) => (await admin.from('profiles').select('nombre').eq('id', id).single()).data!.nombre
+    const p = await crearProcesoPrueba()
+    const r = await A.enviarARevision(diego, admin, datosEnvio(p))
+    if (!r.ok) throw new Error(JSON.stringify(r))
+    expect(await solicitud(r.solicitudId)).toMatchObject({ enviada_por: diegoId, remitente_nombre: await perfil(diegoId), remitente_correo: 'diego@cota.test' })
+    // Un remitente colado en los datos no se usa (el tipo ya no lo admite; en JS podría llegar igual).
+    const q = await crearProcesoPrueba()
+    const colado = { ...datosEnvio(q), remitente: { id: diegoId, nombre: 'Otro', correo: 'otro@ejemplo.co' } }
+    const s = await A.enviarARevision(db, admin, colado)
+    if (!s.ok) throw new Error(JSON.stringify(s))
+    expect(await solicitud(s.solicitudId)).toMatchObject({ enviada_por: userId, remitente_nombre: await perfil(userId), remitente_correo: 'carmen@cota.test' })
+  })
+
+  it('sin sesión o sin perfil → no_existe, sin enviar nada', async () => {
+    const p = await crearProcesoPrueba()
+    expect(await A.enviarARevision(anonDb(), admin, datosEnvio(p))).toEqual({ ok: false, error: 'no_existe' })
+    expect(await A.enviarARevision(ajeno, admin, datosEnvio(p))).toEqual({ ok: false, error: 'no_existe' })
+    expect(await solicitudesDe(p.id)).toBe(0)
   })
 
   it('relee lo guardado: sin actividades bloquea aunque el llamador crea lo contrario', async () => {
@@ -178,6 +207,94 @@ describe('enviarARevision', () => {
   })
 })
 
+describe('enviarARevision: límites de aprobacion_enviar con código propio (en el tope entra, uno más no)', () => {
+  it('los límites exportados son los de la migración', () => {
+    expect(A.MAX_PERSONAS).toBe(100)
+    expect(A.MAX_CAMPO_PERSONA).toEqual({ nombre: 200, cargo: 200, area: 200, correo: 320 })
+    expect(A.MAX_FOTOGRAFIA_SQL).toBe(2 * 1024 * 1024)
+    expect(A.MAX_FOTOGRAFIA_JSON).toBeLessThan(A.MAX_FOTOGRAFIA_SQL)
+  })
+
+  it(`más de MAX_PERSONAS elegidas es el bloqueo demasiadas_personas`, async () => {
+    const extra = A.MAX_PERSONAS + 1 - 2                     // la semilla ya trae 2 que aprueban
+    const conMuchas = (d: ProcesoDoc) => {
+      for (let i = 0; i < extra; i++) {
+        d.participantes.push({ id: 'u_p' + i, num: 10 + i, nombre: 'Persona ' + i, rol: '', departamento: '', correo: '', papel: 'aprueba', verif: 'ZZZZ' })
+      }
+    }
+    const finales = (d: ProcesoDoc) => d.participantes.filter(c => c.papel === 'aprueba').map(c => c.id)
+    const todos = finales((() => { const d = docSemilla(); conMuchas(d); return d })())
+    expect(todos).toHaveLength(A.MAX_PERSONAS + 1)
+    const p = await procesoCon(conMuchas)
+    expect(await enviar(p, { seleccion: { conVobo: false, vobo: [], final: todos } })).toEqual({ ok: false, bloqueos: ['demasiadas_personas'] })
+    expect(await solicitudesDe(p.id)).toBe(0)
+    // Se suma a los demás bloqueos (visto bueno vacío).
+    expect(await enviar(p, { seleccion: { conVobo: true, vobo: [], final: todos } })).toEqual({ ok: false, bloqueos: ['vobo_vacio', 'demasiadas_personas'] })
+    const r = await enviado(p, { seleccion: { conVobo: false, vobo: [], final: todos.slice(0, A.MAX_PERSONAS) } })
+    const { count } = await admin.from('aprobacion_personas').select('id', { count: 'exact', head: true }).eq('solicitud_id', r.solicitudId)
+    expect(count).toBe(A.MAX_PERSONAS)
+  })
+
+  // campo del envío → campo del contacto en el documento, y un valor de `n` caracteres.
+  const CAMPOS: [A.CampoPersona, keyof Contacto, (n: number) => string][] = [
+    ['nombre', 'nombre', n => 'N'.repeat(n)],
+    ['cargo', 'rol', n => 'C'.repeat(n)],
+    ['area', 'departamento', n => 'A'.repeat(n)],
+    ['correo', 'correo', n => 'r'.repeat(n - '@ejemplo.co'.length) + '@ejemplo.co'],
+  ]
+  const conRosa = (campo: keyof Contacto, valor: string) =>
+    procesoCon(d => { Object.assign(d.participantes.find(c => c.id === 'u_rosa')!, { [campo]: valor }) })
+
+  it.each(CAMPOS)('%s: en el tope entra; uno más es datos_persona con el contacto, el campo y el máximo', async (campo, delContacto, valor) => {
+    const max = A.MAX_CAMPO_PERSONA[campo]
+    const tope = await conRosa(delContacto, valor(max))
+    const r = await enviado(tope)
+    expect((await persona(r.solicitudId, CODIGOS.rosa))[campo]).toBe(valor(max))
+    const pasado = await conRosa(delContacto, valor(max + 1))
+    const contacto = campo === 'nombre' ? 'N'.repeat(60) : 'Rosa Álvarez'
+    expect(await enviar(pasado)).toEqual({ ok: false, error: 'datos_persona', contacto, campo, maximo: max })
+    expect(await solicitudesDe(pasado.id)).toBe(0)
+  })
+
+  it('cuenta caracteres como la base (puntos de código), no unidades UTF-16', async () => {
+    const max = A.MAX_CAMPO_PERSONA.nombre
+    const r = await enviado(await conRosa('nombre', '😀'.repeat(max)))              // .length = 400
+    expect((await persona(r.solicitudId, CODIGOS.rosa)).nombre).toBe('😀'.repeat(max))
+    expect(await enviar(await conRosa('nombre', '😀'.repeat(max + 1))))
+      .toEqual({ ok: false, error: 'datos_persona', contacto: '😀'.repeat(60), campo: 'nombre', maximo: max })
+  })
+
+  it('devuelve la primera persona que falla en el orden del envío (visto bueno primero) y su primer campo', async () => {
+    const p = await procesoCon(d => {
+      Object.assign(d.participantes.find(c => c.id === 'u_rosa')!, { nombre: 'N'.repeat(201) })       // final
+      Object.assign(d.participantes.find(c => c.id === 'u_carlos')!, { departamento: 'A'.repeat(201), correo: 'x'.repeat(321) })  // vobo 2
+    })
+    expect(await enviar(p)).toEqual({ ok: false, error: 'datos_persona', contacto: 'Carlos Méndez', campo: 'area', maximo: 200 })
+    // Sin visto bueno, Carlos no viaja: falla Rosa.
+    const sel = seleccion()
+    expect(await enviar(p, { seleccion: { ...sel, conVobo: false } }))
+      .toEqual({ ok: false, error: 'datos_persona', contacto: 'N'.repeat(60), campo: 'nombre', maximo: 200 })
+  })
+
+  it('la fotografía de hasta MAX_FOTOGRAFIA_JSON bytes entra; un byte más es documento_grande', async () => {
+    /** Proceso cuya fotografía (armada del documento RELEÍDO, como el servidor) mide el tope + `mas` bytes. */
+    const conFotografia = async (mas: number) => {
+      const p = await crearProcesoPrueba()
+      const doc = (await obtenerProceso(db, p.id))!.documento
+      doc.objetivo += 'x'.repeat(A.MAX_FOTOGRAFIA_JSON + mas - bytesJson(armarFotografia(doc, 'asis', 1)))
+      await guardarComoServidor(p.id, doc)
+      expect(bytesJson(armarFotografia((await obtenerProceso(db, p.id))!.documento, 'asis', 1))).toBe(A.MAX_FOTOGRAFIA_JSON + mas)
+      return p
+    }
+    const tope = await conFotografia(0)
+    const r = await enviado(tope)                                  // la función también lo acepta
+    expect(bytesJson((await solicitud(r.solicitudId)).fotografia)).toBe(A.MAX_FOTOGRAFIA_JSON)
+    const pasado = await conFotografia(1)
+    expect(await enviar(pasado)).toEqual({ ok: false, error: 'documento_grande' })
+    expect(await solicitudesDe(pasado.id)).toBe(0)
+  })
+})
+
 describe('leerAprobaciones', () => {
   it('devuelve solicitudes con personas, sin codigo_hash, de la más nueva a la más vieja', async () => {
     const p = await crearProcesoPrueba()
@@ -212,20 +329,29 @@ describe('registrarManual', () => {
     const p = await crearProcesoPrueba(); const r = await enviado(p)
     const marta = await persona(r.solicitudId, CODIGOS.marta)
     const hoy = diaBogota(0)
-    expect(await A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: hoy, userId })).toBe('ok')
+    expect(await A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: hoy })).toBe('ok')
     const x = await persona(r.solicitudId, CODIGOS.marta)
     expect(x).toMatchObject({ decision: 'aprobado', via: 'manual', registrada_por: userId, comentario: null })
     expect(new Date(x.respondida_at!).toISOString()).toBe(new Date(`${hoy}T12:00:00-05:00`).toISOString())
     // No hay doble respuesta.
-    expect(await A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: hoy, userId })).toBe('ya_respondio')
+    expect(await A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: hoy })).toBe('ya_respondio')
     // El rev no cambia: registrar no toca el documento.
     expect((await fila(p.id)).rev).toBe(r.rev)
+  })
+
+  it('registrada_por sale de la sesión: con otro miembro queda ese otro', async () => {
+    const p = await crearProcesoPrueba(); const r = await enviado(p)
+    const marta = await persona(r.solicitudId, CODIGOS.marta)
+    const datos = { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado' as const, fecha: diaBogota(0) }
+    // Un userId colado en los datos no se usa (el tipo ya no lo admite; en JS podría llegar igual).
+    expect(await A.registrarManual(diego, admin, { ...datos, userId } as A.DatosRegistro)).toBe('ok')
+    expect(await persona(r.solicitudId, CODIGOS.marta)).toMatchObject({ via: 'manual', registrada_por: diegoId })
   })
 
   it('fecha de mañana, anterior al envío o mal formada → fecha', async () => {
     const p = await crearProcesoPrueba(); const r = await enviado(p)
     const marta = await persona(r.solicitudId, CODIGOS.marta)
-    const reg = (fecha: string) => A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha, userId })
+    const reg = (fecha: string) => A.registrarManual(db, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha })
     expect(await reg(diaBogota(1))).toBe('fecha')
     expect(await reg(diaBogota(-1))).toBe('fecha')
     for (const f of ['2026-02-30', '2026-13-01', '26-09-2026', 'hoy', `${diaBogota(0)}T10:00:00Z`, '']) expect(await reg(f)).toBe('fecha')
@@ -235,7 +361,7 @@ describe('registrarManual', () => {
   it('traduce los códigos de la función: etapa, comentario', async () => {
     const p = await crearProcesoPrueba(); const r = await enviado(p)
     const [rosa, marta] = [await persona(r.solicitudId, CODIGOS.rosa), await persona(r.solicitudId, CODIGOS.marta)]
-    const base = { solicitudId: r.solicitudId, fecha: diaBogota(0), userId }
+    const base = { solicitudId: r.solicitudId, fecha: diaBogota(0) }
     expect(await A.registrarManual(db, admin, { ...base, personaId: rosa.id, decision: 'aprobado' })).toBe('etapa')
     expect(await A.registrarManual(db, admin, { ...base, personaId: marta.id, decision: 'cambios', comentario: '  ' })).toBe('comentario')
     expect(await A.registrarManual(db, admin, { ...base, personaId: marta.id, decision: 'cambios', comentario: 'Falta un paso' })).toBe('ok')
@@ -246,7 +372,7 @@ describe('registrarManual', () => {
     const p = await crearProcesoPrueba(); const r = await enviado(p)
     const q = await crearProcesoPrueba(); const otra = await enviado(q)
     const ajena = await persona(otra.solicitudId, CODIGOS.marta)
-    const base = { decision: 'aprobado' as const, fecha: diaBogota(0), userId }
+    const base = { decision: 'aprobado' as const, fecha: diaBogota(0) }
     expect(await A.registrarManual(db, admin, { ...base, solicitudId: NINGUNO, personaId: ajena.id })).toBe('no_existe')
     expect(await A.registrarManual(db, admin, { ...base, solicitudId: r.solicitudId, personaId: ajena.id })).toBe('persona')
     expect(await A.registrarManual(db, admin, { ...base, solicitudId: r.solicitudId, personaId: NINGUNO })).toBe('persona')
@@ -324,7 +450,7 @@ describe('un no miembro (sesión válida sin perfil) no puede nada, aunque la ca
     const marta = await persona(r.solicitudId, CODIGOS.marta)
 
     expect(await A.enviarARevision(ajeno, admin, datosEnvio(p))).toEqual({ ok: false, error: 'no_existe' })
-    expect(await A.registrarManual(ajeno, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: diaBogota(0), userId })).toBe('no_existe')
+    expect(await A.registrarManual(ajeno, admin, { solicitudId: r.solicitudId, personaId: marta.id, decision: 'aprobado', fecha: diaBogota(0) })).toBe('no_existe')
     expect(await A.retirar(ajeno, admin, r.solicitudId)).toBe('no_existe')
     expect(await A.crearTobe(ajeno, admin, { procesoId: p.id, rev: p.rev })).toEqual({ ok: false, error: 'no_existe' })
     expect(await A.crearVersionSiguiente(ajeno, admin, { procesoId: q.id, version: 'asis', rev: r.rev })).toEqual({ ok: false, error: 'no_existe' })
