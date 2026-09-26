@@ -18,7 +18,7 @@ create table kaze.a3_pasos (
   project_id      uuid not null references kaze.projects(id) on delete cascade,
   paso            smallint not null check (paso between 1 and 7),
   estado          text not null default 'todo' check (estado in ('todo','wip','done')),
-  rev             integer not null default 0,
+  rev             integer not null default 0 check (rev >= 0),
   ultimo_guardado uuid,
   updated_at      timestamptz not null default now(),
   updated_by      uuid references kaze.profiles(id) on delete set null,
@@ -40,7 +40,7 @@ create table kaze.actividades (
 create table kaze.cambios_plan (                 -- solo inserción (§3.4)
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
-  actividad_id  uuid references kaze.actividades(id) on delete set null,
+  actividad_id  uuid references kaze.actividades(id),   -- no action: no se borra una actividad con cambios (spec §3.3)
   fin_anterior  date not null,
   fin_nuevo     date not null,
   motivo        text not null check (length(trim(motivo)) > 0),
@@ -71,6 +71,7 @@ create table kaze.compromisos (
 
 create index on kaze.actividades (action_id);
 create index on kaze.cambios_plan (action_id);
+create index on kaze.cambios_plan (actividad_id);
 create index on kaze.reuniones (project_id);
 create index on kaze.compromisos (reunion_id);
 
@@ -96,15 +97,19 @@ begin
 end $$;
 
 create policy "miembros_select" on kaze.cambios_plan for select to authenticated using (kaze.es_miembro());
-create policy "miembros_insert" on kaze.cambios_plan for insert to authenticated with check (kaze.es_miembro());
+-- Nadie registra un cambio a nombre de otro: plan_cambiar_cierre ya pone autor_id = auth.uid().
+create policy "miembros_insert" on kaze.cambios_plan for insert to authenticated
+  with check (kaze.es_miembro() and autor_id = auth.uid());
 
--- GRANTs explícitos. Los alter default privileges de 20260920000002 ya dan select/insert/update/delete
--- a authenticated en tablas nuevas: por eso cambios_plan necesita el revoke.
+-- GRANTs explícitos partiendo de cero, como la migración de Captura: los alter default privileges de
+-- 20260920000002 dan permisos a authenticated en tablas nuevas y el proyecto compartido expone tablas
+-- nuevas solo. cambios_plan queda en select/insert (solo inserción).
+revoke all on kaze.a3_pasos, kaze.actividades, kaze.cambios_plan, kaze.reuniones, kaze.compromisos from anon, public, authenticated;
 grant select, insert, update, delete on kaze.a3_pasos, kaze.actividades, kaze.reuniones, kaze.compromisos to authenticated;
 grant select, insert on kaze.cambios_plan to authenticated;
-revoke update, delete on kaze.cambios_plan from authenticated;
 grant all on kaze.a3_pasos, kaze.actividades, kaze.cambios_plan, kaze.reuniones, kaze.compromisos to service_role;
 -- La sincronización del paso 5 corre como el usuario (security invoker) y toma nextval.
+revoke all on sequence kaze.actions_code_seq from anon, public;
 grant usage, select on sequence kaze.actions_code_seq to authenticated, service_role;
 
 -- Relleno: marca done los pasos 1…avance_pasos de cada proyecto SIN filas en a3_pasos (§3.5).
@@ -124,7 +129,8 @@ as $$
   select count(*)::int from ins
 $$;
 
-revoke execute on function kaze.a3_rellenar_desde_avance() from public, authenticated;
+-- Explícito: el alter default privileges por esquema NO quita el EXECUTE global de PUBLIC.
+revoke execute on function kaze.a3_rellenar_desde_avance() from public, anon, authenticated;
 grant execute on function kaze.a3_rellenar_desde_avance() to service_role;
 
 select kaze.a3_rellenar_desde_avance();

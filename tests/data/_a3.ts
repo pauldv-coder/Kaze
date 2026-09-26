@@ -66,6 +66,6 @@ export async function accionesPlan(projectId: string) {
   return data
 }
 
-// `guardar()` (a3_guardar_paso, Task 0.2) y `marcar()` (a3_marcar_paso, Task 0.3) se agregan aquí
-// cuando esas funciones existan: hasta entonces el nombre del RPC no está en `Database['Functions']`
-// y `db.rpc(...)` no compila (regla: sin `any`).
+// `guardar()` (a3_guardar_paso) y `marcar()` (a3_marcar_paso) se agregan aquí en la Task 0.2, cuando
+// ambos RPC existan: hasta entonces el nombre no está en `Database['Functions']` y `db.rpc(...)` no
+// compila (regla: sin `any`).
