@@ -2384,7 +2384,9 @@ export class ColaGuardado<D> {
   reciente con el mismo `guardadoId` y el mismo `rev` — correcto, porque el intento anterior no entró
   (si hubiera entrado, el servidor respondería `ok` por `ultimo_guardado` y los cambios nuevos
   saldrían en el siguiente guardado). Si el test del caso de red no pasa con esta semántica, ajustar la
-  implementación, no el test.
+  implementación, no el test. Contrato con el servidor (revisión de la 2.4): es reintento propio solo si
+  `ultimo_guardado === guardadoId`; las funciones SQL que suben el `rev` (enviar, versión siguiente,
+  crear To-Be) ponen `ultimo_guardado = null`, así que un reintento después de ellas da `conflicto`.
 - [ ] **Step 4:** PASS. **Step 5: Commit** `feat(captura): cola de guardado con un envío en vuelo`
 
 ### Task 4.5: `ui.tsx` y descarga
@@ -2497,10 +2499,13 @@ export async function cambiarVinculosAction(id: string, clientId: string, projec
   if (![id, clientId].every(x => UUID.test(x)) || (projectId !== null && !UUID.test(projectId))) throw new Error('Datos inválidos')
   await cambiarVinculos(supabase, id, { clientId, projectId })
 }
-export async function cambiarPrefijoAction(id: string, prefijo: string) {
+// Revisión de la 2.4: cambiar el prefijo sube el rev (cierra la carrera con el envío a revisión).
+// El editor llama antes a `cola.ahoraMismo()`, pasa `cola.rev` y con la respuesta hace `cola.fijarRev(rev)`.
+// Usa la firma y la forma de retorno que quedaron en lib/data/procesos.ts (manda el código).
+export async function cambiarPrefijoAction(id: string, prefijo: string, revEsperada: number) {
   const { supabase } = await requireMiembro()
-  if (!UUID.test(id) || typeof prefijo !== 'string') throw new Error('Datos inválidos')
-  await cambiarPrefijo(supabase, id, prefijo)
+  if (!UUID.test(id) || typeof prefijo !== 'string' || !Number.isInteger(revEsperada)) throw new Error('Datos inválidos')
+  return cambiarPrefijo(supabase, id, prefijo, revEsperada)
 }
 ```
 - [ ] **Step 5: `page.tsx`** (server component):
