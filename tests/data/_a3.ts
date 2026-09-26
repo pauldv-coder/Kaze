@@ -2,7 +2,7 @@
 import { config } from 'dotenv'
 config({ path: '.env.local' })
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { Database } from '@/lib/database.types'
+import type { Database, Json } from '@/lib/database.types'
 
 // Mismo tipo que usan lib/data/*.ts (`SupabaseClient<Database>`) y mismo patrón de cliente que
 // tests/data/rls-no-miembro.test.ts: así el cliente de prueba se puede pasar a lib/data/a3/*.
@@ -66,6 +66,14 @@ export async function accionesPlan(projectId: string) {
   return data
 }
 
-// `guardar()` (a3_guardar_paso) y `marcar()` (a3_marcar_paso) se agregan aquí en la Task 0.2, cuando
-// ambos RPC existan: hasta entonces el nombre no está en `Database['Functions']` y `db.rpc(...)` no
-// compila (regla: sin `any`).
+export function guardar(db: DB, projectId: string, paso: number, contenido: Json, rev: number,
+  guardadoId: string = crypto.randomUUID(), tieneContenido = true) {
+  return db.rpc('a3_guardar_paso', {
+    p_project_id: projectId, p_paso: paso, p_contenido: contenido,
+    p_rev_esperado: rev, p_guardado_id: guardadoId, p_tiene_contenido: tieneContenido,
+  })
+}
+
+export function marcar(db: DB, projectId: string, paso: number, completo: boolean) {
+  return db.rpc('a3_marcar_paso', { p_project_id: projectId, p_paso: paso, p_completo: completo })
+}

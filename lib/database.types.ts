@@ -905,7 +905,26 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      a3_guardar_paso: {
+        Args: {
+          p_contenido: Json
+          p_guardado_id: string
+          p_paso: number
+          p_project_id: string
+          p_rev_esperado: number
+          p_tiene_contenido: boolean
+        }
+        Returns: Json
+      }
+      a3_marcar_paso: {
+        Args: { p_completo: boolean; p_paso: number; p_project_id: string }
+        Returns: Json
+      }
       a3_rellenar_desde_avance: { Args: never; Returns: number }
+      a3_tocar_paso: {
+        Args: { p_paso: number; p_project_id: string }
+        Returns: string
+      }
       aprobacion_enviar: {
         Args: {
           p_con_vobo: boolean
