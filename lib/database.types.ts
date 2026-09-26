@@ -105,6 +105,179 @@ export type Database = {
           },
         ]
       }
+      aprobacion_intentos: {
+        Row: {
+          created_at: string
+          id: number
+          ip_hash: string
+          ok: boolean
+          solicitud_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: never
+          ip_hash: string
+          ok: boolean
+          solicitud_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          ip_hash?: string
+          ok?: boolean
+          solicitud_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aprobacion_intentos_solicitud_id_fkey"
+            columns: ["solicitud_id"]
+            isOneToOne: false
+            referencedRelation: "aprobacion_solicitudes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aprobacion_personas: {
+        Row: {
+          area: string | null
+          cargo: string | null
+          codigo: string
+          codigo_hash: string
+          comentario: string | null
+          contacto_num: number
+          correo: string | null
+          decision: string
+          etapa: string
+          id: string
+          nombre: string
+          orden: number
+          registrada_por: string | null
+          respondida_at: string | null
+          solicitud_id: string
+          via: string | null
+        }
+        Insert: {
+          area?: string | null
+          cargo?: string | null
+          codigo: string
+          codigo_hash: string
+          comentario?: string | null
+          contacto_num: number
+          correo?: string | null
+          decision?: string
+          etapa: string
+          id?: string
+          nombre: string
+          orden: number
+          registrada_por?: string | null
+          respondida_at?: string | null
+          solicitud_id: string
+          via?: string | null
+        }
+        Update: {
+          area?: string | null
+          cargo?: string | null
+          codigo?: string
+          codigo_hash?: string
+          comentario?: string | null
+          contacto_num?: number
+          correo?: string | null
+          decision?: string
+          etapa?: string
+          id?: string
+          nombre?: string
+          orden?: number
+          registrada_por?: string | null
+          respondida_at?: string | null
+          solicitud_id?: string
+          via?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aprobacion_personas_registrada_por_fkey"
+            columns: ["registrada_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "aprobacion_personas_solicitud_id_fkey"
+            columns: ["solicitud_id"]
+            isOneToOne: false
+            referencedRelation: "aprobacion_solicitudes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aprobacion_solicitudes: {
+        Row: {
+          cerrada_at: string | null
+          con_vobo: boolean
+          diagrama_svg: string | null
+          enlace_token: string
+          enviada_at: string
+          enviada_por: string | null
+          estado: string
+          fotografia: Json
+          id: string
+          numero: number
+          proceso_id: string
+          remitente_correo: string
+          remitente_nombre: string
+          ronda: number
+          version: string
+        }
+        Insert: {
+          cerrada_at?: string | null
+          con_vobo: boolean
+          diagrama_svg?: string | null
+          enlace_token: string
+          enviada_at?: string
+          enviada_por?: string | null
+          estado?: string
+          fotografia: Json
+          id?: string
+          numero: number
+          proceso_id: string
+          remitente_correo: string
+          remitente_nombre: string
+          ronda: number
+          version: string
+        }
+        Update: {
+          cerrada_at?: string | null
+          con_vobo?: boolean
+          diagrama_svg?: string | null
+          enlace_token?: string
+          enviada_at?: string
+          enviada_por?: string | null
+          estado?: string
+          fotografia?: Json
+          id?: string
+          numero?: number
+          proceso_id?: string
+          remitente_correo?: string
+          remitente_nombre?: string
+          ronda?: number
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aprobacion_solicitudes_enviada_por_fkey"
+            columns: ["enviada_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "aprobacion_solicitudes_proceso_id_fkey"
+            columns: ["proceso_id"]
+            isOneToOne: false
+            referencedRelation: "procesos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       business_cases: {
         Row: {
           ahorro_bruto_anual: number | null
@@ -295,6 +468,89 @@ export type Database = {
             columns: ["kpi_id"]
             isOneToOne: false
             referencedRelation: "kpis"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      procesos: {
+        Row: {
+          client_id: string
+          codigo: string | null
+          created_at: string
+          created_by: string | null
+          documento: Json
+          id: string
+          nombre: string | null
+          numero_asis: number
+          numero_tobe: number | null
+          prefijo: string
+          project_id: string | null
+          rev: number
+          ultimo_guardado: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          client_id: string
+          codigo?: string | null
+          created_at?: string
+          created_by?: string | null
+          documento: Json
+          id?: string
+          nombre?: string | null
+          numero_asis?: number
+          numero_tobe?: number | null
+          prefijo: string
+          project_id?: string | null
+          rev?: number
+          ultimo_guardado?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          client_id?: string
+          codigo?: string | null
+          created_at?: string
+          created_by?: string | null
+          documento?: Json
+          id?: string
+          nombre?: string | null
+          numero_asis?: number
+          numero_tobe?: number | null
+          prefijo?: string
+          project_id?: string | null
+          rev?: number
+          ultimo_guardado?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "procesos_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]

@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { config } from 'dotenv'
 config({ path: '.env.local' })
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { getProjectsList } from '@/lib/data/projects'
 import { getProjectsSummary } from '@/lib/data/summary'
+import { adminDb, clienteAndrade, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos } from './_captura'
 
 // Cliente ANON firmado como un usuario que existe en auth.users pero NO tiene
 // fila en kaze.profiles: el equivalente a alguien del CMS. Debe ver CERO.
@@ -40,5 +41,23 @@ describe('un authenticated que NO es miembro de Kaze', () => {
     // 42501 = rechazo de RLS. Sin fijar el código, esta aserción pasaría también
     // por un error trivial (columna mal escrita, NOT NULL) y parecería idéntica.
     expect(error?.code).toBe('42501')
+  })
+
+  describe('captura de procesos', () => {
+    // El seed no trae procesos: sin una fila real, "ve 0" pasaría con la tabla vacía.
+    beforeAll(async () => { await crearSolicitudPrueba((await crearProcesoPrueba()).id) })
+    afterAll(() => limpiarProcesos())
+
+    it('no lee procesos ni aprobaciones', async () => {
+      for (const t of ['procesos', 'aprobacion_solicitudes', 'aprobacion_personas'] as const) {
+        const { data, error } = await db.from(t).select('id')
+        expect(error).toBeNull()
+        expect(data).toHaveLength(0)
+      }
+      const { error } = await db.from('procesos').insert({ client_id: await clienteAndrade(adminDb()), prefijo: 'TST', documento: {} })
+      // 42501 también sería la falta de grant: el mensaje confirma que lo frena RLS (es_miembro).
+      expect(error?.code).toBe('42501')
+      expect(error?.message).toMatch(/row-level security policy for table "procesos"/)
+    })
   })
 })
