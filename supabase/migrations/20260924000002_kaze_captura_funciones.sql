@@ -179,7 +179,7 @@ create function kaze.crear_version_siguiente(p_proceso uuid, p_version text, p_r
 returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
-declare v_rev int; v_asis int; v_tobe int;
+declare v_rev int; v_asis int; v_tobe int; v_estado text;
 begin
   -- Antes de todo: sin esta guardia, p_version null caía hasta el final y subía el rev y el número
   -- del To-Be sin retirar su solicitud abierta; y p_rev null se saltaba la comparación de rev.
@@ -196,6 +196,18 @@ begin
     end if;
     update kaze.procesos set numero_tobe = 1, documento = p_documento, rev = rev + 1 where id = p_proceso returning rev into v_rev;
     return jsonb_build_object('numero', 1, 'rev', v_rev);
+  end if;
+  -- La versión siguiente solo se crea desde `revision` o `aprobado` («Crear As-Is v2 para editar»,
+  -- como en el prototipo, §5.7). Estado derivado (§6.2): la solicitud de ronda más alta del número
+  -- actual; sin solicitud, o retirada, es borrador. Se bloquea también esa solicitud: registrar y
+  -- retirar la bloquean a ella (no al proceso), y sin este `for update` un retiro concurrente la
+  -- dejaría en borrador entre la lectura y el cambio de número.
+  select estado into v_estado from kaze.aprobacion_solicitudes
+    where proceso_id = p_proceso and version = p_version
+      and numero = case p_version when 'asis' then v_asis else v_tobe end
+    order by ronda desc limit 1 for update;
+  if v_estado is null or v_estado not in ('revision', 'aprobada') then
+    return jsonb_build_object('error', 'estado');
   end if;
   update kaze.aprobacion_solicitudes set estado = 'retirada', cerrada_at = now()
     where proceso_id = p_proceso and version = p_version and estado = 'revision';

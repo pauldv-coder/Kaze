@@ -280,6 +280,66 @@ describe('crear_version_siguiente y retirar', () => {
     expect(data).toMatchObject({ numero: 2 })
     expect(await estado(r.solicitud as string)).toBe('retirada')
   })
+  it('desde aprobado sube el número; la aprobada queda como historial y la v2 nace en borrador', async () => {
+    const p = await crearProcesoPrueba(); const { r } = await enviar(p.id, p.rev, [P('final', 1, 3, 'CBM-03-R4TN')], false)
+    const s = r.solicitud as string
+    expect(await registrar(s, await personaPorCodigo(s, 'CBM-03-R4TN'), 'aprobado')).toBe('ok')
+    const v2 = await crearVersion(p.id, 'asis', r.rev)
+    expect(v2).toEqual({ numero: 2, rev: (r.rev as number) + 1 })
+    expect(await estado(s)).toBe('aprobada')
+    // El estado se deriva del número ACTUAL: la v2 no tiene solicitudes (borrador), la aprobación de la v1 no cuenta.
+    expect(await crearVersion(p.id, 'asis', v2.rev)).toEqual({ error: 'estado' })
+  })
+  it('desde borrador, cambios o tras retirar → estado, sin tocar número, rev ni solicitudes', async () => {
+    const a = await crearProcesoPrueba()                                   // borrador: ninguna solicitud
+    expect(await crearVersion(a.id, 'asis', a.rev)).toEqual({ error: 'estado' })
+    expect(await proceso(a.id)).toMatchObject({ rev: a.rev, numero_asis: 1 })
+
+    const b = await crearProcesoPrueba(); const eb = await enviar(b.id, b.rev); const sb = eb.r.solicitud as string
+    expect(await registrar(sb, await personaPorCodigo(sb, 'CBM-01-P3GM'), 'cambios', 'Falta un paso')).toBe('ok')
+    expect(await crearVersion(b.id, 'asis', eb.r.rev)).toEqual({ error: 'estado' })
+    expect(await proceso(b.id)).toMatchObject({ rev: eb.r.rev, numero_asis: 1 })
+    expect(await estado(sb)).toBe('cambios')
+
+    const c = await crearProcesoPrueba(); const ec = await enviar(c.id, c.rev); const sc = ec.r.solicitud as string
+    expect((await db.rpc('aprobacion_retirar', { p_solicitud: sc })).data).toBe('ok')
+    expect(await crearVersion(c.id, 'asis', ec.r.rev)).toEqual({ error: 'estado' })
+    expect(await proceso(c.id)).toMatchObject({ rev: ec.r.rev, numero_asis: 1 })
+
+    // To-Be: crearlo (null → 1) no pasa por la regla; subirlo a 2 desde borrador, sí.
+    const doc = a.documento as { versiones: Record<string, unknown> }
+    const conTobe = { ...doc, versiones: { ...doc.versiones, tobe: doc.versiones.asis } }
+    const t1 = await crearVersion(a.id, 'tobe', a.rev, conTobe)
+    expect(t1).toEqual({ numero: 1, rev: a.rev + 1 })
+    expect(await crearVersion(a.id, 'tobe', t1.rev, conTobe)).toEqual({ error: 'estado' })
+    expect(await proceso(a.id)).toMatchObject({ rev: t1.rev, numero_tobe: 1 })
+  })
+  it('se deriva de la ronda más alta: cambios en la ronda 1 y revisión en la 2 → procede y retira la 2', async () => {
+    const p = await crearProcesoPrueba(); const e1 = await enviar(p.id, p.rev); const s1 = e1.r.solicitud as string
+    expect(await registrar(s1, await personaPorCodigo(s1, 'CBM-01-P3GM'), 'cambios', 'Falta un paso')).toBe('ok')
+    const e2 = await enviar(p.id, e1.r.rev as number)
+    expect(e2.r).toMatchObject({ numero: 1, ronda: 2 })
+    expect(await crearVersion(p.id, 'asis', e2.r.rev)).toMatchObject({ numero: 2 })
+    expect(await estado(e2.r.solicitud as string)).toBe('retirada')
+    expect(await estado(s1)).toBe('cambios')
+  })
+  it('retirar y versión siguiente en paralelo: gana una, nunca las dos (el número no sube desde borrador)', async () => {
+    // Dos clientes (dos conexiones) y cinco carreras. Sin el `for update` de la solicitud en
+    // crear_version_siguiente, el retiro puede colarse entre la lectura del estado y el cambio de número.
+    const otro = adminDb()
+    for (let i = 0; i < 5; i++) {
+      const p = await crearProcesoPrueba(); const { r } = await enviar(p.id, p.rev); const s = r.solicitud as string
+      const [ret, ver] = await Promise.all([
+        otro.rpc('aprobacion_retirar', { p_solicitud: s }).then(x => { if (x.error) throw x.error; return x.data }),
+        crearVersion(p.id, 'asis', r.rev),
+      ])
+      const carrera = `carrera ${i + 1}: retirar=${ret} versión=${JSON.stringify(ver)}`
+      if (ret === 'ok') expect(ver, carrera).toEqual({ error: 'estado' })
+      else expect([ret, ver], carrera).toEqual(['no_abierta', { numero: 2, rev: (r.rev as number) + 1 }])
+      expect(await estado(s)).toBe('retirada')
+      expect((await proceso(p.id)).numero_asis, carrera).toBe(ret === 'ok' ? 1 : 2)
+    }
+  })
   it('retirar solo desde revision', async () => {
     const p = await crearProcesoPrueba(); const { r } = await enviar(p.id, p.rev)
     expect((await db.rpc('aprobacion_retirar', { p_solicitud: r.solicitud as string })).data).toBe('ok')
