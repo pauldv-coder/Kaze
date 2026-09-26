@@ -1864,11 +1864,17 @@ export async function cambiarPrefijo(db: DB, id: string, prefijo: string) {
   const { error } = await db.from('procesos').update({ prefijo: p }).eq('id', id)
   if (error) throw error
 }
+/** Decisión 2026-09-26 (revisión de la 2.1): `aprobacion_solicitudes.proceso_id` es `on delete restrict`:
+ *  un proceso que pasó por aprobación se conserva como evidencia. El 23503 se traduce a un mensaje. */
 export async function eliminarProceso(db: DB, id: string) {
   const { error } = await db.from('procesos').delete().eq('id', id)
+  if (error?.code === '23503') throw new Error('Este proceso ya pasó por aprobación: se conserva como evidencia y no se puede eliminar.')
   if (error) throw error
 }
 ```
+  Test adicional en `procesos.test.ts`: `eliminarProceso` de un proceso con una solicitud lanza con ese
+  mensaje; sin solicitudes, lo borra. `ProcesoListaRow` gana `tieneSolicitudes: boolean` (de las mismas
+  solicitudes que ya lee `listarProcesos`) para que la lista oculte «Eliminar» en esos procesos.
 - [ ] **Step 4:** Run → PASS. **Step 5: Commit** `feat(data): procesos con guardado por rev y guardia de versión bloqueada`
 
 ### Task 2.5: `lib/data/aprobaciones.ts` (lado del miembro)
@@ -2385,6 +2391,8 @@ export class ColaGuardado<D> {
 - [ ] **Step 1: Datos de e2e** — `e2e/_datos.ts`: igual que `tests/data/_captura.ts` pero exportando
   `crearProcesoE2E(nombre)` (inserta la semilla con el cliente de servicio y devuelve el id) y
   `borrarProcesoE2E(id)`. Cada spec de F4–F7 crea el suyo en `beforeAll` y lo borra en `afterAll`.
+  `borrarProcesoE2E` borra primero sus `aprobacion_solicitudes` con el cliente de servicio: el proceso
+  tiene `on delete restrict` desde ellas (la evidencia no se borra con el proceso).
 - [ ] **Step 2: Test e2e que falla** — `e2e/editor-cabecera.spec.ts` (ESCENARIOS B1–B6 y N1–N2, N5):
 ```ts
 import { test, expect } from '@playwright/test'
