@@ -188,7 +188,7 @@ describe('a3_marcar_paso (spec §4.6)', () => {
     } finally { await p.borrar() }
   })
 
-  it('un no-miembro recibe P0002 y anon no tiene EXECUTE', async () => {
+  it('un no-miembro recibe P0002 y anon no llega al esquema (42501)', async () => {
     const p = await proyectoDePrueba()
     try {
       expect((await marcar(ajeno, p.id, 1, true)).error?.code).toBe('P0002')
@@ -203,6 +203,14 @@ describe('a3_marcar_paso (spec §4.6)', () => {
     try {
       expect((await marcar(carmen, p.id, 0, true)).error?.code).toBe('22023')
       expect((await marcar(carmen, p.id, 8, true)).error?.code).toBe('22023')
+    } finally { await p.borrar() }
+  })
+
+  it('con p_completo nulo es un error 22004', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { error } = await marcar(carmen, p.id, 1, null as unknown as boolean)
+      expect(error?.code).toBe('22004')
     } finally { await p.borrar() }
   })
 })
