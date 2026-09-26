@@ -1,40 +1,50 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
-import { adminDb, anonDb, sesionDe, crearProcesoPrueba, limpiarProcesos, type DB } from './_captura'
-import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
-import type { Database } from '@/lib/database.types'
+import { spawn } from 'node:child_process'
 import type { PostgrestError } from '@supabase/supabase-js'
+import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, type DB } from './_captura'
+import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
+import { diaDelNegocio } from '@/lib/data/metrics'
+import type { Database } from '@/lib/database.types'
 
-type ArgsEnviar = Database['kaze']['Functions']['aprobacion_enviar']['Args']
+type Fn = Database['kaze']['Functions']
+type ArgsEnviar = Fn['aprobacion_enviar']['Args']
+type ArgsRegistrar = Fn['aprobacion_registrar']['Args']
 type Resultado = Record<string, unknown>
+type Doc = { nombre: string; codigoDoc: string; versiones: Record<string, unknown> }
 
 const db = adminDb()
 const SAL = 'sal-de-pruebas-de-al-menos-32-caracteres'   // hashIp exige ≥ 32 caracteres
 const NINGUNO = '00000000-0000-4000-8000-000000000000'
+const MB2 = 2 * 1024 * 1024
 const P = (etapa: string, orden: number, num: number, codigo: string) =>
   ({ etapa, orden, contacto_num: num, nombre: 'N' + num, cargo: 'C', area: 'A', correo: `n${num}@ejemplo.co`, codigo, codigo_hash: hashCodigo(codigo) })
 const PERSONAS = [P('vobo', 1, 1, 'CBM-01-P3GM'), P('vobo', 2, 4, 'CBM-04-C8WQ'), P('final', 1, 3, 'CBM-03-R4TN'), P('final', 2, 5, 'CBM-05-L5HZ')]
 
-const argsEnviar = (procesoId: string, rev: number, personas: unknown = PERSONAS, conVobo = true): ArgsEnviar => ({
-  p_proceso: procesoId, p_version: 'asis', p_rev: rev, p_con_vobo: conVobo, p_token: nuevoToken(),
+/** Día de Bogotá desplazado `n` días desde hoy ('YYYY-MM-DD'), y un instante de ese día (Bogotá es UTC-5 todo el año). */
+const diaBogota = (n: number) => diaDelNegocio(new Date(Date.now() + n * 86_400_000))
+const enBogota = (n: number, hora = '12:00:00') => `${diaBogota(n)}T${hora}-05:00`
+const modeloAsis = (p: { documento: unknown }) => (p.documento as Doc).versiones.asis
+
+const argsEnviar = (procesoId: string, rev: number, personas: unknown = PERSONAS, conVobo = true, version = 'asis'): ArgsEnviar => ({
+  p_proceso: procesoId, p_version: version, p_rev: rev, p_con_vobo: conVobo, p_token: nuevoToken(),
   p_fotografia: {}, p_svg: null as never, p_remitente_nombre: 'Carmen', p_remitente_correo: 'carmen@cota.test',
   p_enviada_por: null as never, p_personas: personas as never,
 })
 /** Llama a aprobacion_enviar y exige que NO haya excepción: todo rechazo debe volver como { error }. */
-async function rpcEnviar(args: ArgsEnviar) {
-  const { data, error } = await db.rpc('aprobacion_enviar', args)
+async function rpcEnviar(args: ArgsEnviar, c: DB = db) {
+  const { data, error } = await c.rpc('aprobacion_enviar', args)
   if (error) throw error
   return data as Resultado
 }
-async function enviar(procesoId: string, rev: number, personas: unknown = PERSONAS, conVobo = true) {
-  const args = argsEnviar(procesoId, rev, personas, conVobo)
+async function enviar(procesoId: string, rev: number, personas: unknown = PERSONAS, conVobo = true, version = 'asis') {
+  const args = argsEnviar(procesoId, rev, personas, conVobo, version)
   return { r: await rpcEnviar(args), token: args.p_token }
 }
-const identificar = async (token: string, codigo: string, ip = '1.1.1.1') => {
-  const { data, error } = await db.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp(ip, SAL) })
+const identificar = async (token: string, codigo: string, ip = '1.1.1.1', c: DB = db) => {
+  const { data, error } = await c.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp(ip, SAL) })
   if (error) throw error
   return data as Record<string, string>
 }
-type ArgsRegistrar = Database['kaze']['Functions']['aprobacion_registrar']['Args']
 async function rpcRegistrar(args: ArgsRegistrar, c: DB = db) {
   const { data, error } = await c.rpc('aprobacion_registrar', args)
   if (error) throw error
@@ -43,8 +53,8 @@ async function rpcRegistrar(args: ArgsRegistrar, c: DB = db) {
 const registrar = (sol: string, per: string, decision: string, comentario: string | null = null, c: DB = db) =>
   rpcRegistrar({ p_solicitud: sol, p_persona: per, p_decision: decision, p_comentario: comentario as never, p_via: 'enlace',
     p_registrada_por: null as never, p_fecha: null as never }, c)
-async function crearVersion(procesoId: string, version: unknown, rev: unknown, documento: unknown = null) {
-  const { data, error } = await db.rpc('crear_version_siguiente', { p_proceso: procesoId, p_version: version as never, p_rev: rev as never, p_documento: documento as never })
+async function crearVersion(procesoId: string, version: unknown, rev: unknown, tobe: unknown = null) {
+  const { data, error } = await db.rpc('crear_version_siguiente', { p_proceso: procesoId, p_version: version as never, p_rev: rev as never, p_tobe: tobe as never })
   if (error) throw error
   return data as Resultado
 }
@@ -64,8 +74,43 @@ const intentosDe = (solicitudId?: string) => {
   const q = db.from('aprobacion_intentos').select('id', { count: 'exact', head: true })
   return cuenta(solicitudId ? q.eq('solicitud_id', solicitudId) : q)
 }
+/** Proceso con To-Be y dos solicitudes abiertas (As-Is y To-Be) con las mismas personas. El To-Be se
+ *  habilita escribiendo numero_tobe como servidor: aquí solo importa que existan las dos solicitudes. */
+async function dosAbiertas() {
+  const p = await crearProcesoPrueba()
+  const t = await db.from('procesos').update({ numero_tobe: 1 }).eq('id', p.id)
+  if (t.error) throw t.error
+  const a = await enviar(p.id, p.rev)
+  const b = await enviar(p.id, a.r.rev as number, PERSONAS, true, 'tobe')
+  expect(b.r).toMatchObject({ numero: 1, ronda: 1 })
+  return { procesoId: p.id, tokAsis: a.token, tokTobe: b.token, solAsis: a.r.solicitud as string, solTobe: b.r.solicitud as string }
+}
+/** Retiene la fila de la solicitud (`for update`) desde OTRA conexión —psql dentro del contenedor del
+ *  stack local— durante `segundos`: PostgREST abre y cierra una transacción por llamada, así que es la
+ *  única forma de sostener un bloqueo entre peticiones. `listo` resuelve con el bloqueo ya tomado. */
+function retenerSolicitud(id: string, segundos: number) {
+  const psql = spawn('docker', ['exec', 'supabase_db_cota', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+    '-c', 'begin', '-c', `select 'retenida' from kaze.aprobacion_solicitudes where id = '${id}' for update`,
+    '-c', `select pg_sleep(${segundos})`, '-c', 'commit'])
+  const fin = new Promise<void>((ok, mal) => {
+    psql.on('error', mal)
+    psql.on('close', c => (c === 0 ? ok() : mal(new Error('psql salió con ' + c))))
+  })
+  const listo = new Promise<void>((ok, mal) => {
+    psql.stdout.on('data', (b: Buffer) => { if (b.toString().includes('retenida')) ok() })
+    fin.then(() => mal(new Error('psql terminó sin retener la fila')), mal)
+  })
+  return { listo, fin }
+}
 
+let carmenId: string
+beforeAll(async () => { carmenId = (await sesionDe('carmen@cota.test')).userId })
 afterAll(() => limpiarProcesos())
+
+/** Registro a mano (como el analista): vía manual, registrador = Carmen, fecha declarada. */
+const aMano = (sol: string, per: string, fecha: string | null, decision = 'aprobado', comentario: string | null = null) =>
+  rpcRegistrar({ p_solicitud: sol, p_persona: per, p_decision: decision, p_comentario: comentario as never, p_via: 'manual',
+    p_registrada_por: carmenId, p_fecha: fecha as never })
 
 describe('aprobacion_enviar', () => {
   it('crea solicitud y personas, y sube el rev', async () => {
@@ -84,38 +129,88 @@ describe('aprobacion_enviar', () => {
     expect((await enviar(q.id, q.rev, [P('vobo', 1, 1, 'A-01-AAAA'), P('final', 1, 1, 'A-01-AAAA')])).r.error).toBe('repetidos')
     expect((await enviar(q.id, q.rev, [P('vobo', 1, 1, 'A-01-AAAA')])).r.error).toBe('sin_final')
   })
-  it('argumentos mal formados vuelven como error, sin excepción, sin crear nada y sin subir el rev', async () => {
+  it('pedir visto bueno sin nadie que lo dé → vobo_vacio', async () => {
+    const p = await crearProcesoPrueba()
+    expect((await enviar(p.id, p.rev, [P('final', 1, 3, 'CBM-03-R4TN')], true)).r.error).toBe('vobo_vacio')
+    expect(await solicitudesDe(p.id)).toBe(0)
+  })
+  it('argumentos mal formados o fuera de tamaño vuelven como invalido, sin excepción, sin crear nada ni subir el rev', async () => {
     const p = await crearProcesoPrueba()
     const base = argsEnviar(p.id, p.rev)
     const sinHash: Record<string, unknown> = P('final', 1, 3, 'CBM-03-R4TN')
     delete sinHash.codigo_hash
-    const casos: [string, Partial<Record<keyof ArgsEnviar, unknown>>, string][] = [
-      ['versión desconocida', { p_version: 'otra' }, 'invalido'],
-      ['versión null', { p_version: null }, 'invalido'],
-      ['rev null (no se salta la comparación)', { p_rev: null }, 'invalido'],
-      ['con_vobo null', { p_con_vobo: null }, 'invalido'],
-      ['token corto', { p_token: 'corto' }, 'invalido'],
-      ['fotografía que no es objeto', { p_fotografia: [] }, 'invalido'],
-      ['personas: objeto', { p_personas: { etapa: 'final' } }, 'invalido'],
-      ['personas: escalar', { p_personas: 'final' }, 'invalido'],
-      ['personas: null', { p_personas: null }, 'invalido'],
-      ['personas: vacío', { p_personas: [] }, 'sin_final'],
-      ['persona que no es objeto', { p_personas: [1] }, 'invalido'],
-      ['persona sin codigo_hash', { p_personas: [sinHash] }, 'invalido'],
-      ['codigo_hash que no es sha256', { p_personas: [{ ...P('final', 1, 3, 'X'), codigo_hash: 'abc' }] }, 'invalido'],
-      ['etapa desconocida', { p_personas: [P('otra', 1, 3, 'CBM-03-R4TN')] }, 'invalido'],
-      ['contacto_num como texto', { p_personas: [{ ...P('final', 1, 3, 'CBM-03-R4TN'), contacto_num: '3' }] }, 'invalido'],
-      ['contacto_num decimal', { p_personas: [{ ...P('final', 1, 3, 'CBM-03-R4TN'), contacto_num: 3.5 }] }, 'invalido'],
-      ['orden ausente', { p_personas: [{ ...P('final', 1, 3, 'CBM-03-R4TN'), orden: undefined }] }, 'invalido'],
-      ['nombre vacío', { p_personas: [{ ...P('final', 1, 3, 'CBM-03-R4TN'), nombre: '  ' }] }, 'invalido'],
-      ['vobo sin pedir visto bueno', { p_con_vobo: false }, 'invalido'],
+    const una = (cambio: Record<string, unknown>) => ({ p_personas: [{ ...P('final', 1, 3, 'CBM-03-R4TN'), ...cambio }] })
+    const largo41 = 'C'.repeat(41)
+    const casos: [string, Partial<Record<keyof ArgsEnviar, unknown>>][] = [
+      ['versión desconocida', { p_version: 'otra' }],
+      ['versión null', { p_version: null }],
+      ['rev null (no se salta la comparación)', { p_rev: null }],
+      ['con_vobo null', { p_con_vobo: null }],
+      ['token corto', { p_token: 'corto' }],
+      ['fotografía que no es objeto', { p_fotografia: [] }],
+      ['fotografía de más de 2 MB', { p_fotografia: { x: 'x'.repeat(MB2 + 1) } }],
+      ['SVG de más de 2 MB', { p_svg: 'x'.repeat(MB2 + 1) }],
+      ['remitente de 201', { p_remitente_nombre: 'r'.repeat(201) }],
+      ['correo del remitente de 321', { p_remitente_correo: 'r'.repeat(321) }],
+      ['personas: objeto', { p_personas: { etapa: 'final' } }],
+      ['personas: escalar', { p_personas: 'final' }],
+      ['personas: null', { p_personas: null }],
+      ['personas: vacío', { p_personas: [] }],
+      ['101 personas', { p_personas: Array.from({ length: 101 }, (_, i) => P('final', i + 1, i + 1, `CBM-${i}-ZZZZ`)) }],
+      ['persona que no es objeto', { p_personas: [1] }],
+      ['persona sin codigo_hash', { p_personas: [sinHash] }],
+      ['codigo_hash que no es sha256', una({ codigo_hash: 'abc' })],
+      ['etapa desconocida', { p_personas: [P('otra', 1, 3, 'CBM-03-R4TN')] }],
+      ['contacto_num como texto', una({ contacto_num: '3' })],
+      ['contacto_num decimal', una({ contacto_num: 3.5 })],
+      ['orden ausente', una({ orden: undefined })],
+      ['nombre vacío', una({ nombre: '  ' })],
+      ['nombre de 201', una({ nombre: 'n'.repeat(201) })],
+      ['cargo de 201', una({ cargo: 'c'.repeat(201) })],
+      ['cargo numérico', una({ cargo: 5 })],
+      ['área de 201', una({ area: 'a'.repeat(201) })],
+      ['correo de 321', una({ correo: 'c'.repeat(321) })],
+      ['correo como objeto', una({ correo: {} })],
+      ['código de 41', una({ codigo: largo41, codigo_hash: hashCodigo(largo41) })],
+      ['vobo sin pedir visto bueno', { p_con_vobo: false }],
     ]
-    for (const [caso, cambio, esperado] of casos) {
+    for (const [caso, cambio] of casos) {
       const r = await rpcEnviar({ ...base, ...cambio } as ArgsEnviar)
-      expect(r.error, caso).toBe(esperado)
+      expect(r.error, caso).toBe('invalido')
     }
     expect(await solicitudesDe(p.id)).toBe(0)
     expect((await proceso(p.id)).rev).toBe(p.rev)
+  })
+  it('en los topes exactos sí entra: 100 personas, nombre/cargo/área de 200, correo de 320, código de 40, SVG de 2 MB', async () => {
+    const p = await crearProcesoPrueba()
+    const cien: Record<string, unknown>[] = Array.from({ length: 100 }, (_, i) => P('final', i + 1, i + 1, `CBM-${i}-ZZZZ`))
+    const c40 = 'C'.repeat(40)
+    cien[0] = { ...cien[0], nombre: 'n'.repeat(200), cargo: 'c'.repeat(200), area: 'a'.repeat(200), correo: 'c'.repeat(320), codigo: c40, codigo_hash: hashCodigo(c40) }
+    cien[1] = { ...cien[1], cargo: null, correo: null }
+    delete cien[2].area
+    const r = await rpcEnviar({ ...argsEnviar(p.id, p.rev, cien, false), p_svg: 'x'.repeat(MB2) as never })
+    expect(r).toMatchObject({ numero: 1, ronda: 1 })
+  })
+  it('el hash del código se recalcula en SQL: coincide con hashCodigo (mayúsculas, separadores); si no coincide → invalido', async () => {
+    const p = await crearProcesoPrueba()
+    const raros = [P('final', 1, 3, 'cbm-03-r4tn'), P('final', 2, 5, 'Cbm 05/l5hz'), P('final', 3, 6, ' CBM–06·x9y8 ')]
+    const { r, token } = await enviar(p.id, p.rev, raros, false)
+    expect(r).toMatchObject({ numero: 1, ronda: 1 })
+    expect((await identificar(token, 'CBM-06-X9Y8')).persona).toBeTruthy()
+    const q = await crearProcesoPrueba()
+    expect((await enviar(q.id, q.rev, [{ ...P('final', 1, 3, 'CBM-03-R4TN'), codigo_hash: hashCodigo('CBM-03-R4TX') }], false)).r.error).toBe('invalido')
+    expect(await solicitudesDe(q.id)).toBe(0)
+  })
+  it('remitente que no está en profiles → invalido (no 23503); token ya usado → invalido (no 23505)', async () => {
+    const p = await crearProcesoPrueba()
+    expect(await rpcEnviar({ ...argsEnviar(p.id, p.rev), p_enviada_por: NINGUNO })).toEqual({ error: 'invalido' })
+    const a = { ...argsEnviar(p.id, p.rev), p_enviada_por: carmenId }
+    const ok = await rpcEnviar(a)
+    expect(ok).toMatchObject({ numero: 1, ronda: 1 })
+    expect((await db.from('aprobacion_solicitudes').select('enviada_por').eq('id', ok.solicitud as string).single()).data!.enviada_por).toBe(carmenId)
+    const q = await crearProcesoPrueba()
+    expect(await rpcEnviar({ ...argsEnviar(q.id, q.rev), p_token: a.p_token })).toEqual({ error: 'invalido' })
+    expect(await solicitudesDe(q.id)).toBe(0)
   })
   it('no duplica contacto_num ni códigos: nunca llega a violar unique (solicitud_id, contacto_num)', async () => {
     const p = await crearProcesoPrueba()
@@ -126,6 +221,12 @@ describe('aprobacion_enviar', () => {
     // Mismo contacto escrito como número y como texto: no pasa ni la forma (no hay 23505 posible).
     expect((await enviar(p.id, p.rev, [P('final', 1, 2, 'A-02-AAAA'), { ...P('final', 2, 9, 'A-09-BBBB'), contacto_num: '2' }], false)).r.error).toBe('invalido')
     expect(await solicitudesDe(p.id)).toBe(0)
+  })
+  it('unique (solicitud_id, codigo_hash): ni escribiendo directo como servidor', async () => {
+    const p = await crearProcesoPrueba(); const s = await crearSolicitudPrueba(p.id)   // ya trae a CBM-01-P3GM
+    const { error } = await db.from('aprobacion_personas').insert({ solicitud_id: s, etapa: 'final', orden: 2, contacto_num: 2,
+      nombre: 'Otra', codigo: 'cbm-01-p3gm', codigo_hash: hashCodigo('CBM-01-P3GM') })
+    expect(error?.code).toBe('23505')
   })
   it('sin To-Be no hay nada que enviar; proceso inexistente', async () => {
     const p = await crearProcesoPrueba()
@@ -143,6 +244,22 @@ describe('aprobacion_enviar', () => {
     expect(v2).toMatchObject({ numero: 2 })
     expect(await estado(r.solicitud as string)).toBe('aprobada')        // la aprobada queda como historial
     expect((await enviar(p.id, v2.rev as number, [P('final', 1, 3, 'CBM-03-R4TN')], false)).r).toMatchObject({ numero: 2, ronda: 1 })
+  })
+  it('enviar y versión siguiente en paralelo: gana una y nunca queda abierta una solicitud de un número viejo', async () => {
+    // Dos clientes (dos conexiones), seis carreras con el mismo rev. En las pares la ronda 1 queda en
+    // `cambios` (enviar procede, la versión siguiente no); en las impares sigue en `revision` (al revés).
+    const otro = adminDb()
+    for (let i = 0; i < 6; i++) {
+      const p = await crearProcesoPrueba(); const e1 = await enviar(p.id, p.rev); const s1 = e1.r.solicitud as string
+      if (i % 2 === 0) expect(await registrar(s1, await personaPorCodigo(s1, 'CBM-01-P3GM'), 'cambios', 'Falta un paso')).toBe('ok')
+      const rev = e1.r.rev as number
+      const [env, ver] = await Promise.all([rpcEnviar(argsEnviar(p.id, rev), otro), crearVersion(p.id, 'asis', rev)])
+      const carrera = `carrera ${i + 1}: enviar=${JSON.stringify(env)} versión=${JSON.stringify(ver)}`
+      expect([env, ver].filter(x => !('error' in x)).length, carrera).toBe(1)
+      const { numero_asis } = await proceso(p.id)
+      const abiertas = (await db.from('aprobacion_solicitudes').select('numero').eq('proceso_id', p.id).eq('estado', 'revision')).data!
+      expect(abiertas.every(a => a.numero === numero_asis), carrera).toBe(true)
+    }
   })
 })
 
@@ -172,6 +289,39 @@ describe('aprobacion_identificar', () => {
     for (let i = 0; i < 10; i++) expect((await identificar(token, 'MAL-00-0000', '5.5.5.5')).error).toBe('codigo')
     for (const c of ['CBM-01-P3GM', 'CBM-03-R4TN', 'MAL-00-0000']) expect((await identificar(token, c, '5.5.5.5')).error).toBe('intentos')
     expect(await intentosDe(r.solicitud as string)).toBe(10)
+  })
+  it('los aciertos no se graban: solo los fallidos ocupan aprobacion_intentos', async () => {
+    const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
+    expect((await identificar(token, 'CBM-01-P3GM')).persona).toBeTruthy()
+    expect((await identificar(token, 'cbm-03-r4tn')).persona).toBeTruthy()
+    expect(await intentosDe(r.solicitud as string)).toBe(0)
+    expect((await identificar(token, 'MAL-00-0000')).error).toBe('codigo')
+    expect(await intentosDe(r.solicitud as string)).toBe(1)
+  })
+  it('los fallidos se cuentan por PROCESO: 50 repartidos entre As-Is y To-Be abiertos bloquean las dos', async () => {
+    const { tokAsis, tokTobe } = await dosAbiertas()
+    for (let i = 0; i < 25; i++) {
+      expect((await identificar(tokAsis, 'MAL-00-0000', '7.7.1.' + i)).error).toBe('codigo')
+      expect((await identificar(tokTobe, 'MAL-00-0000', '7.7.2.' + i)).error).toBe('codigo')
+    }
+    expect((await identificar(tokAsis, 'CBM-01-P3GM', '6.6.6.1')).error).toBe('intentos')
+    expect((await identificar(tokTobe, 'CBM-01-P3GM', '6.6.6.2')).error).toBe('intentos')
+  })
+  it('y el tope por IP también es por proceso: 5 fallidos en cada solicitud bloquean esa IP en las dos', async () => {
+    const { tokAsis, tokTobe } = await dosAbiertas()
+    for (let i = 0; i < 5; i++) { await identificar(tokAsis, 'MAL-00-0000', '4.4.4.4'); await identificar(tokTobe, 'MAL-00-0000', '4.4.4.4') }
+    expect((await identificar(tokAsis, 'CBM-01-P3GM', '4.4.4.4')).error).toBe('intentos')
+    expect((await identificar(tokTobe, 'CBM-01-P3GM', '4.4.4.4')).error).toBe('intentos')
+    expect((await identificar(tokTobe, 'CBM-01-P3GM', '4.4.4.5')).persona).toBeTruthy()
+  })
+  it('en paralelo contra las dos solicitudes del proceso, el tope de 50 no se pasa', async () => {
+    const { tokAsis, tokTobe, solAsis, solTobe } = await dosAbiertas()
+    const clientes = [adminDb(), adminDb(), adminDb(), adminDb()]
+    const res = await Promise.all(Array.from({ length: 60 }, (_, i) =>
+      identificar(i % 2 ? tokAsis : tokTobe, 'MAL-00-0000', '7.8.9.' + i, clientes[i % clientes.length])))
+    expect(res.filter(x => x.error === 'codigo').length).toBe(50)
+    expect(res.filter(x => x.error === 'intentos').length).toBe(10)
+    expect((await intentosDe(solAsis)) + (await intentosDe(solTobe))).toBe(50)
   })
   it('token inexistente → enlace, sin registrar intento (no hay solicitud a la que atarlo)', async () => {
     const antes = await intentosDe()
@@ -205,6 +355,11 @@ describe('aprobacion_registrar', () => {
     expect(await registrar(sol, marta, 'aprobado')).toBe('ok')
     expect(await registrar(sol, marta, 'aprobado')).toBe('ya_respondio')
   })
+  it('la final registrada a mano antes de los vistos buenos → etapa', async () => {
+    const rosa = await personaPorCodigo(sol, 'CBM-03-R4TN')
+    expect(await aMano(sol, rosa, null)).toBe('etapa')
+    expect(await aMano(sol, rosa, enBogota(0, '00:00:01'))).toBe('etapa')
+  })
   it('dos respuestas finales en paralelo, desde dos clientes (dos conexiones), dejan la solicitud aprobada', async () => {
     // Cinco carreras, no una: sin el `for update` de la solicitud, cada carrera queda atascada en
     // `revision` ~5 de cada 6 veces (medido), así que una sola podría pasar por suerte.
@@ -234,28 +389,56 @@ describe('aprobacion_registrar', () => {
     expect(await estado(sol)).toBe('cambios')
     expect(await registrar(sol, carlos, 'aprobado')).toBe('cerrada')
   })
-  it('decisión y vía inválidas o null vuelven como invalido, sin excepción ni cambios', async () => {
+  it('decisión, vía o registrador inválidos vuelven como invalido, sin excepción ni cambios', async () => {
     const marta = await personaPorCodigo(sol, 'CBM-01-P3GM')
     const base: ArgsRegistrar = { p_solicitud: sol, p_persona: marta, p_decision: 'aprobado', p_comentario: null as never,
       p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never }
-    const { userId } = await sesionDe('carmen@cota.test')
     const casos: [string, Partial<Record<keyof ArgsRegistrar, unknown>>][] = [
       ['vía desconocida', { p_via: 'correo' }],
       ['vía null', { p_via: null }],
       ['decisión desconocida', { p_decision: 'quizas' }],
       ['decisión null', { p_decision: null }],
       ['por enlace con fecha (no se antedata)', { p_fecha: '2026-01-01T12:00:00Z' }],
-      ['por enlace con registrador', { p_registrada_por: userId }],
+      ['por enlace con registrador', { p_registrada_por: carmenId }],
       ['a mano sin registrador', { p_via: 'manual' }],
+      ['a mano con un registrador que no está en profiles (no 23503)', { p_via: 'manual', p_registrada_por: NINGUNO }],
     ]
     for (const [caso, cambio] of casos) expect(await rpcRegistrar({ ...base, ...cambio } as ArgsRegistrar), caso).toBe('invalido')
     const { data } = await db.from('aprobacion_personas').select('decision').eq('id', marta).single()
     expect(data!.decision).toBe('pendiente')
-    // A mano, con registrador y fecha: queda la fecha dada y la vía.
-    expect(await rpcRegistrar({ ...base, p_via: 'manual', p_registrada_por: userId, p_fecha: '2026-09-20T17:00:00Z' })).toBe('ok')
-    const fila = (await db.from('aprobacion_personas').select('decision, via, registrada_por, respondida_at').eq('id', marta).single()).data!
-    expect(fila).toMatchObject({ decision: 'aprobado', via: 'manual', registrada_por: userId })
-    expect(new Date(fila.respondida_at!).toISOString()).toBe('2026-09-20T17:00:00.000Z')
+    // A mano, con registrador y fecha: queda la fecha declarada, la vía y quién lo cargó.
+    expect(await aMano(sol, marta, enBogota(0, '00:00:01'))).toBe('ok')
+    const fila = (await db.from('aprobacion_personas').select('decision, via, registrada_por').eq('id', marta).single()).data!
+    expect(fila).toEqual({ decision: 'aprobado', via: 'manual', registrada_por: carmenId })
+  })
+  it('a mano, la fecha va por día de Bogotá: mismo día del envío (hora anterior) sí; ayer, mañana y ±infinity → fecha', async () => {
+    const marta = await personaPorCodigo(sol, 'CBM-01-P3GM')
+    for (const [caso, fecha] of [['ayer', enBogota(-1)], ['mañana', enBogota(1)], ['infinity', 'infinity'], ['-infinity', '-infinity']] as const) {
+      expect(await aMano(sol, marta, fecha), caso).toBe('fecha')
+    }
+    expect((await db.from('aprobacion_personas').select('decision').eq('id', marta).single()).data!.decision).toBe('pendiente')
+    const fecha = enBogota(0, '00:00:01')                          // hoy (el día del envío), antes de la hora del envío
+    expect(await aMano(sol, marta, fecha)).toBe('ok')
+    const fila = (await db.from('aprobacion_personas').select('respondida_at, registrada_at').eq('id', marta).single()).data!
+    expect(new Date(fila.respondida_at!).toISOString()).toBe(new Date(fecha).toISOString())
+    // registrada_at: cuándo se cargó (ahora), además de la fecha declarada.
+    expect(Math.abs(Date.now() - Date.parse(fila.registrada_at!))).toBeLessThan(60_000)
+  })
+  it('a mano, la final no puede fecharse antes del día del último visto bueno', async () => {
+    // La solicitud se envió hace 3 días (se antedata la fila, como si fuera vieja).
+    await db.from('aprobacion_solicitudes').update({ enviada_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }).eq('id', sol)
+    const [marta, carlos, rosa] = [await personaPorCodigo(sol, 'CBM-01-P3GM'), await personaPorCodigo(sol, 'CBM-04-C8WQ'), await personaPorCodigo(sol, 'CBM-03-R4TN')]
+    expect(await aMano(sol, carlos, enBogota(-2))).toBe('ok')
+    expect(await aMano(sol, marta, enBogota(-1, '18:00:00'))).toBe('ok')
+    expect(await aMano(sol, rosa, enBogota(-2))).toBe('fecha')                // antes del día de Marta
+    expect(await aMano(sol, rosa, enBogota(-1, '00:00:01'))).toBe('ok')      // mismo día, aunque a hora anterior
+  })
+  it('registrada_at se fija siempre, también por el enlace', async () => {
+    const marta = await personaPorCodigo(sol, 'CBM-01-P3GM')
+    expect(await registrar(sol, marta, 'aprobado')).toBe('ok')
+    const fila = (await db.from('aprobacion_personas').select('respondida_at, registrada_at').eq('id', marta).single()).data!
+    expect(fila.registrada_at).not.toBeNull()
+    expect(Math.abs(Date.now() - Date.parse(fila.registrada_at!))).toBeLessThan(60_000)
   })
   it('persona de otra solicitud → persona; solicitud inexistente → no_existe', async () => {
     const q = await crearProcesoPrueba(); const otra = await enviar(q.id, q.rev)
@@ -271,6 +454,27 @@ describe('aprobacion_registrar', () => {
     expect(await registrar(sol, marta, 'cambios', 'x'.repeat(4000))).toBe('ok')
     expect(await estado(sol)).toBe('cambios')
   })
+})
+
+describe('lock_timeout de 2 s en identificar y registrar', () => {
+  it('con la solicitud retenida por otra conexión, fallan con 55P03 en ~2 s en vez de esperar', async () => {
+    const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
+    const s = r.solicitud as string, marta = await personaPorCodigo(s, 'CBM-01-P3GM')
+    const retenida = retenerSolicitud(s, 5)
+    await retenida.listo
+    const t0 = Date.now()
+    const [ide, reg] = await Promise.all([
+      db.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo('CBM-01-P3GM'), p_ip_hash: hashIp('1.1.1.1', SAL) }),
+      adminDb().rpc('aprobacion_registrar', { p_solicitud: s, p_persona: marta, p_decision: 'aprobado', p_comentario: null as never,
+        p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never }),
+    ])
+    const ms = Date.now() - t0
+    await retenida.fin
+    expect(ide.error?.code).toBe('55P03')
+    expect(reg.error?.code).toBe('55P03')
+    expect(ms).toBeLessThan(4000)
+    expect((await db.from('aprobacion_personas').select('decision').eq('id', marta).single()).data!.decision).toBe('pendiente')
+  }, 15_000)
 })
 
 describe('crear_version_siguiente y retirar', () => {
@@ -307,11 +511,9 @@ describe('crear_version_siguiente y retirar', () => {
     expect(await proceso(c.id)).toMatchObject({ rev: ec.r.rev, numero_asis: 1 })
 
     // To-Be: crearlo (null → 1) no pasa por la regla; subirlo a 2 desde borrador, sí.
-    const doc = a.documento as { versiones: Record<string, unknown> }
-    const conTobe = { ...doc, versiones: { ...doc.versiones, tobe: doc.versiones.asis } }
-    const t1 = await crearVersion(a.id, 'tobe', a.rev, conTobe)
+    const t1 = await crearVersion(a.id, 'tobe', a.rev, modeloAsis(a))
     expect(t1).toEqual({ numero: 1, rev: a.rev + 1 })
-    expect(await crearVersion(a.id, 'tobe', t1.rev, conTobe)).toEqual({ error: 'estado' })
+    expect(await crearVersion(a.id, 'tobe', t1.rev, modeloAsis(a))).toEqual({ error: 'estado' })
     expect(await proceso(a.id)).toMatchObject({ rev: t1.rev, numero_tobe: 1 })
   })
   it('se deriva de la ronda más alta: cambios en la ronda 1 y revisión en la 2 → procede y retira la 2', async () => {
@@ -346,23 +548,41 @@ describe('crear_version_siguiente y retirar', () => {
     expect((await db.rpc('aprobacion_retirar', { p_solicitud: r.solicitud as string })).data).toBe('no_abierta')
     expect((await db.rpc('aprobacion_retirar', { p_solicitud: NINGUNO })).data).toBe('no_existe')
   })
-  it('crear el To-Be exige el documento con versiones.tobe; después incrementa y retira su solicitud abierta', async () => {
+  it('crear el To-Be exige un modelo objeto; después incrementa y retira su solicitud abierta', async () => {
     const p = await crearProcesoPrueba()
-    const doc = p.documento as { versiones: Record<string, unknown> }
-    for (const malo of [null, 'texto', { versiones: { asis: doc.versiones.asis } }, { versiones: { ...doc.versiones, tobe: null } }, { versiones: { ...doc.versiones, tobe: [] } }]) {
-      expect(await crearVersion(p.id, 'tobe', p.rev, malo)).toEqual({ error: 'documento' })
-    }
+    for (const malo of [null, 'texto', [], 5]) expect(await crearVersion(p.id, 'tobe', p.rev, malo), JSON.stringify(malo)).toEqual({ error: 'documento' })
     expect(await proceso(p.id)).toMatchObject({ rev: p.rev, numero_tobe: null })
-    const conTobe = { ...doc, versiones: { ...doc.versiones, tobe: doc.versiones.asis } }
-    const t1 = await crearVersion(p.id, 'tobe', p.rev, conTobe)
+    const t1 = await crearVersion(p.id, 'tobe', p.rev, modeloAsis(p))
     expect(t1).toEqual({ numero: 1, rev: p.rev + 1 })
     // To-Be enviado a revisión y luego «To-Be v2»: sube el número y retira la solicitud abierta.
     const r = await rpcEnviar({ ...argsEnviar(p.id, t1.rev as number), p_version: 'tobe' })
     expect(r).toMatchObject({ numero: 1, ronda: 1 })
-    const t2 = await crearVersion(p.id, 'tobe', r.rev, conTobe)
+    const t2 = await crearVersion(p.id, 'tobe', r.rev)
     expect(t2).toEqual({ numero: 2, rev: (r.rev as number) + 1 })
     expect(await estado(r.solicitud as string)).toBe('retirada')
     expect(await proceso(p.id)).toMatchObject({ numero_asis: 1, numero_tobe: 2 })
+  })
+  it('crear el To-Be solo escribe versiones.tobe: As-Is, nombre y codigoDoc intactos (As-Is en revisión y en aprobado)', async () => {
+    for (const aprobar of [false, true]) {
+      const p = await crearProcesoPrueba(); const antes = p.documento as Doc
+      const { r } = await enviar(p.id, p.rev, [P('final', 1, 3, 'CBM-03-R4TN')], false)
+      const s = r.solicitud as string
+      if (aprobar) expect(await registrar(s, await personaPorCodigo(s, 'CBM-03-R4TN'), 'aprobado')).toBe('ok')
+      const tobe = { ...(antes.versiones.asis as object), marca: 'to-be' }
+      expect(await crearVersion(p.id, 'tobe', r.rev, tobe)).toEqual({ numero: 1, rev: (r.rev as number) + 1 })
+      const fila = (await db.from('procesos').select('documento, nombre, codigo, numero_asis').eq('id', p.id).single()).data!
+      const despues = fila.documento as Doc
+      expect(despues.versiones.tobe).toEqual(tobe)
+      expect(despues.versiones.asis).toEqual(antes.versiones.asis)
+      expect({ ...despues, versiones: { ...despues.versiones, tobe: null } }).toEqual({ ...antes, versiones: { ...antes.versiones, tobe: null } })
+      expect([fila.nombre, fila.codigo, fila.numero_asis]).toEqual([antes.nombre, antes.codigoDoc, 1])
+      expect(await estado(s)).toBe(aprobar ? 'aprobada' : 'revision')
+    }
+  })
+  it('un documento sin versiones no se «completa» en silencio: documento', async () => {
+    const p = await crearProcesoPrueba(db, { documento: { nombre: 'TEST · sin versiones', codigoDoc: 'X' } as never })
+    expect(await crearVersion(p.id, 'tobe', p.rev, { pasos: [] })).toEqual({ error: 'documento' })
+    expect(await proceso(p.id)).toMatchObject({ rev: p.rev, numero_tobe: null })
   })
   it('rev viejo → rev con el actual, sin cambios', async () => {
     const p = await crearProcesoPrueba(); const { r } = await enviar(p.id, p.rev)
@@ -372,7 +592,7 @@ describe('crear_version_siguiente y retirar', () => {
   })
   it('versión o rev null/desconocidos → invalido, sin subir rev ni números; proceso inexistente → no_existe', async () => {
     const p = await crearProcesoPrueba()
-    await crearVersion(p.id, 'tobe', p.rev, { ...(p.documento as object), versiones: { ...(p.documento as { versiones: object }).versiones, tobe: {} } })
+    await crearVersion(p.id, 'tobe', p.rev, {})
     const { rev } = await proceso(p.id)
     for (const [version, r] of [[null, rev], ['otra', rev], ['asis', null], ['tobe', null]] as const) {
       expect(await crearVersion(p.id, version, r), `${version}/${r}`).toEqual({ error: 'invalido' })
@@ -394,7 +614,7 @@ describe('nadie más que service_role ejecuta las funciones', () => {
     c.rpc('aprobacion_registrar', { p_solicitud: NINGUNO, p_persona: NINGUNO, p_decision: 'aprobado', p_comentario: null as never,
       p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never }),
     c.rpc('aprobacion_retirar', { p_solicitud: NINGUNO }),
-    c.rpc('crear_version_siguiente', { p_proceso: NINGUNO, p_version: 'asis', p_rev: 0, p_documento: null as never }),
+    c.rpc('crear_version_siguiente', { p_proceso: NINGUNO, p_version: 'asis', p_rev: 0, p_tobe: null as never }),
   ])
   it.each(['carmen', 'ajeno'])('%s recibe permission denied for function en las cinco', async quien => {
     const res = await llamarTodas(quien === 'carmen' ? miembro : ajeno)

@@ -8,7 +8,7 @@
 -- plpgsql no entra al if). Por eso cada argumento se valida con su `is null` explícito ANTES de
 -- compararlo, y lo que no depende del estado de la base se valida antes de tomar el bloqueo.
 -- Los errores de forma (que solo puede provocar un servidor con un bug) devuelven 'invalido' en vez
--- de romper con una excepción del insert o de un cast.
+-- de romper con una excepción del insert, de un cast, de una FK o de un unique.
 
 create function kaze.aprobacion_enviar(
   p_proceso uuid, p_version text, p_rev integer, p_con_vobo boolean, p_token text,
@@ -19,26 +19,36 @@ create function kaze.aprobacion_enviar(
 as $$
 declare v_rev int; v_num int; v_ronda int; v_sol uuid;
 begin
+  -- Forma y tamaño (§6.5: SVG y fotografía hasta 2 MB). Cada término que puede dar null va junto a
+  -- otro que da true cuando el argumento es null, así que el `or` nunca queda en null.
   if p_version is null or p_version not in ('asis', 'tobe') or p_rev is null or p_con_vobo is null
      or p_token is null or p_token !~ '^[A-Za-z0-9_-]{32}$'          -- = TOKEN_RE (lib/aprobar/hash.ts)
-     or p_fotografia is null or jsonb_typeof(p_fotografia) <> 'object'
-     or coalesce(trim(p_remitente_nombre), '') = '' or coalesce(trim(p_remitente_correo), '') = ''
-     or p_personas is null or jsonb_typeof(p_personas) <> 'array' then
+     or jsonb_typeof(p_fotografia) is distinct from 'object' or pg_column_size(p_fotografia) > 2097152
+     or coalesce(octet_length(p_svg), 0) > 2097152
+     or coalesce(trim(p_remitente_nombre), '') = '' or length(p_remitente_nombre) > 200
+     or coalesce(trim(p_remitente_correo), '') = '' or length(p_remitente_correo) > 320
+     or jsonb_typeof(p_personas) is distinct from 'array' then
     return jsonb_build_object('error', 'invalido');
   end if;
-  -- Cada persona es un objeto completo: etapa válida, orden y contacto_num enteros, nombre y código
-  -- no vacíos, y codigo_hash con forma de sha256 en hex (aprobacion_identificar busca por él).
+  if jsonb_array_length(p_personas) not between 1 and 100 then return jsonb_build_object('error', 'invalido'); end if;
+  -- Cada persona, un objeto completo y acotado. codigo_hash se RECALCULA aquí y debe coincidir con el
+  -- recibido (= normalizarCodigo + hashCodigo de lib/aprobar/hash.ts, para códigos ASCII): identificar
+  -- busca por él, así que no puede discrepar del código que viaja en el correo. `is not true` atrapa
+  -- tanto el false como el null de un campo ausente.
   if exists (select 1 from jsonb_array_elements(p_personas) x
-             where jsonb_typeof(x) <> 'object'
-                or coalesce(x->>'etapa', '') not in ('vobo', 'final')
-                or jsonb_typeof(x->'orden') is distinct from 'number'
-                or coalesce(x->>'orden', '') !~ '^[0-9]{1,9}$'
-                or jsonb_typeof(x->'contacto_num') is distinct from 'number'
-                or coalesce(x->>'contacto_num', '') !~ '^[0-9]{1,9}$'
-                or jsonb_typeof(x->'nombre') is distinct from 'string' or trim(x->>'nombre') = ''
-                or jsonb_typeof(x->'codigo') is distinct from 'string' or trim(x->>'codigo') = ''
-                or jsonb_typeof(x->'codigo_hash') is distinct from 'string'
-                or coalesce(x->>'codigo_hash', '') !~ '^[0-9a-f]{64}$') then
+             where (jsonb_typeof(x) = 'object'
+                    and coalesce(x->>'etapa', '') in ('vobo', 'final')
+                    and jsonb_typeof(x->'orden') = 'number' and x->>'orden' ~ '^[0-9]{1,9}$'
+                    and jsonb_typeof(x->'contacto_num') = 'number' and x->>'contacto_num' ~ '^[0-9]{1,9}$'
+                    and jsonb_typeof(x->'nombre') = 'string' and trim(x->>'nombre') <> '' and length(x->>'nombre') <= 200
+                    and coalesce(jsonb_typeof(x->'cargo'), 'null') in ('null', 'string') and coalesce(length(x->>'cargo'), 0) <= 200
+                    and coalesce(jsonb_typeof(x->'area'), 'null') in ('null', 'string') and coalesce(length(x->>'area'), 0) <= 200
+                    and coalesce(jsonb_typeof(x->'correo'), 'null') in ('null', 'string') and coalesce(length(x->>'correo'), 0) <= 320
+                    and jsonb_typeof(x->'codigo') = 'string' and length(x->>'codigo') <= 40
+                    and regexp_replace(upper(x->>'codigo'), '[^A-Z0-9]', '', 'g') <> ''
+                    and x->>'codigo_hash' = encode(sha256(convert_to(
+                          regexp_replace(upper(x->>'codigo'), '[^A-Z0-9]', '', 'g'), 'UTF8')), 'hex')
+                   ) is not true) then
     return jsonb_build_object('error', 'invalido');
   end if;
   -- Sin visto bueno no viaja nadie de la etapa vobo (personasDeSeleccion no los manda): si llegaran,
@@ -69,13 +79,18 @@ begin
   if p_con_vobo and not exists (select 1 from jsonb_array_elements(p_personas) x where x->>'etapa' = 'vobo') then
     return jsonb_build_object('error', 'vobo_vacio');
   end if;
-  -- Una persona por contacto (unique (solicitud_id, contacto_num)) y un código por persona: con dos
-  -- personas del mismo codigo_hash, aprobacion_identificar elegiría una al azar.
+  -- Una persona por contacto y un código por persona (unique (solicitud_id, contacto_num) y
+  -- (solicitud_id, codigo_hash)): con dos personas del mismo hash, identificar elegiría una al azar.
   if exists (select 1 from jsonb_array_elements(p_personas) x
              group by (x->>'contacto_num')::int having count(*) > 1)
      or exists (select 1 from jsonb_array_elements(p_personas) x
                 group by x->>'codigo_hash' having count(*) > 1) then
     return jsonb_build_object('error', 'repetidos');
+  end if;
+  -- Lo que chocaría con la FK del remitente o con el unique del token: invalido, no una excepción.
+  if (p_enviada_por is not null and not exists (select 1 from kaze.profiles where id = p_enviada_por))
+     or exists (select 1 from kaze.aprobacion_solicitudes where enlace_token = p_token) then
+    return jsonb_build_object('error', 'invalido');
   end if;
 
   select coalesce(max(ronda), 0) + 1 into v_ronda from kaze.aprobacion_solicitudes
@@ -99,24 +114,33 @@ end $$;
 create function kaze.aprobacion_identificar(p_token text, p_codigo_hash text, p_ip_hash text) returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
-declare v_sol uuid; v_estado text; v_ip int; v_total int; v_per kaze.aprobacion_personas;
+declare v_sol uuid; v_estado text; v_proceso uuid; v_ip int; v_total int; v_per uuid;
 begin
   -- Sin ip_hash no hay intento que registrar (la columna es not null).
   if p_codigo_hash is null or coalesce(p_ip_hash, '') = '' then return jsonb_build_object('error', 'invalido'); end if;
-  select id, estado into v_sol, v_estado from kaze.aprobacion_solicitudes where enlace_token = p_token for update;
+  select id, estado, proceso_id into v_sol, v_estado, v_proceso
+    from kaze.aprobacion_solicitudes where enlace_token = p_token for update;
   if v_sol is null then return jsonb_build_object('error', 'enlace'); end if;
   if v_estado <> 'revision' then return jsonb_build_object('error', 'cerrada', 'estado', v_estado); end if;
 
-  -- Ventanas deslizantes de 15 min: 10 fallidos por IP, 50 por solicitud (§6.5).
-  select count(*) filter (where ip_hash = p_ip_hash), count(*) into v_ip, v_total
-    from kaze.aprobacion_intentos
-    where solicitud_id = v_sol and not ok and created_at > now() - interval '15 minutes';
+  -- Ventanas deslizantes de 15 min POR PROCESO: 10 fallidos por IP, 50 en total (§6.5). Las solicitudes
+  -- abiertas de un proceso (As-Is y To-Be) comparten personas y códigos: repartir los intentos entre
+  -- ellas no debe duplicar el cupo. El `for update` de arriba bloquea una fila por solicitud, así que
+  -- no basta para dos solicitudes distintas: un advisory lock por proceso serializa conteo e insert.
+  perform pg_advisory_xact_lock(hashtextextended(v_proceso::text, 0));
+  select count(*) filter (where i.ip_hash = p_ip_hash), count(*) into v_ip, v_total
+    from kaze.aprobacion_intentos i join kaze.aprobacion_solicitudes s on s.id = i.solicitud_id
+    where s.proceso_id = v_proceso and not i.ok and i.created_at > now() - interval '15 minutes';
+  -- Rechazado por el límite: no se graba (no alarga la ventana).
   if v_ip >= 10 or v_total >= 50 then return jsonb_build_object('error', 'intentos'); end if;
 
-  select * into v_per from kaze.aprobacion_personas where solicitud_id = v_sol and codigo_hash = p_codigo_hash;
-  insert into kaze.aprobacion_intentos (solicitud_id, ip_hash, ok) values (v_sol, p_ip_hash, v_per.id is not null);
-  if v_per.id is null then return jsonb_build_object('error', 'codigo'); end if;
-  return jsonb_build_object('solicitud', v_sol, 'persona', v_per.id);
+  select id into v_per from kaze.aprobacion_personas where solicitud_id = v_sol and codigo_hash = p_codigo_hash;
+  if v_per is null then
+    -- Solo los fallidos se graban: son los que cuentan, y un acierto no necesita dejar ip_hash.
+    insert into kaze.aprobacion_intentos (solicitud_id, ip_hash, ok) values (v_sol, p_ip_hash, false);
+    return jsonb_build_object('error', 'codigo');
+  end if;
+  return jsonb_build_object('solicitud', v_sol, 'persona', v_per);
 end $$;
 
 create function kaze.aprobacion_registrar(
@@ -125,19 +149,22 @@ create function kaze.aprobacion_registrar(
 ) returns text
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
-declare v_estado text; v_per kaze.aprobacion_personas; v_nuevo text;
+declare v_estado text; v_enviada timestamptz; v_per kaze.aprobacion_personas; v_nuevo text;
+        v_dia date; v_ultimo_vobo timestamptz;
 begin
-  select estado into v_estado from kaze.aprobacion_solicitudes where id = p_solicitud for update;
+  select estado, enviada_at into v_estado, v_enviada from kaze.aprobacion_solicitudes where id = p_solicitud for update;
   if v_estado is null then return 'no_existe'; end if;
   if v_estado <> 'revision' then return 'cerrada'; end if;
   select * into v_per from kaze.aprobacion_personas where id = p_persona and solicitud_id = p_solicitud;
   if v_per.id is null then return 'persona'; end if;
   if v_per.decision <> 'pendiente' then return 'ya_respondio'; end if;
-  -- Por el enlace responde la persona, ahora y sin registrador; a mano, siempre queda quién lo registró.
+  -- Por el enlace responde la persona, ahora y sin registrador; a mano, siempre queda quién lo registró
+  -- (y debe existir en profiles: invalido, no la excepción de la FK).
   if p_decision is null or p_decision not in ('aprobado', 'cambios')
      or p_via is null or p_via not in ('enlace', 'manual')
      or (p_via = 'enlace' and (p_fecha is not null or p_registrada_por is not null))
-     or (p_via = 'manual' and p_registrada_por is null) then
+     or (p_via = 'manual' and (p_registrada_por is null
+                               or not exists (select 1 from kaze.profiles where id = p_registrada_por))) then
     return 'invalido';
   end if;
   if p_decision = 'cambios' and length(trim(coalesce(p_comentario, ''))) = 0 then return 'comentario'; end if;
@@ -146,10 +173,26 @@ begin
       where solicitud_id = p_solicitud and etapa = 'vobo' and decision <> 'aprobado') then
     return 'etapa';
   end if;
+  -- Fecha declarada del registro a mano (solo llega por 'manual'), por DÍA de Bogotá: no antes del día
+  -- del envío, no después de hoy y, para la etapa final, no antes del día del último visto bueno.
+  if p_fecha is not null then
+    if not isfinite(p_fecha) then return 'fecha'; end if;
+    v_dia := (p_fecha at time zone 'America/Bogota')::date;
+    if v_dia < (v_enviada at time zone 'America/Bogota')::date
+       or v_dia > (now() at time zone 'America/Bogota')::date then
+      return 'fecha';
+    end if;
+    if v_per.etapa = 'final' then
+      select max(respondida_at) into v_ultimo_vobo from kaze.aprobacion_personas
+        where solicitud_id = p_solicitud and etapa = 'vobo';
+      if v_dia < (v_ultimo_vobo at time zone 'America/Bogota')::date then return 'fecha'; end if;
+    end if;
+  end if;
 
   update kaze.aprobacion_personas
     set decision = p_decision, comentario = nullif(trim(coalesce(p_comentario, '')), ''),
-        respondida_at = coalesce(p_fecha, now()), via = p_via, registrada_por = p_registrada_por
+        respondida_at = coalesce(p_fecha, now()), via = p_via, registrada_por = p_registrada_por,
+        registrada_at = now()
     where id = p_persona;
 
   if p_decision = 'cambios' then v_nuevo := 'cambios';
@@ -174,27 +217,31 @@ begin
   return 'ok';
 end $$;
 
--- p_documento: solo para crear el To-Be (el servidor lo arma con crearTobe sobre el documento guardado).
-create function kaze.crear_version_siguiente(p_proceso uuid, p_version text, p_rev integer, p_documento jsonb)
+-- p_tobe: solo para crear el To-Be. Es el MODELO To-Be (el servidor lo arma con crearTobe sobre el
+-- As-Is guardado; el rev garantiza que ese As-Is no cambió) y se escribe solo en versiones.tobe.
+create function kaze.crear_version_siguiente(p_proceso uuid, p_version text, p_rev integer, p_tobe jsonb)
 returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
-declare v_rev int; v_asis int; v_tobe int; v_estado text;
+declare v_rev int; v_asis int; v_tobe int; v_versiones text; v_estado text;
 begin
   -- Antes de todo: sin esta guardia, p_version null caía hasta el final y subía el rev y el número
   -- del To-Be sin retirar su solicitud abierta; y p_rev null se saltaba la comparación de rev.
   if p_version is null or p_version not in ('asis', 'tobe') or p_rev is null then
     return jsonb_build_object('error', 'invalido');
   end if;
-  select rev, numero_asis, numero_tobe into v_rev, v_asis, v_tobe from kaze.procesos where id = p_proceso for update;
+  select rev, numero_asis, numero_tobe, jsonb_typeof(documento->'versiones')
+    into v_rev, v_asis, v_tobe, v_versiones from kaze.procesos where id = p_proceso for update;
   if not found then return jsonb_build_object('error', 'no_existe'); end if;
   if v_rev <> p_rev then return jsonb_build_object('error', 'rev', 'rev', v_rev); end if;
   if p_version = 'tobe' and v_tobe is null then
-    if p_documento is null or jsonb_typeof(p_documento) <> 'object'
-       or jsonb_typeof(p_documento->'versiones'->'tobe') is distinct from 'object' then
+    -- Nunca reescribe el resto del documento (As-Is, nombre, código). Sin `versiones` en el documento,
+    -- jsonb_set no escribiría nada y sin error: el To-Be quedaría numerado y vacío. También 'documento'.
+    if jsonb_typeof(p_tobe) is distinct from 'object' or v_versiones is distinct from 'object' then
       return jsonb_build_object('error', 'documento');
     end if;
-    update kaze.procesos set numero_tobe = 1, documento = p_documento, rev = rev + 1 where id = p_proceso returning rev into v_rev;
+    update kaze.procesos set numero_tobe = 1, documento = jsonb_set(documento, '{versiones,tobe}', p_tobe), rev = rev + 1
+      where id = p_proceso returning rev into v_rev;
     return jsonb_build_object('numero', 1, 'rev', v_rev);
   end if;
   -- La versión siguiente solo se crea desde `revision` o `aprobado` («Crear As-Is v2 para editar»,
@@ -218,6 +265,11 @@ begin
   update kaze.procesos set numero_tobe = numero_tobe + 1, rev = rev + 1 where id = p_proceso returning rev, numero_tobe into v_rev, v_tobe;
   return jsonb_build_object('numero', v_tobe, 'rev', v_rev);
 end $$;
+
+-- La página pública y el registro no esperan un bloqueo más de 2 s: mejor un error (55P03) que una
+-- petición colgada (el authenticator de PostgREST trae lock_timeout = 8s).
+alter function kaze.aprobacion_identificar(text, text, text) set lock_timeout = '2s';
+alter function kaze.aprobacion_registrar(uuid, uuid, text, text, text, uuid, timestamptz) set lock_timeout = '2s';
 
 revoke execute on function
   kaze.aprobacion_enviar(uuid, text, integer, boolean, text, jsonb, text, text, text, uuid, jsonb),

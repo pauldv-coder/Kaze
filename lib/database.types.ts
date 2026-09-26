@@ -249,6 +249,7 @@ export type Database = {
           id: string
           nombre: string
           orden: number
+          registrada_at: string | null
           registrada_por: string | null
           respondida_at: string | null
           solicitud_id: string
@@ -267,6 +268,7 @@ export type Database = {
           id?: string
           nombre: string
           orden: number
+          registrada_at?: string | null
           registrada_por?: string | null
           respondida_at?: string | null
           solicitud_id: string
@@ -285,6 +287,7 @@ export type Database = {
           id?: string
           nombre?: string
           orden?: number
+          registrada_at?: string | null
           registrada_por?: string | null
           respondida_at?: string | null
           solicitud_id?: string
@@ -938,9 +941,9 @@ export type Database = {
       aprobacion_retirar: { Args: { p_solicitud: string }; Returns: string }
       crear_version_siguiente: {
         Args: {
-          p_documento: Json
           p_proceso: string
           p_rev: number
+          p_tobe: Json
           p_version: string
         }
         Returns: Json

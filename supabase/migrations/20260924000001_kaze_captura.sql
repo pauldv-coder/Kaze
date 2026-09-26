@@ -61,14 +61,17 @@ create table kaze.aprobacion_personas (
   decision       text not null default 'pendiente'
                  check (decision in ('pendiente','aprobado','cambios')),
   comentario     text check (comentario is null or length(comentario) <= 4000),
-  respondida_at  timestamptz,
+  respondida_at  timestamptz,                         -- la fecha declarada (a mano) o el momento (enlace)
   via            text check (via in ('enlace','manual')),
   registrada_por uuid references kaze.profiles(id) on delete set null,
+  registrada_at  timestamptz,                         -- cuándo se cargó la respuesta, siempre now()
   unique (solicitud_id, contacto_num),
+  unique (solicitud_id, codigo_hash),                 -- identificar busca por él: una persona por código
   check (decision <> 'cambios' or length(trim(coalesce(comentario, ''))) > 0)
 );
 
--- Intentos de código en la página pública (límite por IP y por solicitud, §6.5).
+-- Intentos FALLIDOS de código en la página pública (límite por IP y por proceso, §6.5). Ni los
+-- aciertos ni los rechazados por el límite se graban. Retención de ip_hash: tarea posterior.
 create table kaze.aprobacion_intentos (
   id           bigint generated always as identity primary key,
   solicitud_id uuid not null references kaze.aprobacion_solicitudes(id) on delete cascade,
@@ -81,7 +84,8 @@ create index on kaze.procesos (client_id);
 create index on kaze.procesos (project_id);
 create index on kaze.aprobacion_solicitudes (proceso_id);
 create index on kaze.aprobacion_personas (solicitud_id);
-create index on kaze.aprobacion_intentos (solicitud_id, created_at);
+-- El conteo de la ventana de aprobacion_identificar (solo fallidos, por solicitud del proceso).
+create index on kaze.aprobacion_intentos (solicitud_id, created_at) where not ok;
 
 create trigger trg_procesos_updated
   before update on kaze.procesos

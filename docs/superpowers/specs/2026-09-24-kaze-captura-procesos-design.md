@@ -283,14 +283,17 @@ create table kaze.aprobacion_personas (
   decision       text not null default 'pendiente'
                  check (decision in ('pendiente','aprobado','cambios')),
   comentario     text check (comentario is null or length(comentario) <= 4000),
-  respondida_at  timestamptz,
+  respondida_at  timestamptz,                         -- la fecha declarada (a mano) o el momento (enlace)
   via            text check (via in ('enlace','manual')),
   registrada_por uuid references kaze.profiles(id) on delete set null,
+  registrada_at  timestamptz,                         -- cuándo se cargó la respuesta, siempre now()
   unique (solicitud_id, contacto_num),
+  unique (solicitud_id, codigo_hash),                 -- identificar busca por él: una persona por código
   check (decision <> 'cambios' or length(trim(coalesce(comentario, ''))) > 0)
 );
 
--- Intentos de código en la página pública (límite por IP y por solicitud, §6.5).
+-- Intentos FALLIDOS de código en la página pública (límite por IP y por proceso, §6.5). Ni los
+-- aciertos ni los rechazados por el límite se graban. Retención de ip_hash: tarea posterior.
 create table kaze.aprobacion_intentos (
   id           bigint generated always as identity primary key,
   solicitud_id uuid not null references kaze.aprobacion_solicitudes(id) on delete cascade,
@@ -303,7 +306,7 @@ create index on kaze.procesos (client_id);
 create index on kaze.procesos (project_id);
 create index on kaze.aprobacion_solicitudes (proceso_id);
 create index on kaze.aprobacion_personas (solicitud_id);
-create index on kaze.aprobacion_intentos (solicitud_id, created_at);
+create index on kaze.aprobacion_intentos (solicitud_id, created_at) where not ok;
 
 create trigger trg_procesos_updated
   before update on kaze.procesos
@@ -342,20 +345,26 @@ bloqueo.
   - exige que no haya solicitud abierta;
   - inserta la solicitud y las personas;
   - hace `rev = rev + 1`, para que un autoguardado atrasado choque (§6.1).
-- `aprobacion_identificar(token, codigo_hash, ip_hash)`: registra el intento y aplica los límites (§6.5).
-  Devuelve la persona o el motivo del rechazo.
-- `aprobacion_registrar(solicitud, persona, decision, comentario, via, registrada_por)`:
+- `aprobacion_identificar(token, codigo_hash, ip_hash)`: aplica los límites por proceso y registra el
+  intento fallido (§6.5). Devuelve la persona o el motivo del rechazo. `lock_timeout = 2s`.
+- `aprobacion_registrar(solicitud, persona, decision, comentario, via, registrada_por, fecha)`:
   - bloquea la solicitud;
   - exige que esté `revision`, que la persona esté `pendiente` y que su etapa esté abierta;
-  - registra la respuesta y recalcula el estado de la solicitud.
-  - La usan la página pública y el registro a mano.
+  - a mano, la `fecha` declarada se compara por día de Bogotá: no antes del día del envío, no después
+    de hoy y, para la etapa final, no antes del día del último visto bueno (si no, `fecha`);
+  - registra la respuesta (`respondida_at` = la fecha declarada o ahora; `registrada_at` = ahora,
+    siempre) y recalcula el estado de la solicitud.
+  - La usan la página pública y el registro a mano. `lock_timeout = 2s`.
 - `aprobacion_retirar(solicitud)`: la solicitud pasa de `revision` a `retirada`.
-- `crear_version_siguiente(proceso, version)`:
+- `crear_version_siguiente(proceso, version, rev, p_tobe)`:
   - bloquea el proceso;
+  - solo procede si el estado derivado de esa versión es `revision` o `aprobado` (si no, `estado`);
   - si hay una solicitud abierta de esa versión, la pasa a `retirada` (así lo hace el prototipo desde
     «en revisión»);
   - hace `numero_x = numero_x + 1` y `rev = rev + 1`.
-  - Crear el To-Be es una variante que fija `numero_tobe = 1`.
+  - Crear el To-Be es una variante que fija `numero_tobe = 1` y escribe `p_tobe` (el modelo que arma
+    `crearTobe` sobre el As-Is guardado) **solo** en `documento.versiones.tobe`, con `jsonb_set`: nunca
+    reescribe el As-Is, el nombre ni el código.
 
 Esas funciones deben quedar **sin `EXECUTE` para `authenticated`**. Los `alter default privileges` de la
 migración de RLS (l. 60–61) lo dan automáticamente, y el esquema `kaze` está expuesto en la Data API: sin
@@ -632,10 +641,16 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
 - **`responder` vuelve a verificar token y código.** Nunca acepta un id de persona que venga del cliente,
   ni confía en lo que devolvió `identificar`. Las server actions públicas son endpoints: validan tipos y
   longitudes de todo lo que reciben.
-- **Intentos:** `aprobacion_identificar` registra cada intento en la misma transacción que lo evalúa.
+- **Intentos:** `aprobacion_identificar` evalúa el intento y, si falla, lo registra en la misma
+  transacción. Los límites se cuentan **por proceso**: todas las solicitudes del proceso del token (las
+  abiertas del As-Is y del To-Be comparten personas y códigos, así que repartir los intentos entre ellas
+  no duplica el cupo).
   - Por IP (hash con sal del servidor): 10 fallidos en 15 min bloquean esa IP.
-  - Por solicitud: 50 fallidos en 15 min bloquean el código para todos, para frenar ataques
-    distribuidos.
+  - En total: 50 fallidos en 15 min bloquean el código para todos, para frenar ataques distribuidos.
+  - Solo se graban los fallidos. Ni los aciertos ni los intentos rechazados por el límite se registran
+    (un rechazado no alarga la ventana). La retención de `ip_hash` queda como tarea posterior.
+  - El conteo y el insert se serializan por proceso con `pg_advisory_xact_lock` (el `for update` de la
+    solicitud no alcanza a dos solicitudes distintas).
   - Las ventanas se deslizan, así que no hay contador que resetear.
   - Mensaje: «Demasiados intentos; vuelve a intentarlo en unos minutos.».
 - **Carreras:** `aprobacion_registrar` bloquea la solicitud (`for update`) y bajo ese bloqueo valida
