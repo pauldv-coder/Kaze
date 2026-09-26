@@ -357,6 +357,11 @@ alter table kaze.projects
 -- Códigos AC-n de las acciones que crea la sincronización del paso 5. El seed local inserta códigos
 -- fijos DESPUÉS de esta migración, así que quien la use salta los que ya existan (§3.3).
 create sequence kaze.actions_code_seq;
+-- Numeración monótona en producción: arranca tras el mayor AC-n existente (en local la tabla está vacía
+-- al migrar y el seed inserta códigos fijos después; el bucle de a3_guardar_paso salta los ocupados).
+select setval('kaze.actions_code_seq',
+  coalesce((select max(substring(code from 4)::int) from kaze.actions where code ~ '^AC-[0-9]+$'), 0) + 1,
+  false);
 
 -- Estado y revisión de cada paso. Fila ausente = 'todo' con rev 0 (§3.3).
 create table kaze.a3_pasos (
@@ -1042,16 +1047,44 @@ begin
   end if;
 
   if p_paso = 5 then
-    -- Contramedidas con al menos una propuesta al plan (misma regla que contramedidasAlPlan en lib/a3/pick.ts).
+    -- Contramedidas con al menos una propuesta al plan. MISMA regla que contramedidasAlPlan en
+    -- lib/a3/pick.ts: alPlan solo si es exactamente true, cm solo C1–C5, propuestas no-arreglo = vacío.
+    -- Nota para cuando el RLS sea por cliente: estos exists corren con el RLS del invocador, mientras que
+    -- la cascada y el unique(code) corren como dueño de la tabla.
     select coalesce(array_agg(distinct x ->> 'cm'), '{}') into v_deseadas
-      from jsonb_array_elements(coalesce(p_contenido -> 'propuestas', '[]'::jsonb)) as x
-      where coalesce((x ->> 'alPlan')::boolean, false) and x ->> 'cm' is not null;
+      from jsonb_array_elements(case when jsonb_typeof(p_contenido -> 'propuestas') = 'array'
+                                     then p_contenido -> 'propuestas' else '[]'::jsonb end) as x
+      where (x -> 'alPlan') = 'true'::jsonb
+        and x ->> 'cm' in ('C1', 'C2', 'C3', 'C4', 'C5');
 
-    -- Bloquea las acciones del plan: una actividad o nota que llegue a la vez espera a este commit.
+    -- Bloquea SOLO las acciones que se van a retirar (una actividad o nota que llegue a la vez espera a
+    -- este commit y luego falla limpia); las que se quedan no frenan a nadie en cada autoguardado.
     perform 1 from kaze.actions
-      where project_id = p_project_id and contramedida is not null for update;
+      where project_id = p_project_id and contramedida is not null
+        and not (contramedida = any (v_deseadas))
+      order by id
+      for update;
+
+    -- Con el plan completo (línea base, paso 6 done) no se retira ninguna acción (decisión del usuario,
+    -- 2026-09-26): hay que reabrir el paso 6.
+    if exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done') then
+      select a.contramedida into v_bloqueo
+        from kaze.actions a
+        where a.project_id = p_project_id and a.contramedida is not null
+          and not (a.contramedida = any (v_deseadas))
+        order by a.contramedida
+        limit 1;
+      if v_bloqueo is not null then
+        return jsonb_build_object('resultado', 'bloqueado', 'contramedida', v_bloqueo,
+          'motivo', 'El plan está completo (línea base): reabre el Paso 6 para retirar ' || v_bloqueo || '.',
+          'rev', v_rev,
+          'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
+      end if;
+    end if;
 
     -- Guardia: solo se retira una acción intacta (estado todo, sin notas, actividades ni cambios).
+    -- Responsable, fechas y peso NO cuentan: antes de la línea base esa planificación se puede
+    -- descartar (la UI del paso 5 pide confirmación).
     select a.contramedida into v_bloqueo
       from kaze.actions a
       where a.project_id = p_project_id and a.contramedida is not null
@@ -1089,7 +1122,8 @@ begin
   if p_paso = 5 then
     foreach v_cm in array v_deseadas loop
       -- El título manda desde el paso 5 (§4.3).
-      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm), ''), 'Contramedida ' || v_cm);
+      -- Mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP.
+      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm, E' \t\n\r '), ''), 'Contramedida ' || v_cm);
       if exists (select 1 from kaze.actions where project_id = p_project_id and contramedida = v_cm) then
         update kaze.actions set titulo = v_titulo
           where project_id = p_project_id and contramedida = v_cm and titulo is distinct from v_titulo;
@@ -1252,12 +1286,13 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
     } finally { await p.borrar() }
   })
 
-  it('un no-miembro recibe P0002', async () => {
+  it('un no-miembro no ve la acción: KZ001, y no cambia nada', async () => {
     const p = await proyectoDePrueba()
     try {
       const a = await accion(p.id, '2026-06-20')
       const { error } = await cerrar(ajeno, { p_action_id: a, p_fin: '2026-06-30' })
-      expect(error?.code).toBe('P0002')
+      expect(error?.code).toBe('KZ001')
+      expect(await venceDe(a)).toBe('2026-06-20')
     } finally { await p.borrar() }
   })
 })
@@ -1287,12 +1322,12 @@ declare
   v_registrado boolean := false;
 begin
   select project_id, vence into v_project, v_anterior from kaze.actions where id = p_action_id for update;
-  if not found then raise exception 'acción no encontrada' using errcode = 'P0002'; end if;
+  if not found then raise exception 'acción no encontrada' using errcode = 'KZ001'; end if;
 
   if p_actividad_id is not null then
     select fin into v_anterior from kaze.actividades
       where id = p_actividad_id and action_id = p_action_id for update;
-    if not found then raise exception 'actividad no encontrada' using errcode = 'P0002'; end if;
+    if not found then raise exception 'actividad no encontrada' using errcode = 'KZ001'; end if;
   end if;
 
   v_base := exists (select 1 from kaze.a3_pasos where project_id = v_project and paso = 6 and estado = 'done');
@@ -2278,7 +2313,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ```ts
 import { describe, it, expect } from 'vitest'
-import { agruparPorContramedida, categoriaPick, contramedidasAlPlan, posicionPick, tituloContramedida } from '@/lib/a3/pick'
+import { agruparPorContramedida, categoriaPick, contramedidasAlPlan, contramedidasRetiradas, posicionPick, tituloContramedida } from '@/lib/a3/pick'
 import { calcularPareto } from '@/lib/a3/pareto'
 import type { Propuesta } from '@/lib/a3/tipos'
 
@@ -2298,8 +2333,15 @@ describe('PICK (proto:1473)', () => {
   it('contramedidas al plan (misma regla que el SQL)', () => {
     expect(contramedidasAlPlan([p('P1', 'C3', true), p('M1', 'C1', true), p('T1', 'C2', false), p('P2', 'C1', true)])).toEqual(['C1', 'C3'])
   })
-  it('título por defecto y agrupado por contramedida', () => {
+  it('contramedidas que un cambio retira del plan', () => {
+    expect(contramedidasRetiradas([p('P1', 'C1', true), p('T1', 'C2', true)], [p('P1', 'C1', false), p('T1', 'C2', true)])).toEqual(['C1'])
+    expect(contramedidasRetiradas([p('P1', 'C1', true), p('M1', 'C1', true)], [p('P1', 'C1', false), p('M1', 'C1', true)])).toEqual([])
+    expect(contramedidasRetiradas([p('P1', 'C1', true)], [p('P1', 'C4', true)])).toEqual(['C1'])
+  })
+  it('título por defecto (mismo recorte que el SQL) y agrupado por contramedida', () => {
     expect(tituloContramedida({ C1: '  ' }, 'C1')).toBe('Contramedida C1')
+    expect(tituloContramedida({ C1: ' \t' }, 'C1')).toBe('Contramedida C1')
+    expect(tituloContramedida({ C2: '  Poka-yoke\n' }, 'C2')).toBe('Poka-yoke')
     const g = agruparPorContramedida({ titulos: { C1: 'Estandarizar' }, propuestas: [p('P1', 'C1', true), p('T1', 'C3', false), p('M1', 'C1', true)], flujoFuturo: [] })
     expect(g.map(x => [x.cm, x.titulo, x.propuestas.map(y => y.indice)])).toEqual([['C1', 'Estandarizar', [0, 2]], ['C3', 'Contramedida C3', [1]]])
   })
@@ -2363,8 +2405,17 @@ export function contramedidasAlPlan(propuestas: readonly Propuesta[]): Cm[] {
   return CMS.filter(cm => propuestas.some(p => p.alPlan && p.cm === cm))
 }
 
+/** Contramedidas que un cambio de propuestas sacaría del plan (para pedir confirmación, spec §5.5). */
+export function contramedidasRetiradas(antes: readonly Propuesta[], despues: readonly Propuesta[]): Cm[] {
+  const quedan = new Set(contramedidasAlPlan(despues))
+  return contramedidasAlPlan(antes).filter(cm => !quedan.has(cm))
+}
+
+/** MISMO recorte que a3_guardar_paso en SQL: btrim(x, E' \t\n\r '). No usar .trim() (quita más). */
+const RECORTE = /^[ \t\n\r ]+|[ \t\n\r ]+$/g
+
 export function tituloContramedida(titulos: Contramedidas['titulos'], cm: Cm): string {
-  return titulos[cm]?.trim() || `Contramedida ${cm}`
+  return (titulos[cm] ?? '').replace(RECORTE, '') || `Contramedida ${cm}`
 }
 
 export type GrupoContramedida = { cm: Cm; titulo: string; propuestas: { propuesta: Propuesta; indice: number }[] }
@@ -3416,6 +3467,7 @@ proyecto con `proyectoDePrueba()` y lo borra en `finally`.
 import { describe, it, expect, beforeAll } from 'vitest'
 import { admin, sesion, proyectoDePrueba, guardar, type DB } from './_a3'
 import { getCabeceraA3, getContenidoPaso } from '@/lib/data/a3/lectura'
+import { ErrorA3, mensajeDeError } from '@/lib/data/a3/comun'
 import { contenidoVacio } from '@/lib/a3/normalizar'
 
 let carmen: DB
@@ -3463,6 +3515,17 @@ describe('getContenidoPaso', () => {
   })
 })
 
+describe('mensajeDeError', () => {
+  it('traduce los códigos que ve el usuario', () => {
+    expect(mensajeDeError(new ErrorA3('Regla'))).toBe('Regla')
+    expect(mensajeDeError({ code: 'P0002', message: 'x' })).toBe('No tienes acceso a este proyecto.')
+    for (const code of ['KZ001', '23503', 'PGRST116']) {
+      expect(mensajeDeError({ code, message: 'x' })).toBe('Ese elemento ya no existe (otra persona lo quitó): recarga la página.')
+    }
+    expect(mensajeDeError({ code: '99999', message: 'raro' })).toBe('No se pudo guardar: raro')
+  })
+})
+
 void admin
 ```
 
@@ -3486,6 +3549,9 @@ export function mensajeDeError(e: unknown): string {
   if (e instanceof ErrorA3) return e.message
   const x = e as { code?: string; message?: string } | null
   if (x?.code === 'P0002' || x?.code === '42501') return 'No tienes acceso a este proyecto.'
+  // Otra persona borró o retiró el elemento mientras tanto (KZ001 de plan_cambiar_cierre, FK rota al
+  // insertar, o un .single() que ya no encuentra la fila; spec §4.5).
+  if (x?.code === 'KZ001' || x?.code === '23503' || x?.code === 'PGRST116') return 'Ese elemento ya no existe (otra persona lo quitó): recarga la página.'
   return x?.message ? `No se pudo guardar: ${x.message}` : 'No se pudo guardar.'
 }
 
@@ -6530,8 +6596,8 @@ export function MatrizPick({ propuestas }: { propuestas: Propuesta[] }) {
 import Link from 'next/link'
 import { actualizar, agregar, mover, quitar } from '@/lib/a3/listas'
 import { TOPES } from '@/lib/a3/normalizar'
-import { agruparPorContramedida, categoriaPick, COLOR_PICK } from '@/lib/a3/pick'
-import { CMS, DIFICULTADES, IMPACTOS, type Contramedidas, type Propuesta, type TipoCambio } from '@/lib/a3/tipos'
+import { agruparPorContramedida, categoriaPick, COLOR_PICK, contramedidasRetiradas } from '@/lib/a3/pick'
+import { CMS, DIFICULTADES, IMPACTOS, type Cm, type Contramedidas, type Propuesta, type TipoCambio } from '@/lib/a3/tipos'
 import { useA3 } from '../proveedor-a3'
 import { BotonAgregar, BotonIcono, CampoTexto, Casilla, Selector, Tarjeta } from '../campos'
 import { DiagramaFlujo } from '../diagrama-flujo'
@@ -6544,12 +6610,24 @@ const CAMBIOS: { valor: TipoCambio; texto: string }[] = [
   { valor: 'modificado', texto: 'Modificación' }, { valor: 'eliminado', texto: 'Eliminación' },
 ]
 
-export function PasoContramedidas({ contenido, rev }: { contenido: Contramedidas; rev: number }) {
+export function PasoContramedidas({ contenido, rev, planificadas }: {
+  contenido: Contramedidas; rev: number
+  /** Contramedidas cuya acción ya tiene responsable, inicio, cierre o peso (spec §5.5). */
+  planificadas: Cm[]
+}) {
   const { code } = useA3()
   const a = useAutoguardado(5, contenido, rev)
   const c = a.valor
   const set = (cambio: Partial<Contramedidas>) => a.cambiar({ ...c, ...cambio })
-  const setYa = (cambio: Partial<Contramedidas>) => void a.cambiarYa({ ...c, ...cambio })
+  // Cambio estructural: si retira una contramedida ya planificada en el paso 6, se confirma antes.
+  // (Con el paso 6 completo el servidor lo impide igualmente: línea base, §4.3.)
+  const setYa = (cambio: Partial<Contramedidas>) => {
+    const nuevo = { ...c, ...cambio }
+    const perdidas = contramedidasRetiradas(c.propuestas, nuevo.propuestas).filter(cm => planificadas.includes(cm))
+    if (perdidas.length > 0 && !window.confirm(
+      `Se retirará ${perdidas.join(', ')} del plan y se perderán su responsable, fechas y peso. ¿Continuar?`)) return
+    void a.cambiarYa(nuevo)
+  }
   const setProp = (i: number, cambio: Partial<Propuesta>, ya = false) =>
     (ya ? setYa : set)({ propuestas: actualizar(c.propuestas, i, cambio) })
   const grupos = agruparPorContramedida(c)
@@ -6663,12 +6741,15 @@ export function PasoContramedidas({ contenido, rev }: { contenido: Contramedidas
 (El título de una contramedida es texto → `set` diferido; la sincronización lo aplica a la acción en el
 siguiente guardado, §4.3.)
 
-- [ ] **Step 3:** `[paso]/page.tsx` — `case 5`:
+- [ ] **Step 3:** `[paso]/page.tsx` — `case 5` (importar `getPlanA3` de `@/lib/data/a3/lectura` y `PasoContramedidas`):
 
 ```tsx
     case 5: {
-      const { contenido, rev } = await getContenidoPaso(db, cab.id, 5)
-      return <PasoContramedidas key={cab.id} contenido={contenido} rev={rev} />
+      const [{ contenido, rev }, plan] = await Promise.all([getContenidoPaso(db, cab.id, 5), getPlanA3(db, cab.id)])
+      const planificadas = plan.acciones
+        .filter(x => x.ownerId !== null || x.inicio !== null || x.vence !== null || x.peso !== null)
+        .map(x => x.contramedida)
+      return <PasoContramedidas key={cab.id} contenido={contenido} rev={rev} planificadas={planificadas} />
     }
 ```
 
@@ -6681,6 +6762,11 @@ siguiente guardado, §4.3.)
 - **guardia:** con `docker exec … psql -c "update kaze.actions set estado='doing' where contramedida='C2' and project_id=(select id from kaze.projects where code='A3-014')"`,
   desmarcar «Al plan» de la propuesta de C2 → la casilla vuelve a marcarse y aparece el aviso
   «C2 ya tiene trabajo; no se puede retirar del plan». Devolver la acción a `todo` después.
+- **Confirmación:** poner un responsable a la acción de C2 (psql: `update kaze.actions set owner_id = …`),
+  recargar el paso 5 y desmarcar su última propuesta → aparece el `confirm` «Se retirará C2 del plan y
+  se perderán su responsable, fechas y peso»; «Cancelar» no cambia nada.
+- **Línea base:** con el paso 6 marcado completo, desmarcar → la casilla vuelve y aparece «El plan está
+  completo (línea base): reabre el Paso 6 para retirar C2.». Reabrir el paso 6 después.
 - Limpiar: desmarcar y quitar las propuestas de prueba. Captura.
 - [ ] **Step 5:** `npx tsc --noEmit` → OK. **Commit:**
 

@@ -308,8 +308,9 @@ kaze.a3_guardar_paso(p_project_id uuid, p_paso smallint, p_contenido jsonb,
 
 `p_paso` ∈ 1–5 (claves `contexto`, `actual`, `meta`, `analisis`, `contramedidas`). En una transacción:
 
-1. `select … for update` sobre la fila del proyecto. Si no la ve (no existe o el RLS la oculta) →
-   `raise exception` y la server action lo reporta como error.
+1. `select … for no key update` sobre la fila del proyecto (serializa los guardados sin bloquear los
+   `insert` de tablas hijas; con `for update` había interbloqueo con `a3_tocar_paso`). Si no la ve (no
+   existe o el RLS la oculta) → `raise exception` y la server action lo reporta como error.
 2. Lee la fila de `a3_pasos` del paso (ausente = `rev` 0).
 3. Si `rev ≠ p_rev_esperado`:
    - si `ultimo_guardado = p_guardado_id`, **ese guardado ya había entrado** y solo se perdió la
@@ -328,7 +329,7 @@ Resultados:
 ```json
 { "resultado": "ok",         "rev": 8, "estado": "wip" }
 { "resultado": "conflicto",  "rev": 9, "contenido": { … } }
-{ "resultado": "bloqueado",  "contramedida": "C1", "motivo": "C1 ya tiene trabajo; no se puede retirar del plan" }
+{ "resultado": "bloqueado",  "contramedida": "C1", "motivo": "C1 ya tiene trabajo; no se puede retirar del plan", "rev": 8, "contenido": { … } }
 ```
 
 - **Conflicto:** mismo patrón y mismo texto que Captura. El editor reemplaza su copia por la del
@@ -353,10 +354,19 @@ Dentro de `a3_guardar_paso(…, 5, …)`, a partir del contenido que se acaba de
   manda desde el paso 5**: un renombrado hecho en otro sitio (el futuro Kanban) se sobrescribe al
   siguiente guardado del paso 5.
 - **Retirar:** por cada acción con `contramedida` no nula que ya no está deseada:
-  - si está **intacta** — `estado` es `todo` o nulo, y no tiene `action_notes`, ni `actividades`, ni
-    `cambios_plan` — se borra;
+  - **con el paso 6 `done` (línea base), nunca**: **bloqueado** con «El plan está completo (línea
+    base): reabre el Paso 6 para retirar Cn.» (decisión del usuario, 2026-09-26);
+  - si no, y está **intacta** — `estado` es `todo` o nulo, y no tiene `action_notes`, ni `actividades`,
+    ni `cambios_plan` — se borra, **aunque tenga responsable, inicio, cierre o peso**: antes de la
+    línea base esa planificación se puede descartar, y la UI del paso 5 pide confirmación (§5.5);
   - si no, **bloqueado** (§4.2) con la primera contramedida que falle.
+  - Solo se bloquean con `for update` las acciones que se van a retirar (las que se quedan no
+    frenan los `insert` de actividades o notas durante cada autoguardado).
 - Las acciones con `contramedida` nula no se tocan nunca.
+- Contramedidas deseadas y títulos se calculan con **la misma regla en SQL y en `lib/a3/pick.ts`**:
+  `alPlan` solo cuenta si es exactamente `true`, `cm` solo C1–C5, `propuestas` que no sea un arreglo
+  cuenta como vacío, y el recorte del título quita espacios, tabuladores, saltos de línea y NBSP en
+  los dos lados.
 
 ### 4.4 Pasos 6–7 y KPIs (escrituras de fila)
 
@@ -384,7 +394,10 @@ kaze.plan_cambiar_cierre(p_action_id uuid, p_actividad_id uuid, p_fin date,
 
 Cambia `actions.vence` (si `p_actividad_id` es nulo) o `actividades.fin`. En una transacción:
 
-1. Bloquea la fila y lee la fecha anterior.
+1. Bloquea la fila y lee la fecha anterior. Si la acción o la actividad no existe (o el RLS la oculta)
+   → error con código propio `KZ001`, que la capa de datos traduce a «Ese elemento ya no existe (otra
+   persona lo quitó): recarga la página.» (lo mismo para un `23503` o un `PGRST116`: pasa cuando otra
+   persona retiró o borró la fila mientras tanto).
 2. Si la anterior es nula o igual a `p_fin` → actualiza sin registro (**poner la primera fecha nunca
    cuenta como cambio**). Con el paso 6 `done`, **vaciar** una fecha que ya existía devuelve
    `fecha_requerida` sin cambiar nada (la línea base no se borra).
@@ -484,7 +497,10 @@ Ver §6.
   contramedida («N propuesta(s) convergen aquí»); las propuestas no marcadas, rotuladas «No migra al
   plan»; el flujo futuro con sus cambios codificados.
 - Marcar/desmarcar «Al plan» o cambiar la contramedida de una propuesta crea/retira acciones al
-  momento (§4.3).
+  momento (§4.3). Si un cambio va a retirar una contramedida cuya acción ya tiene responsable, inicio,
+  cierre o peso, la UI pide confirmación antes («Se retirará C1 del plan y se perderán su responsable,
+  fechas y peso»). Con el paso 6 completo, el servidor lo impide y la casilla vuelve a su sitio con el
+  aviso de línea base.
 
 ### 5.6 Paso 6 · Plan
 
