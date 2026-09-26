@@ -193,6 +193,14 @@ async function main() {
   }))
   const { data: projRows, error: pErr } = await db.from('projects').insert(projInput).select()
   if (pErr) throw pErr
+
+  // Editor A3: a3_pasos respalda avance_pasos (spec §3.5). En local la migración corre con la tabla de
+  // proyectos vacía, así que el relleno se repite aquí.
+  {
+    const { error } = await db.rpc('a3_rellenar_desde_avance')
+    if (error) throw error
+  }
+
   const projId = (code: string) => {
     const row = projRows.find(p => p.code === code)
     if (!row) throw new Error(`unknown project code: ${code}`)

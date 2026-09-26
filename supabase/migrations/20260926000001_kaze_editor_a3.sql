@@ -1,0 +1,130 @@
+-- 20260926000001_kaze_editor_a3.sql — Editor A3: tablas, columnas, RLS, permisos y relleno.
+-- Spec: docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md §3.
+
+-- Paso 6: lo que pide el Gantt, y el vínculo con la contramedida del paso 5 que la creó (§3.3).
+-- El unique admite varias nulas: las acciones existentes (sin contramedida) no chocan entre sí.
+alter table kaze.actions
+  add column inicio date,
+  add column peso integer check (peso between 0 and 100),
+  add column contramedida text check (contramedida in ('C1','C2','C3','C4','C5')),
+  add constraint actions_contramedida_unica unique (project_id, contramedida);
+
+-- Códigos AC-n de las acciones que crea la sincronización del paso 5. El seed local inserta códigos
+-- fijos DESPUÉS de esta migración, así que quien la use salta los que ya existan (§3.3).
+create sequence kaze.actions_code_seq;
+
+-- Estado y revisión de cada paso. Fila ausente = 'todo' con rev 0 (§3.3).
+create table kaze.a3_pasos (
+  project_id      uuid not null references kaze.projects(id) on delete cascade,
+  paso            smallint not null check (paso between 1 and 7),
+  estado          text not null default 'todo' check (estado in ('todo','wip','done')),
+  rev             integer not null default 0,
+  ultimo_guardado uuid,
+  updated_at      timestamptz not null default now(),
+  updated_by      uuid references kaze.profiles(id) on delete set null,
+  primary key (project_id, paso)
+);
+
+create table kaze.actividades (
+  id          uuid primary key default gen_random_uuid(),
+  action_id   uuid not null references kaze.actions(id) on delete cascade,
+  orden       integer not null,
+  nombre      text not null,
+  responsable text,                              -- texto libre: «Soporte TI» no es usuario de Kaze
+  inicio      date,
+  fin         date,
+  peso        integer check (peso between 0 and 100),
+  created_at  timestamptz not null default now()
+);
+
+create table kaze.cambios_plan (                 -- solo inserción (§3.4)
+  id            uuid primary key default gen_random_uuid(),
+  action_id     uuid not null references kaze.actions(id) on delete cascade,
+  actividad_id  uuid references kaze.actividades(id) on delete set null,
+  fin_anterior  date not null,
+  fin_nuevo     date not null,
+  motivo        text not null check (length(trim(motivo)) > 0),
+  autorizo      text not null check (length(trim(autorizo)) > 0),
+  autor_id      uuid references kaze.profiles(id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+
+create table kaze.reuniones (
+  id          uuid primary key default gen_random_uuid(),
+  project_id  uuid not null references kaze.projects(id) on delete cascade,
+  fecha       date not null,
+  tema        text not null,
+  notas       text,
+  created_by  uuid references kaze.profiles(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+
+create table kaze.compromisos (
+  id          uuid primary key default gen_random_uuid(),
+  reunion_id  uuid not null references kaze.reuniones(id) on delete cascade,
+  orden       integer not null,
+  texto       text not null,
+  responsable text,                              -- texto libre
+  hecho       boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+
+create index on kaze.actividades (action_id);
+create index on kaze.cambios_plan (action_id);
+create index on kaze.reuniones (project_id);
+create index on kaze.compromisos (reunion_id);
+
+-- RLS: las mismas policies de miembro que 20260920000002_kaze_rls.sql (su bucle solo cubrió las tablas
+-- que existían entonces).
+alter table kaze.a3_pasos     enable row level security;
+alter table kaze.actividades  enable row level security;
+alter table kaze.cambios_plan enable row level security;
+alter table kaze.reuniones    enable row level security;
+alter table kaze.compromisos  enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['a3_pasos','actividades','reuniones','compromisos'] loop
+    execute format($f$
+      create policy "miembros_select" on kaze.%1$I for select to authenticated using (kaze.es_miembro());
+      create policy "miembros_insert" on kaze.%1$I for insert to authenticated with check (kaze.es_miembro());
+      create policy "miembros_update" on kaze.%1$I for update to authenticated using (kaze.es_miembro()) with check (kaze.es_miembro());
+      create policy "miembros_delete" on kaze.%1$I for delete to authenticated using (kaze.es_miembro());
+    $f$, t);
+  end loop;
+end $$;
+
+create policy "miembros_select" on kaze.cambios_plan for select to authenticated using (kaze.es_miembro());
+create policy "miembros_insert" on kaze.cambios_plan for insert to authenticated with check (kaze.es_miembro());
+
+-- GRANTs explícitos. Los alter default privileges de 20260920000002 ya dan select/insert/update/delete
+-- a authenticated en tablas nuevas: por eso cambios_plan necesita el revoke.
+grant select, insert, update, delete on kaze.a3_pasos, kaze.actividades, kaze.reuniones, kaze.compromisos to authenticated;
+grant select, insert on kaze.cambios_plan to authenticated;
+revoke update, delete on kaze.cambios_plan from authenticated;
+grant all on kaze.a3_pasos, kaze.actividades, kaze.cambios_plan, kaze.reuniones, kaze.compromisos to service_role;
+-- La sincronización del paso 5 corre como el usuario (security invoker) y toma nextval.
+grant usage, select on sequence kaze.actions_code_seq to authenticated, service_role;
+
+-- Relleno: marca done los pasos 1…avance_pasos de cada proyecto SIN filas en a3_pasos (§3.5).
+-- Idempotente. La llama esta migración (producción) y scripts/seed.ts (local).
+create function kaze.a3_rellenar_desde_avance() returns integer
+  language sql security invoker set search_path = kaze, pg_temp
+as $$
+  with ins as (
+    insert into kaze.a3_pasos (project_id, paso, estado)
+    select p.id, g.n, 'done'
+    from kaze.projects p cross join generate_series(1, 7) as g(n)
+    where g.n <= p.avance_pasos
+      and not exists (select 1 from kaze.a3_pasos x where x.project_id = p.id)
+    on conflict do nothing
+    returning 1
+  )
+  select count(*)::int from ins
+$$;
+
+revoke execute on function kaze.a3_rellenar_desde_avance() from public, authenticated;
+grant execute on function kaze.a3_rellenar_desde_avance() to service_role;
+
+select kaze.a3_rellenar_desde_avance();

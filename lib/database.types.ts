@@ -9,6 +9,51 @@ export type Json =
 export type Database = {
   kaze: {
     Tables: {
+      a3_pasos: {
+        Row: {
+          estado: string
+          paso: number
+          project_id: string
+          rev: number
+          ultimo_guardado: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          estado?: string
+          paso: number
+          project_id: string
+          rev?: number
+          ultimo_guardado?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          estado?: string
+          paso?: number
+          project_id?: string
+          rev?: number
+          ultimo_guardado?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "a3_pasos_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "a3_pasos_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       action_notes: {
         Row: {
           action_id: string
@@ -51,12 +96,15 @@ export type Database = {
       actions: {
         Row: {
           code: string
+          contramedida: string | null
           created_at: string
           descripcion: string | null
           estado: string | null
           id: string
+          inicio: string | null
           inversion: boolean
           owner_id: string | null
+          peso: number | null
           prioridad: string | null
           project_id: string
           titulo: string
@@ -64,12 +112,15 @@ export type Database = {
         }
         Insert: {
           code: string
+          contramedida?: string | null
           created_at?: string
           descripcion?: string | null
           estado?: string | null
           id?: string
+          inicio?: string | null
           inversion?: boolean
           owner_id?: string | null
+          peso?: number | null
           prioridad?: string | null
           project_id: string
           titulo: string
@@ -77,12 +128,15 @@ export type Database = {
         }
         Update: {
           code?: string
+          contramedida?: string | null
           created_at?: string
           descripcion?: string | null
           estado?: string | null
           id?: string
+          inicio?: string | null
           inversion?: boolean
           owner_id?: string | null
+          peso?: number | null
           prioridad?: string | null
           project_id?: string
           titulo?: string
@@ -101,6 +155,50 @@ export type Database = {
             columns: ["project_id"]
             isOneToOne: false
             referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      actividades: {
+        Row: {
+          action_id: string
+          created_at: string
+          fin: string | null
+          id: string
+          inicio: string | null
+          nombre: string
+          orden: number
+          peso: number | null
+          responsable: string | null
+        }
+        Insert: {
+          action_id: string
+          created_at?: string
+          fin?: string | null
+          id?: string
+          inicio?: string | null
+          nombre: string
+          orden: number
+          peso?: number | null
+          responsable?: string | null
+        }
+        Update: {
+          action_id?: string
+          created_at?: string
+          fin?: string | null
+          id?: string
+          inicio?: string | null
+          nombre?: string
+          orden?: number
+          peso?: number | null
+          responsable?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "actividades_action_id_fkey"
+            columns: ["action_id"]
+            isOneToOne: false
+            referencedRelation: "actions"
             referencedColumns: ["id"]
           },
         ]
@@ -328,6 +426,64 @@ export type Database = {
           },
         ]
       }
+      cambios_plan: {
+        Row: {
+          action_id: string
+          actividad_id: string | null
+          autor_id: string | null
+          autorizo: string
+          created_at: string
+          fin_anterior: string
+          fin_nuevo: string
+          id: string
+          motivo: string
+        }
+        Insert: {
+          action_id: string
+          actividad_id?: string | null
+          autor_id?: string | null
+          autorizo: string
+          created_at?: string
+          fin_anterior: string
+          fin_nuevo: string
+          id?: string
+          motivo: string
+        }
+        Update: {
+          action_id?: string
+          actividad_id?: string | null
+          autor_id?: string | null
+          autorizo?: string
+          created_at?: string
+          fin_anterior?: string
+          fin_nuevo?: string
+          id?: string
+          motivo?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cambios_plan_action_id_fkey"
+            columns: ["action_id"]
+            isOneToOne: false
+            referencedRelation: "actions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cambios_plan_actividad_id_fkey"
+            columns: ["actividad_id"]
+            isOneToOne: false
+            referencedRelation: "actividades"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cambios_plan_autor_id_fkey"
+            columns: ["autor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       clients: {
         Row: {
           created_at: string
@@ -354,6 +510,44 @@ export type Database = {
           sector?: string | null
         }
         Relationships: []
+      }
+      compromisos: {
+        Row: {
+          created_at: string
+          hecho: boolean
+          id: string
+          orden: number
+          responsable: string | null
+          reunion_id: string
+          texto: string
+        }
+        Insert: {
+          created_at?: string
+          hecho?: boolean
+          id?: string
+          orden: number
+          responsable?: string | null
+          reunion_id: string
+          texto: string
+        }
+        Update: {
+          created_at?: string
+          hecho?: boolean
+          id?: string
+          orden?: number
+          responsable?: string | null
+          reunion_id?: string
+          texto?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compromisos_reunion_id_fkey"
+            columns: ["reunion_id"]
+            isOneToOne: false
+            referencedRelation: "reuniones"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       expenses: {
         Row: {
@@ -658,11 +852,57 @@ export type Database = {
           },
         ]
       }
+      reuniones: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          fecha: string
+          id: string
+          notas: string | null
+          project_id: string
+          tema: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          fecha: string
+          id?: string
+          notas?: string | null
+          project_id: string
+          tema: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          fecha?: string
+          id?: string
+          notas?: string | null
+          project_id?: string
+          tema?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reuniones_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reuniones_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      a3_rellenar_desde_avance: { Args: never; Returns: number }
       aprobacion_enviar: {
         Args: {
           p_con_vobo: boolean
