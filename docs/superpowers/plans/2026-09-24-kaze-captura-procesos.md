@@ -1991,22 +1991,28 @@ export async function retirar(admin: DB, solicitudId: string) {
   return data as string
 }
 export async function crearVersionSiguiente(admin: DB, a: { procesoId: string; version: VersionId; rev: number }) {
-  const { data, error } = await admin.rpc('crear_version_siguiente', { p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev, p_documento: null as never })
+  const { data, error } = await admin.rpc('crear_version_siguiente', { p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev, p_tobe: null as never })
   if (error) throw error
   return data as { error?: string; numero?: number; rev?: number }
 }
+// Revisión de la 2.2: la función recibe SOLO la versión To-Be (`p_tobe`) y hace jsonb_set de
+// versiones.tobe bajo el bloqueo; nunca reescribe el As-Is ni el resumen.
 export async function crearTobe(db: DB, admin: DB, a: { procesoId: string; rev: number }) {
   const p = await obtenerProceso(db, a.procesoId)
   if (!p) return { error: 'no_existe' }
   if (p.documento.versiones.tobe) return { error: 'ya_existe' }
-  const documento: ProcesoDoc = { ...p.documento, versiones: { ...p.documento.versiones, tobe: crearTobeModelo(p.documento.versiones.asis) } }
-  const { data, error } = await admin.rpc('crear_version_siguiente', { p_proceso: a.procesoId, p_version: 'tobe', p_rev: a.rev, p_documento: documento as never })
+  const tobe = crearTobeModelo(p.documento.versiones.asis)
+  const { data, error } = await admin.rpc('crear_version_siguiente', { p_proceso: a.procesoId, p_version: 'tobe', p_rev: a.rev, p_tobe: tobe as never })
   if (error) throw error
-  return { ...(data as { error?: string; numero?: number; rev?: number }), documento }
+  return data as { error?: string; numero?: number; rev?: number }
 }
 export type { Bloqueo }
 ```
   Nota del caso 4: `codigo` sí se devuelve (el analista lo necesita para el correo); `codigo_hash` no.
+  Tras la revisión de la 2.2: `registrarManual` puede recibir `'fecha'` (día anterior al envío, futuro, o
+  final antes del último visto bueno) y la interfaz lo traduce; el caso 7 ya no devuelve `documento`
+  (el editor recarga con `recargarProcesoAction`). Test extra: `registrarManual` con fecha de mañana →
+  `'fecha'`.
 - [ ] **Step 4:** PASS. **Step 5: Commit** `feat(data): aprobación del lado del miembro`
 
 ### Task 2.6: `lib/data/aprobacion-publica.ts`
