@@ -2659,9 +2659,10 @@ export async function crearTobeAction(id: string, rev: number) {
   return crearTobe(supabase, createAdminClient(), { procesoId: id, rev })
 }
 export async function crearVersionSiguienteAction(id: string, version: 'asis' | 'tobe', rev: number) {
-  await requireMiembro()
+  const { supabase } = await requireMiembro()
   if (!UUID.test(id) || (version !== 'asis' && version !== 'tobe') || !Number.isInteger(rev)) throw new Error('Datos inválidos')
-  return crearVersionSiguiente(createAdminClient(), { procesoId: id, version, rev })
+  // crearVersionSiguiente(db, admin, …) comprueba con la sesión que el proceso es visible (revisión de la 2.5).
+  return crearVersionSiguiente(supabase, createAdminClient(), { procesoId: id, version, rev })
 }
 ```
 - [ ] **Step 2: Test (J1–J3):** con el As-Is en revisión (el `beforeAll` lo envía con
@@ -2860,13 +2861,15 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
 import { enviarARevision, leerAprobaciones } from '@/lib/data/aprobaciones'
 import type { Seleccion } from '@/lib/captura/aprobacion'
 
+// Revisión de la 2.5: el remitente sale de la sesión DENTRO de la capa de datos (no se pasa).
+// Firmas y códigos de retorno: los de lib/data/aprobaciones.ts (manda el código), incluidos
+// 'demasiadas_personas' (bloqueo), 'datos_persona' (con contacto/campo/maximo) y 'documento_grande'.
 export async function enviarARevisionAction(id: string, version: 'asis' | 'tobe', rev: number, seleccion: Seleccion, svg: string | null) {
-  const { user, perfil, supabase } = await requireMiembro()
-  const ids = (x: unknown) => Array.isArray(x) && x.length <= 50 && x.every(v => typeof v === 'string' && v.length <= 64)
+  const { supabase } = await requireMiembro()
+  const ids = (x: unknown) => Array.isArray(x) && x.length <= 150 && x.every(v => typeof v === 'string' && v.length <= 64)
   if (!UUID.test(id) || (version !== 'asis' && version !== 'tobe') || !Number.isInteger(rev) || typeof seleccion?.conVobo !== 'boolean'
       || !ids(seleccion.vobo) || !ids(seleccion.final) || (svg !== null && typeof svg !== 'string')) throw new Error('Datos inválidos')
-  return enviarARevision(supabase, createAdminClient(), { procesoId: id, version, rev, seleccion, svg,
-    remitente: { id: user.id, nombre: perfil.nombre, correo: user.email ?? '' } })
+  return enviarARevision(supabase, createAdminClient(), { procesoId: id, version, rev, seleccion, svg })
 }
 export async function leerAprobacionesAction(id: string) {
   const { supabase } = await requireMiembro()
@@ -2906,17 +2909,17 @@ export async function leerAprobacionesAction(id: string) {
 ```ts
 import { registrarManual, retirar } from '@/lib/data/aprobaciones'
 export async function registrarManualAction(solicitudId: string, personaId: string, decision: 'aprobado' | 'cambios', comentario: string | null, fecha: string) {
-  const { user, supabase } = await requireMiembro()
+  const { supabase } = await requireMiembro()
   if (!UUID.test(solicitudId) || !UUID.test(personaId) || (decision !== 'aprobado' && decision !== 'cambios')
       || (comentario !== null && (typeof comentario !== 'string' || comentario.length > 4000)) || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('Datos inválidos')
-  return registrarManual(supabase, createAdminClient(), { solicitudId, personaId, decision, comentario, fecha, userId: user.id })
+  // El registrador sale de la sesión dentro de la capa (revisión de la 2.5).
+  return registrarManual(supabase, createAdminClient(), { solicitudId, personaId, decision, comentario, fecha })
 }
 export async function retirarAction(solicitudId: string) {
   const { supabase } = await requireMiembro()
   if (!UUID.test(solicitudId)) throw new Error('Datos inválidos')
-  const { data } = await supabase.from('aprobacion_solicitudes').select('id').eq('id', solicitudId).maybeSingle()
-  if (!data) throw new Error('No existe')
-  return retirar(createAdminClient(), solicitudId)
+  // retirar(db, admin, …) ya comprueba con la sesión que la solicitud es visible (revisión de la 2.5).
+  return retirar(supabase, createAdminClient(), solicitudId)
 }
 ```
 - [ ] **Step 2:** `RegistroManual` (`aprobar.jsx:74-95`) → `registrarManualAction`; la fila muestra
