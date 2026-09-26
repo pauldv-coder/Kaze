@@ -35,7 +35,7 @@
 `npm run e2e` (Playwright) necesita el stack local levantado y seedeado (`npx supabase status`), y
 `.env.local` con `KAZE_URL` y `KAZE_APROBAR_SECRETO`.
 
-## Plan escrito: Editor A3 (otra línea de trabajo, en paralelo a Captura)
+## Plan en ejecución: Editor A3 (otra línea de trabajo, en paralelo a Captura)
 
 **Hay dos líneas de trabajo vivas sobre el mismo `main`:** Captura de procesos (sección de arriba,
 con su propia sesión y su propio prompt más abajo) y el **Editor A3** (esta sección). Usa el prompt
@@ -45,18 +45,62 @@ El Editor A3 es la pantalla que se abre al hacer clic en un proyecto de `/proyec
 `a3_content`. **No existe todavía**: hoy la app en producción es solo la portada (lista + `/admin`).
 El usuario lo priorizó el 2026-09-25.
 
-**Estado (2026-09-26):** spec **aprobado** y **plan escrito**, **pendiente de la revisión del usuario**
-antes de ejecutar nada.
+**Estado (2026-09-26):** el usuario **aprobó el plan** y está **en ejecución** con
+`superpowers:subagent-driven-development` (subagentes **siempre en primer plano**).
 
 - **Spec:** `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md` (manda sobre las notas del
   brainstorming, que quedan como histórico).
 - **Plan:** `docs/superpowers/plans/2026-09-26-kaze-editor-a3.md` — 53 tareas en 10 fases, con código,
-  pruebas y commit por tarea. **Metodología:** `superpowers:subagent-driven-development`, subagentes
-  **siempre en primer plano**.
+  pruebas y commit por tarea.
+
+**Dónde va (F0):**
+
+| Tarea | Estado |
+|---|---|
+| 0.1 Tablas, RLS, permisos, relleno | ✅ `6e0c25b` + arreglos de revisión `bbc51d9` + pruebas `68acb6c` |
+| 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | 🔄 `c57e3e9` hecho y con ✅ de spec; la revisión de calidad pidió arreglos y **se estaban aplicando al cerrar la sesión** (commit esperado: `fix(editor-a3): guardado sin interbloqueo, nulos explícitos y más pruebas`) |
+| 0.3 Sincronización del paso 5 · 0.4 `plan_cambiar_cierre` · 0.5 cierre de F0 | ⬜ |
+
+**Al retomar la 0.2:** si el commit `fix(editor-a3): guardado sin interbloqueo…` existe, falta solo la
+**re-revisión de calidad** de la 0.2 (dar al revisor ese commit + `c57e3e9`). Si no existe, mirar
+`git status`/`git diff` por cambios a medias y terminar esta lista (las SQL ya están así en el plan,
+bloques de las Tareas 0.1 y 0.2):
+- `20260926000002_…funciones.sql`: `for no key update` (no `for update`) en `a3_guardar_paso` y
+  `a3_marcar_paso`; `if v_rev is distinct from p_rev_esperado`; contenido nulo → `22004`; en
+  `a3_marcar_paso` y `a3_tocar_paso`, `p_paso is null or … not between 1 and 7`, y `p_completo` nulo →
+  `22004`; comentario del contrato del reintento.
+- `20260926000001_kaze_editor_a3.sql`: `check (jsonb_typeof(a3_content) = 'object')` en `kaze.projects`.
+- `tests/data/a3-funciones.test.ts`: reintento con contenido distinto (no reescribe), reintento viejo
+  (A, B, reintento de A → `conflicto`), segundo guardado rev 1→2, `updated_by` = quien guarda, nulo →
+  22004, paso 0/8 en tocar/marcar → 22023, tocar de no-miembro no deja fila, test de `anon` renombrado
+  (lo que prueba es que no llega al esquema, 42501). `tests/data/a3-esquema.test.ts`: `a3_content = []`
+  → 23514.
+
+**Cómo se está ejecutando (repetir igual):** por tarea, implementador (sonnet) → revisión de spec
+(sonnet) → revisión de calidad (opus) → arreglos por el mismo implementador → re-revisión. Al
+implementador se le da el **rango de líneas** de su tarea en el plan (`grep -n "^### Task" <plan>`) más
+las líneas 29–79 (reglas) y un bloque de reglas de coordinación, en vez de pegar tareas de cientos de
+líneas. **Las revisiones de calidad están encontrando defectos del propio plan** (SQL): se corrigen
+plan y spec en un commit `docs(editor-a3)` antes de que el implementador los aplique.
+
+**Decisiones tomadas durante la ejecución (ya en spec y plan; no re-litigar):**
+- `cambios_plan.actividad_id` con FK `no action`: no se borra una actividad con cambios registrados
+  (`borrarActividad` avisa); borrar la acción o el proyecto sí, por cascada. `action_id` sigue en `cascade`.
+- Permisos desde cero (`revoke all … from anon, public`) y `revoke execute … from public, anon` en cada
+  función: el `alter default privileges … revoke execute from public` por esquema **no** hace nada
+  (nota para `AGENTS.md` en la Tarea 9.5). El `insert` de `cambios_plan` exige `autor_id = auth.uid()`.
+- `for no key update` sobre el proyecto (con `for update` había interbloqueo con `a3_tocar_paso`).
+- `getContenidoPaso` (F2) lee contenido y `rev` en **una** consulta; `bloqueado` devuelve `rev` y
+  `contenido` leídos bajo el bloqueo; `guardarPaso` relanza los errores de transporte (sin `code`)
+  para que la cola reintente con el mismo id.
+
+**Ojo con el entorno:** la sesión de Captura deja a veces tests **sin commitear** en el árbol
+(`tests/data/*.test.ts`) que fallan en `npm test`: no bloquean, se reportan. Un subagente se cortó una
+vez por límite de uso: se reanuda con `SendMessage` a su id o se relanza tras mirar `git status`.
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | ⬜ |
+| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 en revisión) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
@@ -83,16 +127,20 @@ tres proyectos de producción** (el seed nunca cargó el contenido del prototipo
 ### Prompt para retomar el Editor A3 (copiar y pegar)
 
 ```
-Retoma el proyecto Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md,
-AGENTS.md y docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md (el spec aprobado),
-y verifica git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
+Retoma el Editor A3 de Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md
+(sección "Plan en ejecución: Editor A3") y AGENTS.md, y verifica git log + git status
+(rama main, origin github.com/pauldv-coder/Kaze).
 
-ALCANCE DE ESTA SESIÓN: el Editor A3 (la pantalla que se abre al hacer clic en un proyecto
-de /proyectos y que llena a3_content). Spec aprobado y plan escrito en
-docs/superpowers/plans/2026-09-26-kaze-editor-a3.md. Si en START-HERE sigue "pendiente de
-la revisión del usuario", pregúntame si apruebo el plan antes de tocar código. Con mi visto
-bueno, ejecútalo con superpowers:subagent-driven-development desde la primera tarea ⬜ de su
-§3 (y actualiza esa tabla y la de START-HERE al cerrar cada fase).
+El plan docs/superpowers/plans/2026-09-26-kaze-editor-a3.md está APROBADO y en ejecución
+con superpowers:subagent-driven-development. Sigue exactamente donde dice START-HERE:
+primero cierra lo que esté a medias (la tabla "Dónde va" y "Al retomar la 0.2"; mira
+git status por cambios del Editor A3 sin commitear), y luego la siguiente tarea ⬜, sin
+pararte a preguntarme entre tareas. Por tarea: implementador → revisión de spec →
+revisión de calidad → arreglos del mismo implementador → re-revisión. A cada subagente
+pásale el rango de líneas de su tarea en el plan (grep -n "^### Task" <plan>) y las
+líneas 29–79 de reglas, no el plan entero. Si una revisión encuentra un defecto del
+propio plan, corrige plan y spec (commit docs) antes de que se aplique en código. Al
+cerrar cada tarea/fase, actualiza la tabla de §3 del plan y la de START-HERE.
 
 El prototipo (solo referencia visual) está en
 reference/prototype/Cota - Editor A3 v2.dc.html; léelo con grep (en el panel del navegador
