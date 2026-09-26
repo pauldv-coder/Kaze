@@ -45,8 +45,26 @@ describe('un authenticated que NO es miembro de Kaze', () => {
 
   describe('captura de procesos', () => {
     // El seed no trae procesos: sin una fila real, "ve 0" pasaría con la tabla vacía.
-    beforeAll(async () => { await crearSolicitudPrueba((await crearProcesoPrueba()).id) })
+    // El de escritura va sin solicitud: si RLS fallara, el borrado entraría de verdad en vez de
+    // chocar con el `restrict` de aprobacion_solicitudes.
+    let escribible: { id: string; documento: unknown }
+    beforeAll(async () => {
+      await crearSolicitudPrueba((await crearProcesoPrueba()).id)
+      escribible = await crearProcesoPrueba()
+    })
     afterAll(() => limpiarProcesos())
+
+    it('no edita ni borra un proceso real: RLS lo deja en 0 filas', async () => {
+      const up = await db.from('procesos').update({ documento: {} }).eq('id', escribible.id).select('id')
+      expect(up.error).toBeNull()
+      expect(up.data).toEqual([])
+      const del = await db.from('procesos').delete().eq('id', escribible.id).select('id')
+      expect(del.error).toBeNull()
+      expect(del.data).toEqual([])
+      const { data } = await adminDb().from('procesos').select('documento').eq('id', escribible.id)
+      expect(data).toHaveLength(1)
+      expect(data![0].documento).toEqual(escribible.documento)
+    })
 
     it('no lee procesos ni aprobaciones', async () => {
       for (const t of ['procesos', 'aprobacion_solicitudes', 'aprobacion_personas'] as const) {

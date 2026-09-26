@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, clienteAndrade, docSemilla, type DB } from './_captura'
+import { randomUUID } from 'node:crypto'
+import type { Database } from '@/lib/database.types'
+import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, docSemilla, type DB } from './_captura'
 
 // Todas las aserciones de rechazo fijan el código (42501) Y el motivo: 42501 lo
 // comparten la falta de privilegio (grant) y el rechazo de RLS, y confundirlos
@@ -16,24 +18,55 @@ beforeAll(async () => {
 })
 afterAll(() => limpiarProcesos())
 
+type FilaProceso = Database['kaze']['Tables']['procesos']['Insert']
+/** Insert como miembro que, si por un defecto llegara a entrar, deja la fila anotada para la limpieza. */
+async function insertarComoMiembro(fila: FilaProceso) {
+  const r = await miembro.from('procesos').insert(fila).select('id')
+  for (const { id } of r.data ?? []) registrarProceso(id)
+  return r
+}
+
 describe('procesos: miembro', () => {
   it('crea, lee, edita y borra', async () => {
-    const { data, error } = await miembro.from('procesos').insert({ client_id: await clienteAndrade(miembro), prefijo: 'TST', documento: docSemilla() as never, created_by: miembroId }).select('id, rev, numero_asis').single()
-    expect(error).toBeNull(); expect(data!.numero_asis).toBe(1)
-    const up = await miembro.from('procesos').update({ rev: 1 }).eq('id', data!.id).eq('rev', 0).select('rev')
+    const { data, error } = await insertarComoMiembro({ client_id: await clienteAndrade(miembro), prefijo: 'TST', documento: docSemilla() as never, created_by: miembroId })
+    expect(error).toBeNull(); expect(data).toHaveLength(1)
+    const id = data![0].id
+    const leido = await miembro.from('procesos').select('rev, numero_asis').eq('id', id).single()
+    expect(leido.data).toEqual({ rev: 0, numero_asis: 1 })
+    const up = await miembro.from('procesos').update({ rev: 1 }).eq('id', id).eq('rev', 0).select('rev')
     expect(up.data).toEqual([{ rev: 1 }])
-    const del = await miembro.from('procesos').delete().eq('id', data!.id).select('id')
+    const del = await miembro.from('procesos').delete().eq('id', id).select('id')
     expect(del.data).toHaveLength(1)
   })
-  it('NO puede cambiar numero_asis ni numero_tobe', async () => {
-    const a = await miembro.from('procesos').update({ numero_asis: 7 }).eq('id', procesoId)
-    expect(a.error?.code).toBe('42501')
-    expect(a.error?.message).toMatch(SIN_PRIVILEGIO('procesos'))
-    const b = await miembro.from('procesos').insert({ client_id: await clienteAndrade(miembro), prefijo: 'TST', documento: {}, numero_tobe: 3 })
-    expect(b.error?.code).toBe('42501')
-    expect(b.error?.message).toMatch(SIN_PRIVILEGIO('procesos'))
-    const { data } = await adminDb().from('procesos').select('numero_asis').eq('id', procesoId).single()
-    expect(data!.numero_asis).toBe(1)
+  it('NO escribe números de versión, id ni created_by', async () => {
+    const cambios = [{ numero_asis: 7 }, { numero_tobe: 2 }, { created_by: miembroId }, { id: randomUUID() }]
+    for (const cambio of cambios) {
+      const r = await miembro.from('procesos').update(cambio).eq('id', procesoId)
+      expect(r.error?.code, JSON.stringify(cambio)).toBe('42501')
+      expect(r.error?.message).toMatch(SIN_PRIVILEGIO('procesos'))
+    }
+    const cliente = await clienteAndrade(miembro)
+    for (const extra of [{ numero_tobe: 3 }, { numero_asis: 5 }]) {
+      const r = await insertarComoMiembro({ client_id: cliente, prefijo: 'TST', documento: {}, ...extra })
+      expect(r.error?.code, JSON.stringify(extra)).toBe('42501')
+      expect(r.error?.message).toMatch(SIN_PRIVILEGIO('procesos'))
+    }
+    const { data } = await adminDb().from('procesos').select('numero_asis, numero_tobe, created_by').eq('id', procesoId).single()
+    expect(data).toEqual({ numero_asis: 1, numero_tobe: null, created_by: null })
+  })
+  it('NO crea un proceso a nombre de otro perfil', async () => {
+    const otro = await adminDb().from('profiles').select('id').neq('id', miembroId).order('id').limit(1).single()
+    expect(otro.error).toBeNull()
+    const r = await insertarComoMiembro({ client_id: await clienteAndrade(miembro), prefijo: 'TST', documento: {}, created_by: otro.data!.id })
+    expect(r.error?.code).toBe('42501')
+    expect(r.error?.message).toMatch(RLS('procesos'))
+  })
+  it('rev no puede ser negativo', async () => {
+    const r = await miembro.from('procesos').update({ rev: -1 }).eq('id', procesoId)
+    expect(r.error?.code).toBe('23514')
+    expect(r.error?.message).toMatch(/procesos_rev_check/)
+    const { data } = await adminDb().from('procesos').select('rev').eq('id', procesoId).single()
+    expect(data!.rev).toBe(0)
   })
 })
 
@@ -80,5 +113,22 @@ describe('fuera de Kaze', () => {
     const r = await anonDb().from('procesos').select('id')
     expect(r.error?.code).toBe('42501')
     expect(r.error?.message).toMatch(/permission denied for schema kaze/)
+  })
+})
+
+// Al final a propósito: si el defecto volviera (cascade), el borrado se lleva el proceso y la
+// solicitud de los demás tests.
+describe('la evidencia de aprobación no se borra con el proceso', () => {
+  it('un miembro no puede borrar un proceso que tiene una solicitud', async () => {
+    // Las acciones de FK corren como dueño de la tabla y saltan RLS: con `cascade`, este borrado
+    // (permitido al miembro) destruiría la evidencia que él mismo no puede tocar.
+    const r = await miembro.from('procesos').delete().eq('id', procesoId).select('id')
+    expect(r.error?.code).toBe('23503')
+    expect(r.error?.message).toMatch(/aprobacion_solicitudes/)
+    const admin = adminDb()
+    const s = await admin.from('aprobacion_solicitudes').select('id').eq('id', solicitudId)
+    expect(s.data).toHaveLength(1)
+    const p = await admin.from('procesos').select('id').eq('id', procesoId)
+    expect(p.data).toHaveLength(1)
   })
 })

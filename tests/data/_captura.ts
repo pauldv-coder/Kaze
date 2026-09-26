@@ -37,13 +37,23 @@ export async function crearProcesoPrueba(db = adminDb(), extra: Partial<Database
   creados.push(data.id)
   return data
 }
+/** Anota para limpiarProcesos() un proceso creado fuera de crearProcesoPrueba (p. ej. por un miembro). */
+export function registrarProceso(id: string) {
+  creados.push(id)
+}
+/** Borra los procesos de prueba. Las solicitudes van primero: `proceso_id` es `on delete restrict`
+ *  (la evidencia de aprobación no se borra con el proceso), así que solo el servidor las quita. */
 export async function limpiarProcesos(db = adminDb()) {
   if (!creados.length) return
-  const { error } = await db.from('procesos').delete().in('id', creados.splice(0))
+  const ids = creados.splice(0)
+  const sol = await db.from('aprobacion_solicitudes').delete().in('proceso_id', ids)
+  if (sol.error) throw sol.error
+  const { error } = await db.from('procesos').delete().in('id', ids)
   if (error) throw error
 }
 /** Solicitud abierta con una persona, escrita como el servidor (service_role).
- *  Cae en cascada al borrar el proceso: limpiarProcesos() también la limpia. */
+ *  Bloquea el borrado del proceso (`on delete restrict`); limpiarProcesos() la borra antes que al
+ *  proceso, y sus personas caen en cascada con ella. */
 export async function crearSolicitudPrueba(procesoId: string, db = adminDb()) {
   const { data, error } = await db.from('aprobacion_solicitudes').insert({
     proceso_id: procesoId, version: 'asis', numero: 1, ronda: 1, enlace_token: randomBytes(16).toString('hex'),

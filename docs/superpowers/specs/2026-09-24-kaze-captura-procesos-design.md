@@ -235,7 +235,7 @@ create table kaze.procesos (
   documento       jsonb not null,                                      -- §4.3 (sin números de versión)
   numero_asis     integer not null default 1 check (numero_asis > 0),  -- solo lo cambian funciones (§4.2)
   numero_tobe     integer check (numero_tobe > 0),                     -- null = no hay To-Be
-  rev             integer not null default 0,                          -- concurrencia (§5.3)
+  rev             integer not null default 0 check (rev >= 0),         -- concurrencia (§5.3)
   ultimo_guardado uuid,                                                -- id del último guardado (§5.3)
   nombre          text generated always as (documento->>'nombre') stored,
   codigo          text generated always as (documento->>'codigoDoc') stored,
@@ -247,7 +247,7 @@ create table kaze.procesos (
 
 create table kaze.aprobacion_solicitudes (
   id               uuid primary key default gen_random_uuid(),
-  proceso_id       uuid not null references kaze.procesos(id) on delete cascade,
+  proceso_id       uuid not null references kaze.procesos(id) on delete restrict,  -- la evidencia de aprobación no se borra con el proceso
   version          text not null check (version in ('asis','tobe')),
   numero           integer not null check (numero > 0),
   ronda            integer not null check (ronda > 0),
@@ -318,12 +318,19 @@ create trigger trg_procesos_updated
 
 | Tabla | `authenticated` (miembros, vía RLS) | Escritura |
 |---|---|---|
-| `procesos` | `select`, `delete`. `insert` solo de `id`, `client_id`, `project_id`, `prefijo`, `documento`, `rev`, `ultimo_guardado`, `created_by` y `updated_by`. `update` de esas mismas, menos `id` y `created_by` | El editor, con el cliente de sesión. `numero_asis` y `numero_tobe` **no** son escribibles por miembros |
+| `procesos` | `select`, `delete`. `insert` solo de `id`, `client_id`, `project_id`, `prefijo`, `documento`, `rev`, `ultimo_guardado`, `created_by` y `updated_by`. `update` de esas mismas, menos `id` y `created_by`. La policy de `insert` exige además `created_by is null or created_by = auth.uid()` (nadie crea a nombre de otro) | El editor, con el cliente de sesión. `numero_asis` y `numero_tobe` **no** son escribibles por miembros |
 | `aprobacion_solicitudes`, `aprobacion_personas` | solo `select` (policy `miembros_select`) | Solo funciones SQL (abajo), con la clave de servicio |
 | `aprobacion_intentos` | nada (`revoke all`) | Solo funciones SQL |
 
-Los permisos por columna se hacen igual que `profiles` en la migración de RLS: `revoke update … from
-authenticated` y luego `grant update (columnas) …`, y lo mismo con `insert`.
+Los grants parten de cero: `revoke all on <las cuatro tablas> from authenticated, anon, public` (quita
+también los grants por columna) y luego se concede explícitamente lo de la tabla: `grant select, delete`
+e `insert`/`update (columnas)` en `procesos`, `grant select` en solicitudes y personas, nada en
+`aprobacion_intentos`, y `grant all` a `service_role` en las cuatro.
+
+`aprobacion_solicitudes.proceso_id` es `on delete restrict`: las acciones de FK corren como dueño de la
+tabla y saltan RLS, así que con `cascade` un miembro, al borrar el proceso, destruiría evidencia de
+aprobación que él mismo no puede tocar. Borrar un proceso con solicitudes falla con `23503`; personas e
+intentos sí caen en cascada con su solicitud.
 
 **Escrituras de la aprobación y del número de versión:** funciones `plpgsql` en `kaze` con
 `security invoker` y `set search_path = kaze, pg_temp`, que llama la clave de servicio desde server

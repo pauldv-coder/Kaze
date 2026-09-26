@@ -10,7 +10,7 @@ create table kaze.procesos (
   documento       jsonb not null,                                      -- §4.3 (sin números de versión)
   numero_asis     integer not null default 1 check (numero_asis > 0),  -- solo lo cambian funciones (§4.2)
   numero_tobe     integer check (numero_tobe > 0),                     -- null = no hay To-Be
-  rev             integer not null default 0,                          -- concurrencia (§5.3)
+  rev             integer not null default 0 check (rev >= 0),         -- concurrencia (§5.3)
   ultimo_guardado uuid,                                                -- id del último guardado (§5.3)
   nombre          text generated always as (documento->>'nombre') stored,
   codigo          text generated always as (documento->>'codigoDoc') stored,
@@ -22,7 +22,10 @@ create table kaze.procesos (
 
 create table kaze.aprobacion_solicitudes (
   id               uuid primary key default gen_random_uuid(),
-  proceso_id       uuid not null references kaze.procesos(id) on delete cascade,
+  -- restrict: la evidencia de aprobación no se borra con el proceso. Las acciones de FK corren como
+  -- dueño y saltan RLS: con cascade, el borrado del proceso (permitido a un miembro) destruiría
+  -- solicitudes y personas que el miembro no puede tocar. Personas e intentos sí caen con su solicitud.
+  proceso_id       uuid not null references kaze.procesos(id) on delete restrict,
   version          text not null check (version in ('asis','tobe')),
   numero           integer not null check (numero > 0),
   ronda            integer not null check (ronda > 0),
@@ -90,22 +93,31 @@ alter table kaze.aprobacion_solicitudes enable row level security;
 alter table kaze.aprobacion_personas    enable row level security;
 alter table kaze.aprobacion_intentos    enable row level security;
 
--- procesos: los miembros leen, crean, editan y borran (el editor usa el cliente de sesión)...
+-- procesos: los miembros leen, crean, editan y borran (el editor usa el cliente de sesión).
+-- Nadie crea un proceso a nombre de otro: created_by es null o el propio usuario.
 create policy "miembros_select" on kaze.procesos for select to authenticated using (kaze.es_miembro());
-create policy "miembros_insert" on kaze.procesos for insert to authenticated with check (kaze.es_miembro());
+create policy "miembros_insert" on kaze.procesos for insert to authenticated
+  with check (kaze.es_miembro() and (created_by is null or created_by = auth.uid()));
 create policy "miembros_update" on kaze.procesos for update to authenticated using (kaze.es_miembro()) with check (kaze.es_miembro());
 create policy "miembros_delete" on kaze.procesos for delete to authenticated using (kaze.es_miembro());
--- ...pero NO tocan los números de versión: solo funciones del servidor.
-revoke insert, update on kaze.procesos from authenticated;
-grant insert (id, client_id, project_id, prefijo, documento, rev, ultimo_guardado, created_by, updated_by) on kaze.procesos to authenticated;
-grant update (client_id, project_id, prefijo, documento, rev, ultimo_guardado, updated_by) on kaze.procesos to authenticated;
 
 -- Evidencia de aprobación: los miembros solo leen.
 create policy "miembros_select" on kaze.aprobacion_solicitudes for select to authenticated using (kaze.es_miembro());
 create policy "miembros_select" on kaze.aprobacion_personas    for select to authenticated using (kaze.es_miembro());
-revoke insert, update, delete on kaze.aprobacion_solicitudes, kaze.aprobacion_personas from authenticated;
-revoke all on kaze.aprobacion_intentos from authenticated;
 
--- anon no tiene `usage` sobre kaze, pero el proyecto compartido expone tablas nuevas
--- automáticamente: se cierra también por tabla.
-revoke all on kaze.procesos, kaze.aprobacion_solicitudes, kaze.aprobacion_personas, kaze.aprobacion_intentos from anon;
+-- Grants: se parte de cero y se concede solo la tabla de §4.2. Los `alter default privileges` de
+-- 20260920000002 dan select/insert/update/delete a authenticated sobre toda tabla nueva de kaze, y
+-- el proyecto compartido expone tablas nuevas automáticamente (anon no tiene `usage` sobre kaze,
+-- pero se cierra también por tabla). `revoke all` sobre la tabla quita además los grants por columna.
+revoke all on kaze.procesos, kaze.aprobacion_solicitudes, kaze.aprobacion_personas, kaze.aprobacion_intentos
+  from authenticated, anon, public;
+-- procesos: leer y borrar la fila; insert/update solo de estas columnas. numero_asis y numero_tobe
+-- NO: solo los cambian funciones del servidor. id y created_by tampoco se reescriben.
+grant select, delete on kaze.procesos to authenticated;
+grant insert (id, client_id, project_id, prefijo, documento, rev, ultimo_guardado, created_by, updated_by) on kaze.procesos to authenticated;
+grant update (client_id, project_id, prefijo, documento, rev, ultimo_guardado, updated_by) on kaze.procesos to authenticated;
+-- solicitudes y personas: solo lectura. aprobacion_intentos: nada.
+grant select on kaze.aprobacion_solicitudes, kaze.aprobacion_personas to authenticated;
+-- El servidor (funciones SQL con la clave de servicio) escribe en las cuatro.
+grant all on kaze.procesos, kaze.aprobacion_solicitudes, kaze.aprobacion_personas, kaze.aprobacion_intentos
+  to service_role;
