@@ -58,23 +58,14 @@ El usuario lo priorizó el 2026-09-25.
 | Tarea | Estado |
 |---|---|
 | 0.1 Tablas, RLS, permisos, relleno | ✅ `6e0c25b` + arreglos de revisión `bbc51d9` + pruebas `68acb6c` |
-| 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | 🔄 `c57e3e9` hecho y con ✅ de spec; la revisión de calidad pidió arreglos y **se estaban aplicando al cerrar la sesión** (commit esperado: `fix(editor-a3): guardado sin interbloqueo, nulos explícitos y más pruebas`) |
+| 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | ✅ `c57e3e9` + arreglos `ccd8875` (aprobada en re-revisión). Dos menores pasan como paso previo de la 0.3: renombrar el test de `anon` de `marcar` en `a3-funciones.test.ts` («…anon no llega al esquema (42501)») y probar `p_completo` nulo → 22004 |
 | 0.3 Sincronización del paso 5 · 0.4 `plan_cambiar_cierre` · 0.5 cierre de F0 | ⬜ |
 
-**Al retomar la 0.2:** si el commit `fix(editor-a3): guardado sin interbloqueo…` existe, falta solo la
-**re-revisión de calidad** de la 0.2 (dar al revisor ese commit + `c57e3e9`). Si no existe, mirar
-`git status`/`git diff` por cambios a medias y terminar esta lista (las SQL ya están así en el plan,
-bloques de las Tareas 0.1 y 0.2):
-- `20260926000002_…funciones.sql`: `for no key update` (no `for update`) en `a3_guardar_paso` y
-  `a3_marcar_paso`; `if v_rev is distinct from p_rev_esperado`; contenido nulo → `22004`; en
-  `a3_marcar_paso` y `a3_tocar_paso`, `p_paso is null or … not between 1 and 7`, y `p_completo` nulo →
-  `22004`; comentario del contrato del reintento.
-- `20260926000001_kaze_editor_a3.sql`: `check (jsonb_typeof(a3_content) = 'object')` en `kaze.projects`.
-- `tests/data/a3-funciones.test.ts`: reintento con contenido distinto (no reescribe), reintento viejo
-  (A, B, reintento de A → `conflicto`), segundo guardado rev 1→2, `updated_by` = quien guarda, nulo →
-  22004, paso 0/8 en tocar/marcar → 22023, tocar de no-miembro no deja fila, test de `anon` renombrado
-  (lo que prueba es que no llega al esquema, 42501). `tests/data/a3-esquema.test.ts`: `a3_content = []`
-  → 23514.
+**Siguiente:** Tarea 0.3 (sincronización del paso 5; plan `### Task 0.3`). Su cuerpo de
+`a3_guardar_paso` ya lleva en el plan todo lo corregido en la 0.2 (`for no key update` en el proyecto,
+`is distinct from`, nulos) y además `bloqueado` devuelve `rev` y `contenido` leídos bajo el bloqueo. Si
+al retomar hay cambios del Editor A3 sin commitear (`git status`), son de una tarea cortada: revisarlos
+contra el plan y terminarla antes de seguir.
 
 **Cómo se está ejecutando (repetir igual):** por tarea, implementador (sonnet) → revisión de spec
 (sonnet) → revisión de calidad (opus) → arreglos por el mismo implementador → re-revisión. Al
@@ -100,7 +91,7 @@ vez por límite de uso: se reanuda con `SendMessage` a su id o se relanza tras m
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 en revisión) |
+| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 en curso) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
@@ -133,7 +124,7 @@ Retoma el Editor A3 de Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/STA
 
 El plan docs/superpowers/plans/2026-09-26-kaze-editor-a3.md está APROBADO y en ejecución
 con superpowers:subagent-driven-development. Sigue exactamente donde dice START-HERE:
-primero cierra lo que esté a medias (la tabla "Dónde va" y "Al retomar la 0.2"; mira
+primero cierra lo que esté a medias (la tabla "Dónde va" y el párrafo "Siguiente"; mira
 git status por cambios del Editor A3 sin commitear), y luego la siguiente tarea ⬜, sin
 pararte a preguntarme entre tareas. Por tarea: implementador → revisión de spec →
 revisión de calidad → arreglos del mismo implementador → re-revisión. A cada subagente

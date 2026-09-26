@@ -126,7 +126,7 @@ e2e/editor-a3.spec.ts            E2E
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 0.1 ✅ (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 en revisión (`c57e3e9`) |
+| F0 Base de datos | 0.1–0.5 | 🔄 0.1 ✅ (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 ✅ (`c57e3e9`, `ccd8875`) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
