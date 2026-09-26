@@ -98,7 +98,7 @@ app/(app)/procesos/[id]/page.tsx, editor.tsx, _components/*
 app/aprobar/[token]/page.tsx, actions.ts, _components/*
 supabase/migrations/20260924000001_kaze_captura.sql
 supabase/migrations/20260924000002_kaze_captura_funciones.sql
-supabase/migrations/20260924000003_kaze_captura_storage.sql
+supabase/migrations/<AAAAMMDDhhmmss>_kaze_captura_storage.sql
 tests/captura/*.test.ts          unitarios
 tests/data/_captura.ts           helpers de integración (no es *.test.ts)
 tests/data/{rls-captura,procesos,aprobaciones,aprobacion-publica,procesos-archivos}.test.ts
@@ -2740,11 +2740,15 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 
 ### Task 6.1: Bucket `kaze-captura`
 
-**Files:** Create `supabase/migrations/20260924000003_kaze_captura_storage.sql`, `lib/data/procesos-archivos.ts` · Test `tests/data/procesos-archivos.test.ts`
+**Files:** Create `supabase/migrations/<AAAAMMDDhhmmss>_kaze_captura_storage.sql`, `lib/data/procesos-archivos.ts` · Test `tests/data/procesos-archivos.test.ts`
+
+El timestamp es el del momento de crearla y debe ser **posterior a la última migración que haya en
+`supabase/migrations/`**: otra sesión agrega las suyas en paralelo (p. ej. `20260926000001_kaze_editor_a3.sql`),
+y una migración con fecha anterior a otra ya aplicada queda fuera de orden para `db push`.
 
 - [ ] **Step 1: Migración:**
 ```sql
--- 20260924000003_kaze_captura_storage.sql — Adjuntos de formatos (§4.4). Proyecto compartido con el CMS
+-- <AAAAMMDDhhmmss>_kaze_captura_storage.sql — Adjuntos de formatos (§4.4). Proyecto compartido con el CMS
 -- y el HUB: bucket y policies con prefijo kaze_captura.
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('kaze-captura', 'kaze-captura', false, 26214400)
