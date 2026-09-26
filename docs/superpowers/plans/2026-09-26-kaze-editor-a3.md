@@ -728,8 +728,13 @@ begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
   end if;
+  if p_contenido is null then
+    raise exception 'contenido nulo' using errcode = '22004';
+  end if;
 
-  perform 1 from kaze.projects where id = p_project_id for update;
+  -- for no key update (no for update): serializa los guardados del proyecto sin bloquear los insert de
+  -- tablas hijas (su FK toma key share). Con for update, un a3_tocar_paso simultáneo se interbloqueaba.
+  perform 1 from kaze.projects where id = p_project_id for no key update;
   if not found then raise exception 'proyecto no encontrado' using errcode = 'P0002'; end if;
 
   select rev, ultimo_guardado, estado into v_rev, v_ultimo, v_estado
@@ -737,8 +742,10 @@ begin
   v_rev := coalesce(v_rev, 0);
   v_estado := coalesce(v_estado, 'todo');
 
-  if v_rev <> p_rev_esperado then
+  if v_rev is distinct from p_rev_esperado then
     -- Reintento de un guardado que ya había entrado (se perdió la respuesta): éxito sin reescribir.
+    -- Contrato: un mismo guardado_id lleva siempre el mismo contenido (lo garantiza la cola del editor,
+    -- que reintenta el MISMO documento con el MISMO id); aquí no se puede comprobar.
     if v_ultimo = p_guardado_id then
       return jsonb_build_object('resultado', 'ok', 'rev', v_rev, 'estado', v_estado);
     end if;
@@ -769,7 +776,7 @@ create or replace function kaze.a3_tocar_paso(p_project_id uuid, p_paso smallint
 as $$
 declare v_estado text;
 begin
-  if p_paso not between 1 and 7 then
+  if p_paso is null or p_paso not between 1 and 7 then
     raise exception 'paso inválido: %', p_paso using errcode = '22023';
   end if;
   perform 1 from kaze.projects where id = p_project_id;
@@ -793,10 +800,13 @@ declare
   v_estado text := case when p_completo then 'done' else 'wip' end;
   v_avance integer;
 begin
-  if p_paso not between 1 and 7 then
+  if p_paso is null or p_paso not between 1 and 7 then
     raise exception 'paso inválido: %', p_paso using errcode = '22023';
   end if;
-  perform 1 from kaze.projects where id = p_project_id for update;
+  if p_completo is null then
+    raise exception 'completo nulo' using errcode = '22004';
+  end if;
+  perform 1 from kaze.projects where id = p_project_id for no key update;
   if not found then raise exception 'proyecto no encontrado' using errcode = 'P0002'; end if;
 
   insert into kaze.a3_pasos as a (project_id, paso, estado, updated_at, updated_by)
@@ -929,9 +939,12 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
       await TRABAJO[clave](accion.id)
 
       const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
-      expect(data).toEqual({
-        resultado: 'bloqueado', contramedida: 'C1', motivo: 'C1 ya tiene trabajo; no se puede retirar del plan',
+      expect(data).toMatchObject({
+        resultado: 'bloqueado', contramedida: 'C1', motivo: 'C1 ya tiene trabajo; no se puede retirar del plan', rev: 1,
       })
+      // El contenido que devuelve es el guardado (leído bajo el bloqueo), no el rechazado.
+      const devuelto = (data as { contenido: { propuestas: { alPlan: boolean }[] } }).contenido
+      expect(devuelto.propuestas[0].alPlan).toBe(true)
       expect(await accionesPlan(p.id)).toHaveLength(1)
       expect((await filaPaso(p.id, 5))?.rev).toBe(1)
       const c = await contenidoA3(p.id) as { contramedidas: { propuestas: { alPlan: boolean }[] } }
@@ -1002,8 +1015,13 @@ begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
   end if;
+  if p_contenido is null then
+    raise exception 'contenido nulo' using errcode = '22004';
+  end if;
 
-  perform 1 from kaze.projects where id = p_project_id for update;
+  -- for no key update (no for update): serializa los guardados del proyecto sin bloquear los insert de
+  -- tablas hijas (su FK toma key share). Con for update, un a3_tocar_paso simultáneo se interbloqueaba.
+  perform 1 from kaze.projects where id = p_project_id for no key update;
   if not found then raise exception 'proyecto no encontrado' using errcode = 'P0002'; end if;
 
   select rev, ultimo_guardado, estado into v_rev, v_ultimo, v_estado
@@ -1011,7 +1029,7 @@ begin
   v_rev := coalesce(v_rev, 0);
   v_estado := coalesce(v_estado, 'todo');
 
-  if v_rev <> p_rev_esperado then
+  if v_rev is distinct from p_rev_esperado then
     if v_ultimo = p_guardado_id then
       return jsonb_build_object('resultado', 'ok', 'rev', v_rev, 'estado', v_estado);
     end if;
@@ -1041,8 +1059,12 @@ begin
       order by a.contramedida
       limit 1;
     if v_bloqueo is not null then
+      -- rev y contenido leídos bajo el mismo bloqueo, como en conflicto: el editor vuelve a esta versión
+      -- sin una segunda lectura que pudiera mezclar contenido y rev de momentos distintos.
       return jsonb_build_object('resultado', 'bloqueado', 'contramedida', v_bloqueo,
-        'motivo', v_bloqueo || ' ya tiene trabajo; no se puede retirar del plan');
+        'motivo', v_bloqueo || ' ya tiene trabajo; no se puede retirar del plan',
+        'rev', v_rev,
+        'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
     end if;
   end if;
 
@@ -3529,14 +3551,17 @@ export async function getCabeceraA3(db: DB, code: string): Promise<CabeceraA3 | 
 export async function getContenidoPaso<P extends PasoContenido>(
   db: DB, projectId: string, paso: P, op: OpcionesNormalizar = {},
 ): Promise<{ contenido: ContenidoPorPaso[P]; rev: number }> {
-  const [proyecto, fila] = await Promise.all([
-    db.from('projects').select('a3_content').eq('id', projectId).single(),
-    db.from('a3_pasos').select('rev').eq('project_id', projectId).eq('paso', paso).maybeSingle(),
-  ])
-  if (proyecto.error) throw proyecto.error
-  if (fila.error) throw fila.error
-  const a3 = proyecto.data.a3_content as Record<string, unknown> | null
-  return { contenido: normalizarPaso(paso, a3?.[PASOS[paso - 1].clave], op), rev: fila.data?.rev ?? 0 }
+  // Contenido y rev en UNA consulta (una sola instantánea). Leídos por separado, un guardado ajeno entre
+  // ambas daría contenido viejo con rev nuevo, y el siguiente guardado pisaría ese cambio sin conflicto.
+  const { data, error } = await db
+    .from('projects')
+    .select('a3_content, a3_pasos(paso, rev)')
+    .eq('id', projectId)
+    .eq('a3_pasos.paso', paso)
+    .single()
+  if (error) throw error
+  const a3 = data.a3_content as Record<string, unknown> | null
+  return { contenido: normalizarPaso(paso, a3?.[PASOS[paso - 1].clave], op), rev: data.a3_pasos[0]?.rev ?? 0 }
 }
 ```
 
@@ -3872,7 +3897,6 @@ import { normalizarPaso, tieneContenido } from '@/lib/a3/normalizar'
 import { esEstadoPaso, type EstadoPaso, type NumeroPaso, type PasoContenido } from '@/lib/a3/pasos'
 import type { ContenidoPorPaso } from '@/lib/a3/tipos'
 import { mensajeDeError, type DB } from './comun'
-import { getContenidoPaso } from './lectura'
 
 export const MENSAJE_CONFLICTO = 'Alguien más actualizó este paso: ves la versión más reciente.'
 
@@ -3892,16 +3916,19 @@ export async function guardarPaso<P extends PasoContenido>(
     p_guardado_id: a.guardadoId,
     p_tiene_contenido: tieneContenido(a.paso, limpio),
   })
-  if (error) return { ok: false, motivo: 'error', mensaje: mensajeDeError(error) }
+  if (error) {
+    // Sin código = fallo de transporte (Next ↔ PostgREST): se lanza para que la cola del editor reintente
+    // el MISMO documento con el MISMO id; si el guardado ya había entrado, el servidor lo reconoce.
+    if (!error.code) throw error
+    return { ok: false, motivo: 'error', mensaje: mensajeDeError(error) }
+  }
 
   const r = data as unknown as RespuestaGuardar
   if (r.resultado === 'ok') return { ok: true, rev: r.rev, estado: esEstadoPaso(r.estado) ? r.estado : 'wip' }
-  if (r.resultado === 'conflicto') {
-    return { ok: false, motivo: 'conflicto', rev: r.rev, documento: normalizarPaso(a.paso, r.contenido ?? null), mensaje: MENSAJE_CONFLICTO }
-  }
-  // Bloqueado: el servidor no manda el contenido; se relee para que el editor vuelva a lo guardado.
-  const actual = await getContenidoPaso(db, a.projectId, a.paso)
-  return { ok: false, motivo: 'bloqueado', rev: actual.rev, documento: actual.contenido, mensaje: r.motivo ?? 'No se pudo retirar del plan.' }
+  // Conflicto y bloqueo traen el contenido y el rev leídos bajo el bloqueo del proyecto (§4.2).
+  const documento = normalizarPaso(a.paso, r.contenido ?? null)
+  if (r.resultado === 'conflicto') return { ok: false, motivo: 'conflicto', rev: r.rev, documento, mensaje: MENSAJE_CONFLICTO }
+  return { ok: false, motivo: 'bloqueado', rev: r.rev, documento, mensaje: r.motivo ?? 'No se pudo retirar del plan.' }
 }
 
 export async function marcarPaso(db: DB, projectId: string, paso: NumeroPaso, completo: boolean): Promise<{ estado: EstadoPaso; avance: number }> {

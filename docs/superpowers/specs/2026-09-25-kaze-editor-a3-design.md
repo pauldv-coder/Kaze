@@ -404,8 +404,9 @@ kaze.a3_marcar_paso(p_project_id uuid, p_paso smallint, p_completo boolean) retu
 ```
 
 Pone el paso en `done` (o lo devuelve a `wip`) y **recalcula `avance_pasos`** = `count(*)` de sus
-pasos en `done`, en la misma transacción. La barra de `/proyectos` nunca se desincroniza (se revalida
-`/proyectos` tras la llamada). Editar un paso completo **no** lo desmarca: solo el consultor (decisión
+pasos en `done`, en la misma transacción. Por el editor, la barra de `/proyectos` nunca se desincroniza
+(se revalida `/proyectos` tras la llamada); una escritura directa de `a3_pasos.estado` por la Data API sí
+podría desincronizarla, y se acepta por §4.8 (mismo nivel de confianza que sobre `projects`). Editar un paso completo **no** lo desmarca: solo el consultor (decisión
 6). Marcar completo un paso vacío está permitido.
 
 ### 4.7 Validación
