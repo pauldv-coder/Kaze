@@ -350,6 +350,10 @@ alter table kaze.actions
   add column contramedida text check (contramedida in ('C1','C2','C3','C4','C5')),
   add constraint actions_contramedida_unica unique (project_id, contramedida);
 
+-- a3_content siempre es un objeto: con otro tipo, jsonb_set fallaría en todos los guardados del proyecto.
+alter table kaze.projects
+  add constraint projects_a3_content_objeto check (jsonb_typeof(a3_content) = 'object');
+
 -- Códigos AC-n de las acciones que crea la sincronización del paso 5. El seed local inserta códigos
 -- fijos DESPUÉS de esta migración, así que quien la use salta los que ya existan (§3.3).
 create sequence kaze.actions_code_seq;
