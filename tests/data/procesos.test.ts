@@ -1,36 +1,72 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { adminDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, docSemilla, type DB } from './_captura'
+import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, docSemilla, type DB } from './_captura'
 import * as P from '@/lib/data/procesos'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 import { crearTobe } from '@/lib/captura/modelo'
-import type { ProcesoDoc } from '@/lib/captura/tipos'
+import { estadoVersion, type EstadoSolicitud } from '@/lib/captura/aprobacion'
+import type { EstadoVersion, ProcesoDoc, VersionId } from '@/lib/captura/tipos'
+import type { Database } from '@/lib/database.types'
 
 let db: DB, userId: string
 beforeAll(async () => { ({ db, userId } = await sesionDe('carmen@cota.test')) })
 afterAll(() => limpiarProcesos())
 
-/** Pone el As-Is en revisión como lo haría el servidor. La llamada pasa TODAS las validaciones de
- *  aprobacion_enviar (código y codigo_hash coherentes, nombre no vacío, token de 32, etc.). */
-async function enviarARevision(procesoId: string, rev: number) {
+type ArgsEnviar = Database['kaze']['Functions']['aprobacion_enviar']['Args']
+/** Argumentos que pasan TODAS las validaciones de aprobacion_enviar (código y codigo_hash coherentes,
+ *  nombre no vacío, token de 32, sin visto bueno y solo la etapa final). */
+function argsEnviar(procesoId: string, rev: number, version: VersionId = 'asis'): ArgsEnviar {
   const codigo = 'CBM-03-R4TN'
-  const { data, error } = await adminDb().rpc('aprobacion_enviar', { p_proceso: procesoId, p_version: 'asis', p_rev: rev,
-    p_con_vobo: false, p_token: nuevoToken(), p_fotografia: {}, p_svg: null as never, p_remitente_nombre: 'Carmen Vidal',
-    p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
-    p_personas: [{ etapa: 'final', orden: 1, contacto_num: 3, nombre: 'Rosa', cargo: '', area: '', correo: '', codigo, codigo_hash: hashCodigo(codigo) }] as never })
+  return { p_proceso: procesoId, p_version: version, p_rev: rev, p_con_vobo: false, p_token: nuevoToken(), p_fotografia: {},
+    p_svg: null as never, p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
+    p_personas: [{ etapa: 'final', orden: 1, contacto_num: 3, nombre: 'Rosa', cargo: '', area: '', correo: '', codigo, codigo_hash: hashCodigo(codigo) }] as never }
+}
+/** Pone la versión en revisión como lo haría el servidor. Devuelve la solicitud. */
+async function enviarARevision(procesoId: string, rev: number, version: VersionId = 'asis') {
+  const { data, error } = await adminDb().rpc('aprobacion_enviar', argsEnviar(procesoId, rev, version))
   if (error) throw error
   expect(data).toMatchObject({ solicitud: expect.any(String), rev: rev + 1 })
+  return (data as { solicitud: string }).solicitud
+}
+/** Respuesta por el enlace de la única persona de la solicitud (no toca el rev del proceso). */
+async function responder(solicitudId: string, decision: 'aprobado' | 'cambios') {
+  const per = await adminDb().from('aprobacion_personas').select('id').eq('solicitud_id', solicitudId).single()
+  if (per.error) throw per.error
+  const { data, error } = await adminDb().rpc('aprobacion_registrar', { p_solicitud: solicitudId, p_persona: per.data.id,
+    p_decision: decision, p_comentario: (decision === 'cambios' ? 'Falta un paso' : null) as never, p_via: 'enlace',
+    p_registrada_por: null as never, p_fecha: null as never })
+  if (error) throw error
+  expect(data).toBe('ok')
+}
+async function retirar(solicitudId: string) {
+  const { data, error } = await adminDb().rpc('aprobacion_retirar', { p_solicitud: solicitudId })
+  if (error) throw error
+  expect(data).toBe('ok')
+}
+async function crearVersion(procesoId: string, version: VersionId, rev: number, tobe: unknown = null) {
+  const { data, error } = await adminDb().rpc('crear_version_siguiente', { p_proceso: procesoId, p_version: version, p_rev: rev, p_tobe: tobe as never })
+  if (error) throw error
+  expect(data).not.toHaveProperty('error')
+  return data
 }
 const guardar = (id: string, documento: unknown, revEsperada: number, guardadoId = randomUUID()) =>
   P.guardarProceso(db, userId, { id, documento: documento as ProcesoDoc, revEsperada, guardadoId })
 const filaServidor = async (id: string) =>
-  (await adminDb().from('procesos').select('rev, numero_asis, numero_tobe, documento').eq('id', id).single()).data!
-/** Proceso de prueba con To-Be (numero_tobe = 1), escrito como el servidor. */
-async function procesoConTobe() {
-  const doc = docSemilla(); doc.nombre = 'TEST · ' + doc.nombre
-  doc.versiones.tobe = crearTobe(doc.versiones.asis)
-  return crearProcesoPrueba(adminDb(), { numero_tobe: 1, documento: doc as never })
+  (await adminDb().from('procesos').select('rev, numero_asis, numero_tobe, documento, ultimo_guardado, prefijo').eq('id', id).single()).data!
+const bloqueadaEn = (version: VersionId) => ({ ok: false, motivo: 'bloqueada', version })
+/** Copia del documento con un cambio en la versión dada (una clave nueva en sinFase). */
+function tocarVersion(doc: ProcesoDoc, version: VersionId): ProcesoDoc {
+  const d = structuredClone(doc)
+  d.versiones[version]!.sinFase.push('k_nueva')
+  return d
 }
+/** Proceso de prueba escrito como el servidor; con To-Be (y su modelo en el documento) si numeroTobe no es null. */
+async function procesoCon(numeroAsis = 1, numeroTobe: number | null = null) {
+  const doc = docSemilla(); doc.nombre = 'TEST · ' + doc.nombre
+  if (numeroTobe !== null) doc.versiones.tobe = crearTobe(doc.versiones.asis)
+  return crearProcesoPrueba(adminDb(), { numero_asis: numeroAsis, numero_tobe: numeroTobe, documento: doc as never })
+}
+const procesoConTobe = () => procesoCon(1, 1)
 
 describe('crear y listar', () => {
   it('crearProceso fija el prefijo y listarProcesos trae la fila con estados derivados', async () => {
@@ -38,13 +74,83 @@ describe('crear y listar', () => {
     registrarProceso(id)                       // se limpia aunque falle un expect de abajo
     const fila = (await P.listarProcesos(db)).find(f => f.id === id)
     expect(fila).toMatchObject({ nombre: 'TEST · Radicación de facturas', prefijo: 'TRF', cliente: 'Despacho Andrade & Vega',
-      estadoAsis: 'borrador', estadoTobe: null, numeroAsis: 1, numeroTobe: null, tieneSolicitudes: false })
+      a3: null, projectId: null, estadoAsis: 'borrador', estadoTobe: null, numeroAsis: 1, numeroTobe: null, tieneSolicitudes: false })
+  })
+  it('crearProceso acepta un A3 del cliente y rechaza uno de otro cliente sin crear nada', async () => {
+    const andrade = await clienteAndrade(db)
+    const { data: propio } = await db.from('projects').select('id').eq('code', 'A3-014').single()
+    const id = await P.crearProceso(db, userId, { clientId: andrade, projectId: propio!.id, nombre: 'TEST · Con A3 propio' })
+    registrarProceso(id)
+    expect((await P.listarProcesos(db)).find(f => f.id === id)).toMatchObject({ a3: 'A3-014', projectId: propio!.id })
+    const { data: ajeno } = await db.from('projects').select('id, client_id').eq('code', 'A3-007').single()
+    expect(ajeno!.client_id).not.toBe(andrade)
+    const nombre = 'TEST · A3 ajeno ' + randomUUID()
+    await expect(P.crearProceso(db, userId, { clientId: andrade, projectId: ajeno!.id, nombre })).rejects.toThrow(/cliente/)
+    const { data } = await adminDb().from('procesos').select('id').eq('nombre', nombre)
+    for (const f of data ?? []) registrarProceso(f.id)
+    expect(data).toEqual([])
   })
   it('listarProcesos marca tieneSolicitudes y deriva el estado de la solicitud', async () => {
     const p = await crearProcesoPrueba()
     await crearSolicitudPrueba(p.id)
     const fila = (await P.listarProcesos(db)).find(f => f.id === p.id)
     expect(fila).toMatchObject({ tieneSolicitudes: true, estadoAsis: 'revision' })
+  })
+})
+
+describe('vista procesos_lista', () => {
+  it('respeta la RLS de quien consulta: un no miembro ve 0 filas, anon no entra y nadie escribe por ella', async () => {
+    const p = await crearProcesoPrueba()
+    const miembro = await db.from('procesos_lista').select('id').eq('id', p.id)
+    expect(miembro.error).toBeNull()
+    expect(miembro.data).toHaveLength(1)
+    const { db: ajeno } = await sesionDe('ajeno@cota.test')
+    const r = await ajeno.from('procesos_lista').select('id')
+    expect(r.error).toBeNull()
+    expect(r.data).toHaveLength(0)
+    const a = await anonDb().from('procesos_lista').select('id')
+    expect(a.error?.code).toBe('42501')
+    // Sin grant de escritura (solo select). Postgres rechaza antes por la forma de la vista (con
+    // joins y LATERAL no es actualizable: 55000) que por el privilegio (42501); cualquiera de los dos.
+    const borrar = await db.from('procesos_lista').delete().eq('id', p.id)
+    expect(['42501', '55000']).toContain(borrar.error?.code)
+    expect(await P.obtenerProceso(db, p.id)).not.toBeNull()
+  })
+  it('deriva los estados como estadoVersion en los casos de §6.2', async () => {
+    type Sol = [VersionId, number, number, EstadoSolicitud]
+    const CASOS: { caso: string; asis: number; tobe: number | null; sols: Sol[]; esperado: { asis: EstadoVersion; tobe: EstadoVersion | null } }[] = [
+      { caso: 'sin solicitudes', asis: 1, tobe: null, sols: [], esperado: { asis: 'borrador', tobe: null } },
+      { caso: 'en revisión', asis: 1, tobe: null, sols: [['asis', 1, 1, 'revision']], esperado: { asis: 'revision', tobe: null } },
+      { caso: 'cambios pedidos', asis: 1, tobe: null, sols: [['asis', 1, 1, 'cambios']], esperado: { asis: 'cambios', tobe: null } },
+      { caso: 'aprobada', asis: 1, tobe: null, sols: [['asis', 1, 1, 'aprobada']], esperado: { asis: 'aprobado', tobe: null } },
+      { caso: 'retirada', asis: 1, tobe: null, sols: [['asis', 1, 1, 'retirada']], esperado: { asis: 'borrador', tobe: null } },
+      { caso: 'manda la ronda más alta', asis: 1, tobe: null, sols: [['asis', 1, 2, 'revision'], ['asis', 1, 1, 'cambios']], esperado: { asis: 'revision', tobe: null } },
+      { caso: 'ronda más alta retirada', asis: 1, tobe: null, sols: [['asis', 1, 1, 'cambios'], ['asis', 1, 2, 'retirada']], esperado: { asis: 'borrador', tobe: null } },
+      { caso: 'solo cuenta el número actual', asis: 2, tobe: null, sols: [['asis', 1, 1, 'aprobada']], esperado: { asis: 'borrador', tobe: null } },
+      { caso: 'número actual en revisión', asis: 2, tobe: null, sols: [['asis', 1, 1, 'aprobada'], ['asis', 2, 1, 'revision']], esperado: { asis: 'revision', tobe: null } },
+      { caso: 'To-Be sin solicitudes', asis: 1, tobe: 1, sols: [], esperado: { asis: 'borrador', tobe: 'borrador' } },
+      { caso: 'As-Is y To-Be por separado', asis: 1, tobe: 1, sols: [['asis', 1, 1, 'revision'], ['tobe', 1, 1, 'aprobada']], esperado: { asis: 'revision', tobe: 'aprobado' } },
+      { caso: 'To-Be del número actual', asis: 1, tobe: 2, sols: [['tobe', 1, 1, 'aprobada'], ['tobe', 2, 1, 'cambios']], esperado: { asis: 'borrador', tobe: 'cambios' } },
+    ]
+    const ids: string[] = []
+    for (const k of CASOS) {
+      const p = await procesoCon(k.asis, k.tobe)
+      ids.push(p.id)
+      if (!k.sols.length) continue
+      const { error } = await adminDb().from('aprobacion_solicitudes').insert(k.sols.map(([version, numero, ronda, estado]) => ({
+        proceso_id: p.id, version, numero, ronda, estado, enlace_token: nuevoToken(), con_vobo: false, fotografia: {},
+        remitente_nombre: 'C', remitente_correo: 'c@c.co' })))
+      expect(error).toBeNull()
+    }
+    const lista = await P.listarProcesos(db)
+    CASOS.forEach((k, i) => {
+      const fila = lista.find(f => f.id === ids[i])
+      const sols = k.sols.map(([version, numero, ronda, estado]) => ({ version, numero, ronda, estado }))
+      const enTs = { asis: estadoVersion(sols, 'asis', k.asis), tobe: k.tobe === null ? null : estadoVersion(sols, 'tobe', k.tobe) }
+      expect({ caso: k.caso, asis: fila?.estadoAsis, tobe: fila?.estadoTobe }).toEqual({ caso: k.caso, ...k.esperado })
+      expect({ caso: k.caso, ...enTs }).toEqual({ caso: k.caso, ...k.esperado })
+      expect(fila).toMatchObject({ numeroAsis: k.asis, numeroTobe: k.tobe, tieneSolicitudes: k.sols.length > 0 })
+    })
   })
 })
 
@@ -77,6 +183,45 @@ describe('guardarProceso', () => {
     expect(r).toMatchObject({ ok: false, motivo: 'conflicto', rev: 1 })
     if (!r.ok && r.motivo === 'conflicto') expect(r.documento.objetivo).toBe('Nuevo objetivo')
   })
+  it('reintento propio con un documento MÁS NUEVO: ok con el rev actual, y lo nuevo sale en el siguiente guardado', async () => {
+    const p = await crearProcesoPrueba()
+    const c = (await P.obtenerProceso(db, p.id))!
+    const g1 = randomUUID()
+    expect(await guardar(p.id, { ...c.documento, objetivo: 'A' }, 0, g1)).toEqual({ ok: true, rev: 1 })
+    // Se perdió la respuesta y, mientras la cola reintentaba, llegaron ediciones: el reintento lleva la
+    // copia más reciente con el MISMO id (lib/captura/guardado.ts). g1 ya entró: ok con el rev actual...
+    expect(await guardar(p.id, { ...c.documento, objetivo: 'A y B' }, 0, g1)).toEqual({ ok: true, rev: 1 })
+    // ...y lo guardado sigue siendo lo de g1: las ediciones siguen pendientes en la cola...
+    expect((await filaServidor(p.id)).documento).toMatchObject({ objetivo: 'A' })
+    // ...que las manda en su siguiente guardado, con id nuevo y el rev que acaba de recibir.
+    expect(await guardar(p.id, { ...c.documento, objetivo: 'A y B' }, 1)).toEqual({ ok: true, rev: 2 })
+    expect((await filaServidor(p.id)).documento).toMatchObject({ objetivo: 'A y B' })
+  })
+  it('las funciones que suben el rev limpian ultimo_guardado: el reintento después de ellas es conflicto', async () => {
+    const p = await crearProcesoPrueba()
+    /** Guarda un cambio de resumen con g, corre `fn` y comprueba: ultimo_guardado queda null y el
+     *  reintento de g responde conflicto con el documento actual. */
+    async function tras(fn: (rev: number) => Promise<unknown>, objetivo: string) {
+      const c = (await P.obtenerProceso(db, p.id))!
+      const g = randomUUID()
+      const doc = { ...c.documento, objetivo }
+      expect(await guardar(p.id, doc, c.rev, g)).toEqual({ ok: true, rev: c.rev + 1 })
+      expect((await filaServidor(p.id)).ultimo_guardado).toBe(g)
+      await fn(c.rev + 1)
+      expect((await filaServidor(p.id)).ultimo_guardado).toBeNull()
+      const r = await guardar(p.id, doc, c.rev, g)
+      expect(r).toMatchObject({ ok: false, motivo: 'conflicto', rev: c.rev + 2 })
+      return r
+    }
+    await tras(rev => enviarARevision(p.id, rev), 'Antes de enviar')                             // aprobacion_enviar
+    await tras(rev => crearVersion(p.id, 'asis', rev), 'Antes del As-Is v2')                     // versión siguiente
+    const r = await tras(async rev =>
+      crearVersion(p.id, 'tobe', rev, crearTobe((await P.obtenerProceso(db, p.id))!.documento.versiones.asis)), 'Antes del To-Be')
+    if (!r.ok && r.motivo === 'conflicto') expect(r.documento.versiones.tobe).not.toBeNull()       // viaja el documento con To-Be
+    await tras(rev => enviarARevision(p.id, rev, 'tobe'), 'Antes de enviar el To-Be')
+    await tras(rev => crearVersion(p.id, 'tobe', rev), 'Antes del To-Be v2')                     // versión siguiente del To-Be
+    expect(await filaServidor(p.id)).toMatchObject({ numero_asis: 2, numero_tobe: 2 })
+  })
   it('dos guardados simultáneos con el mismo rev: entra uno y el otro recibe conflicto con el documento ganador', async () => {
     const p = await crearProcesoPrueba()
     const c = (await P.obtenerProceso(db, p.id))!
@@ -89,49 +234,8 @@ describe('guardarProceso', () => {
     const ganador = (await filaServidor(p.id)).documento as unknown as ProcesoDoc
     if (!perdedor.ok && perdedor.motivo === 'conflicto') expect(perdedor.documento.objetivo).toBe(ganador.objetivo)
   })
-  it('no toma por reintento propio un guardado cuyo documento cambió después (crear el To-Be)', async () => {
-    const p = await crearProcesoPrueba()
-    const c = (await P.obtenerProceso(db, p.id))!
-    const doc = { ...c.documento, objetivo: 'Antes del To-Be' }
-    const g = randomUUID()
-    expect(await guardar(p.id, doc, 0, g)).toEqual({ ok: true, rev: 1 })
-    // crear_version_siguiente escribe versiones.tobe y sube el rev, pero no toca ultimo_guardado.
-    const { data, error } = await adminDb().rpc('crear_version_siguiente', { p_proceso: p.id, p_version: 'tobe', p_rev: 1,
-      p_tobe: crearTobe(doc.versiones.asis) as never })
-    expect(error).toBeNull()
-    expect(data).toMatchObject({ numero: 1, rev: 2 })
-    // El reintento de g (sin To-Be) no puede darse por bueno con rev 2: el editor creería que su copia es la vigente.
-    const r = await guardar(p.id, doc, 0, g)
-    expect(r).toMatchObject({ ok: false, motivo: 'conflicto', rev: 2 })
-    if (!r.ok && r.motivo === 'conflicto') expect(r.documento.versiones.tobe).not.toBeNull()
-  })
-  it('rechaza cambios a una versión en revisión, pero deja editar el resumen', async () => {
-    const p = await crearProcesoPrueba()
-    await enviarARevision(p.id, 0)
-    const c = (await P.obtenerProceso(db, p.id))!
-    expect(c.estados.asis).toBe('revision')
-    const tocaVersion = structuredClone(c.documento); tocaVersion.versiones.asis.sinFase = []
-    expect(await P.guardarProceso(db, userId, { id: p.id, documento: tocaVersion, revEsperada: c.rev, guardadoId: randomUUID() })).toEqual({ ok: false, motivo: 'bloqueada', version: 'asis' })
-    const tocaResumen = { ...c.documento, alcance: 'Otro alcance' }
-    expect((await P.guardarProceso(db, userId, { id: p.id, documento: tocaResumen, revEsperada: c.rev, guardadoId: randomUUID() })).ok).toBe(true)
-  })
-  it('compara la versión bloqueada tal como se guardaría (JSON), no como llega', async () => {
-    const p = await crearProcesoPrueba()
-    await enviarARevision(p.id, 0)
-    const c = (await P.obtenerProceso(db, p.id))!
-    const toca = structuredClone(c.documento)
-    // `[undefined]` y `[]` dan el mismo JSON canónico, pero JSON.stringify lo manda como `[null]`.
-    ;(toca.versiones.asis.actividades.a_descargar.eventos as unknown[]).push(undefined)
-    expect(await guardar(p.id, toca, c.rev)).toEqual({ ok: false, motivo: 'bloqueada', version: 'asis' })
-    expect((await filaServidor(p.id)).rev).toBe(c.rev)
-  })
-  it('en una versión bloqueada, el número y el estado que inyecta el editor no cuentan como cambio', async () => {
-    const p = await crearProcesoPrueba()
-    await enviarARevision(p.id, 0)
-    const c = (await P.obtenerProceso(db, p.id))!
-    const vista = { ...c.documento, alcance: 'Otro alcance',
-      versiones: { asis: { ...c.documento.versiones.asis, numero: c.numeros.asis, estado: c.estados.asis }, tobe: null } }
-    expect(await guardar(p.id, vista, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  it('no_existe si el proceso no está', async () => {
+    expect(await guardar(randomUUID(), docSemilla(), 0)).toEqual({ ok: false, motivo: 'no_existe' })
   })
   it('no escribe numero_*: descarta número y estado de las versiones del documento', async () => {
     const p = await crearProcesoPrueba()
@@ -176,13 +280,116 @@ describe('guardarProceso', () => {
     expect(f.rev).toBe(c.rev)
     expect((f.documento as unknown as ProcesoDoc).versiones.tobe).not.toBeNull()
   })
+  it('responde caracteres, sin escribir, ante U+0000 o un surrogate sin pareja (jsonb no los admite)', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    const nul = String.fromCharCode(0), alto = String.fromCharCode(0xd83d), bajo = String.fromCharCode(0xde00)
+    const malos: unknown[] = [{ ...c.documento, objetivo: 'a' + nul + 'b' }, { ...c.documento, objetivo: 'fin' + alto },
+      { ...c.documento, alcance: bajo + 'x' }, { ...c.documento, [alto]: 1 }, tocarVersion(c.documento, 'asis')]
+    ;(malos[4] as ProcesoDoc).versiones.asis.sinFase.push(bajo + alto)          // al revés tampoco es un par
+    for (const documento of malos) expect(await guardar(p.id, documento, c.rev)).toEqual({ ok: false, motivo: 'caracteres' })
+    expect((await filaServidor(p.id)).rev).toBe(c.rev)
+  })
+  it('acepta una barra invertida escrita a mano delante de u0000 y los emojis (pares válidos)', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    const barra = String.fromCharCode(92)
+    const texto = 'C:' + barra + 'u0000 ' + barra + barra + 'ud800 ' + String.fromCodePoint(0x1f600)
+    expect(await guardar(p.id, { ...c.documento, objetivo: texto }, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect((await filaServidor(p.id)).documento).toMatchObject({ objetivo: texto })
+  })
 })
+
+describe('guardarProceso: versiones bloqueadas', () => {
+  it('rechaza cambios a una versión en revisión, pero deja editar el resumen', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados.asis).toBe('revision')
+    const tocaVersion = structuredClone(c.documento); tocaVersion.versiones.asis.sinFase = []
+    expect(await P.guardarProceso(db, userId, { id: p.id, documento: tocaVersion, revEsperada: c.rev, guardadoId: randomUUID() })).toEqual({ ok: false, motivo: 'bloqueada', version: 'asis' })
+    const tocaResumen = { ...c.documento, alcance: 'Otro alcance' }
+    expect((await P.guardarProceso(db, userId, { id: p.id, documento: tocaResumen, revEsperada: c.rev, guardadoId: randomUUID() })).ok).toBe(true)
+  })
+  it('aprobado también bloquea (y el resumen sigue editable)', async () => {
+    const p = await crearProcesoPrueba()
+    await responder(await enviarARevision(p.id, 0), 'aprobado')
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados.asis).toBe('aprobado')
+    expect(await guardar(p.id, tocarVersion(c.documento, 'asis'), c.rev)).toEqual(bloqueadaEn('asis'))
+    expect(await guardar(p.id, { ...c.documento, alcance: 'Otro alcance' }, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+  it('tras «cambios» la versión se edita con el mismo rev (registrar no sube el rev)', async () => {
+    const p = await crearProcesoPrueba()
+    await responder(await enviarARevision(p.id, 0), 'cambios')
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c).toMatchObject({ rev: 1, estados: { asis: 'cambios' } })
+    expect(await guardar(p.id, tocarVersion(c.documento, 'asis'), 1)).toEqual({ ok: true, rev: 2 })
+  })
+  it('tras retirar la versión se edita con el mismo rev (retirar no sube el rev)', async () => {
+    const p = await crearProcesoPrueba()
+    await retirar(await enviarARevision(p.id, 0))
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c).toMatchObject({ rev: 1, estados: { asis: 'borrador' } })
+    expect(await guardar(p.id, tocarVersion(c.documento, 'asis'), 1)).toEqual({ ok: true, rev: 2 })
+  })
+  it('To-Be en revisión: bloquea el To-Be y deja editar el As-Is', async () => {
+    const p = await procesoConTobe()
+    await enviarARevision(p.id, 0, 'tobe')
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados).toEqual({ asis: 'borrador', tobe: 'revision' })
+    expect(await guardar(p.id, tocarVersion(c.documento, 'tobe'), c.rev)).toEqual(bloqueadaEn('tobe'))
+    expect(await guardar(p.id, tocarVersion(c.documento, 'asis'), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+  it('compara la versión bloqueada tal como se guardaría (JSON), no como llega', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const c = (await P.obtenerProceso(db, p.id))!
+    const toca = structuredClone(c.documento)
+    // `[undefined]` y `[]` dan el mismo JSON canónico, pero JSON.stringify lo manda como `[null]`.
+    ;(toca.versiones.asis.actividades.a_descargar.eventos as unknown[]).push(undefined)
+    expect(await guardar(p.id, toca, c.rev)).toEqual(bloqueadaEn('asis'))
+    expect((await filaServidor(p.id)).rev).toBe(c.rev)
+  })
+  it('compara contra la versión GUARDADA sin número ni estado (documentos guardados con ellos)', async () => {
+    const doc = docSemilla(); doc.nombre = 'TEST · ' + doc.nombre
+    const conInfo = { ...doc, versiones: { asis: { ...doc.versiones.asis, numero: 1, estado: 'borrador' }, tobe: null } }
+    const p = await crearProcesoPrueba(adminDb(), { documento: conInfo as never })
+    await enviarARevision(p.id, 0)
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.documento.versiones.asis).toHaveProperty('numero', 1)
+    // El editor quita número y estado antes de guardar (sinInfoDeVersiones): la versión no cambió.
+    expect(await guardar(p.id, { ...doc, alcance: 'Otro alcance' }, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+  it('en una versión bloqueada, el número y el estado que inyecta el editor no cuentan como cambio', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const c = (await P.obtenerProceso(db, p.id))!
+    const vista = { ...c.documento, alcance: 'Otro alcance',
+      versiones: { asis: { ...c.documento.versiones.asis, numero: c.numeros.asis, estado: c.estados.asis }, tobe: null } }
+    expect(await guardar(p.id, vista, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+})
+
+/** Cliente que, justo después de la PRIMERA consulta a aprobacion_solicitudes (la comprobación de
+ *  envíos de cambiarPrefijo), ejecuta `entreMedias`: un envío que entra entre esa comprobación y el
+ *  UPDATE. Reproduce el orden `.select(...).eq(...)` que usa cambiarPrefijo. */
+function conEnvioEntreMedias(real: DB, entreMedias: () => Promise<unknown>): DB {
+  let hecho = false
+  const from = (tabla: string) => {
+    if (tabla !== 'aprobacion_solicitudes' || hecho) return real.from(tabla as 'procesos')
+    hecho = true
+    return { select: (columnas: string, opciones: { count: 'exact'; head: true }) => ({
+      eq: (columna: 'proceso_id', valor: string) => real.from('aprobacion_solicitudes').select(columnas, opciones).eq(columna, valor)
+        .then(async r => { await entreMedias(); return r }) }) }
+  }
+  return new Proxy(real, { get: (t, k, r) => (k === 'from' ? from : Reflect.get(t, k, r)) })
+}
 
 describe('vínculos y prefijo', () => {
   it('cambiarVinculos exige que el A3 sea del cliente', async () => {
     const p = await crearProcesoPrueba()
     const { data: a3 } = await db.from('projects').select('id, client_id').eq('code', 'A3-014').single()
     await P.cambiarVinculos(db, p.id, { clientId: a3!.client_id!, projectId: a3!.id })
+    expect((await P.listarProcesos(db)).find(f => f.id === p.id)).toMatchObject({ a3: 'A3-014' })
     const { data: otro } = await db.from('projects').select('id, client_id').neq('client_id', a3!.client_id!).limit(1).single()
     await expect(P.cambiarVinculos(db, p.id, { clientId: a3!.client_id!, projectId: otro!.id })).rejects.toThrow(/cliente/)
   })
@@ -194,18 +401,47 @@ describe('vínculos y prefijo', () => {
     await P.cambiarVinculos(db, p.id, { clientId: otro!.id, projectId: undefined as unknown as null })
     expect(await P.obtenerProceso(db, p.id)).toMatchObject({ clientId: otro!.id, projectId: null })
   })
-  it('cambiarPrefijo valida formato y se niega si ya hubo un envío', async () => {
+  it('cambiarPrefijo valida el formato, sube el rev y lo devuelve', async () => {
     const p = await crearProcesoPrueba()
-    await expect(P.cambiarPrefijo(db, p.id, 'c-b')).rejects.toThrow()
-    await P.cambiarPrefijo(db, p.id, 'cbx')
-    expect((await P.obtenerProceso(db, p.id))!.prefijo).toBe('CBX')
+    await expect(P.cambiarPrefijo(db, p.id, 'c-b', 0)).rejects.toThrow(/2 a 4/)
+    expect(await P.cambiarPrefijo(db, p.id, 'cbx', 0)).toEqual({ ok: true, rev: 1 })
+    expect(await P.obtenerProceso(db, p.id)).toMatchObject({ prefijo: 'CBX', rev: 1 })
+  })
+  it('cambiarPrefijo con un rev viejo y sin envíos: conflicto con el rev actual, sin cambiar nada', async () => {
+    const p = await crearProcesoPrueba()
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(await guardar(p.id, { ...c.documento, objetivo: 'Otra pestaña' }, 0)).toEqual({ ok: true, rev: 1 })
+    expect(await P.cambiarPrefijo(db, p.id, 'ZZZ', 0)).toEqual({ ok: false, motivo: 'conflicto', rev: 1 })
+    expect(await filaServidor(p.id)).toMatchObject({ prefijo: 'CBM', rev: 1 })
+  })
+  it('enviar antes → cambiarPrefijo se niega (también con el rev vigente)', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    await expect(P.cambiarPrefijo(db, p.id, 'ZZZ', 1)).rejects.toThrow(/envío/)
+    expect(await filaServidor(p.id)).toMatchObject({ prefijo: 'CBM', rev: 1 })
+  })
+  it('una solicitud retirada también cuenta como envío', async () => {
+    const p = await crearProcesoPrueba()
     const { error } = await adminDb().from('aprobacion_solicitudes').insert({ proceso_id: p.id, version: 'asis', numero: 1, ronda: 1, enlace_token: nuevoToken(), estado: 'retirada', con_vobo: false, fotografia: {}, remitente_nombre: 'C', remitente_correo: 'c@c.co' })
     expect(error).toBeNull()
-    await expect(P.cambiarPrefijo(db, p.id, 'ZZZ')).rejects.toThrow(/envío/)
+    await expect(P.cambiarPrefijo(db, p.id, 'ZZZ', 0)).rejects.toThrow(/envío/)
+  })
+  it('cambio antes → el envío con el rev viejo responde rev (los códigos no salen con el prefijo viejo)', async () => {
+    const p = await crearProcesoPrueba()
+    expect(await P.cambiarPrefijo(db, p.id, 'ABC', 0)).toEqual({ ok: true, rev: 1 })
+    const { data, error } = await adminDb().rpc('aprobacion_enviar', argsEnviar(p.id, 0))
+    expect(error).toBeNull()
+    expect(data).toEqual({ error: 'rev', rev: 1 })
+  })
+  it('un envío entre la comprobación y el UPDATE: se niega por el envío, no cambia el prefijo', async () => {
+    const p = await crearProcesoPrueba()
+    const conCarrera = conEnvioEntreMedias(db, () => enviarARevision(p.id, 0))
+    await expect(P.cambiarPrefijo(conCarrera, p.id, 'ZZZ', 0)).rejects.toThrow(/envío/)
+    expect(await filaServidor(p.id)).toMatchObject({ prefijo: 'CBM', rev: 1 })
   })
   it('cambiarVinculos y cambiarPrefijo avisan si el proceso no existe (no son un no-op silencioso)', async () => {
     const nadie = randomUUID()
     await expect(P.cambiarVinculos(db, nadie, { clientId: await clienteAndrade(db), projectId: null })).rejects.toThrow(/no existe/)
-    await expect(P.cambiarPrefijo(db, nadie, 'ABC')).rejects.toThrow(/no existe/)
+    await expect(P.cambiarPrefijo(db, nadie, 'ABC', 0)).rejects.toThrow(/no existe/)
   })
 })

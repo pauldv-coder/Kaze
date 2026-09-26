@@ -125,3 +125,35 @@ grant select on kaze.aprobacion_solicitudes, kaze.aprobacion_personas to authent
 -- El servidor (funciones SQL con la clave de servicio) escribe en las cuatro.
 grant all on kaze.procesos, kaze.aprobacion_solicitudes, kaze.aprobacion_personas, kaze.aprobacion_intentos
   to service_role;
+
+-- ─── Vista de la lista de procesos (§4.1) ───────────────────────────────────
+-- Una fila por proceso, sin el documento, con sus estados derivados (§6.2): de las solicitudes del
+-- número ACTUAL de cada versión manda la de ronda más alta; revision → revision, cambios → cambios,
+-- aprobada → aprobado; retirada o ninguna → borrador. estado_tobe es null si no hay To-Be. Así la
+-- lista no baja TODAS las solicitudes para derivarlos en TS (el techo de 1000 filas lo alcanzarían
+-- las solicitudes mucho antes que los procesos). (proceso, version, numero, ronda) es único: sin empates.
+-- security_invoker: corre con los permisos y la RLS de quien consulta (un no miembro ve 0 filas),
+-- no con los del dueño de la vista.
+create view kaze.procesos_lista with (security_invoker = true) as
+select p.id, p.nombre, p.codigo, p.prefijo, p.client_id, c.nombre as cliente, p.project_id, pr.code as a3,
+       p.numero_asis, p.numero_tobe, p.updated_at,
+       case sa.estado when 'revision' then 'revision' when 'cambios' then 'cambios' when 'aprobada' then 'aprobado'
+                      else 'borrador' end as estado_asis,
+       case when p.numero_tobe is null then null
+            else case st.estado when 'revision' then 'revision' when 'cambios' then 'cambios' when 'aprobada' then 'aprobado'
+                                else 'borrador' end
+       end as estado_tobe,
+       exists (select 1 from kaze.aprobacion_solicitudes s where s.proceso_id = p.id) as tiene_solicitudes
+  from kaze.procesos p
+  left join kaze.clients c on c.id = p.client_id
+  left join kaze.projects pr on pr.id = p.project_id
+  left join lateral (select s.estado from kaze.aprobacion_solicitudes s
+                      where s.proceso_id = p.id and s.version = 'asis' and s.numero = p.numero_asis
+                      order by s.ronda desc limit 1) sa on true
+  left join lateral (select s.estado from kaze.aprobacion_solicitudes s
+                      where s.proceso_id = p.id and s.version = 'tobe' and s.numero = p.numero_tobe
+                      order by s.ronda desc limit 1) st on true;
+-- Los alter default privileges de 20260920000002 también cubren vistas (insert/update/delete a
+-- authenticated): se parte de cero y solo se concede la lectura. Nada a anon.
+revoke all on kaze.procesos_lista from authenticated, anon, public, service_role;
+grant select on kaze.procesos_lista to authenticated, service_role;

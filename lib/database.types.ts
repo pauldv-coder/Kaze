@@ -377,6 +377,13 @@ export type Database = {
             referencedRelation: "procesos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "aprobacion_solicitudes_proceso_id_fkey"
+            columns: ["proceso_id"]
+            isOneToOne: false
+            referencedRelation: "procesos_lista"
+            referencedColumns: ["id"]
+          },
         ]
       }
       business_cases: {
@@ -902,7 +909,40 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      procesos_lista: {
+        Row: {
+          a3: string | null
+          client_id: string | null
+          cliente: string | null
+          codigo: string | null
+          estado_asis: string | null
+          estado_tobe: string | null
+          id: string | null
+          nombre: string | null
+          numero_asis: number | null
+          numero_tobe: number | null
+          prefijo: string | null
+          project_id: string | null
+          tiene_solicitudes: boolean | null
+          updated_at: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "procesos_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
       a3_guardar_paso: {

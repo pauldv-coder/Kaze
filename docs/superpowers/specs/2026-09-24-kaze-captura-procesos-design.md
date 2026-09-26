@@ -313,6 +313,16 @@ create trigger trg_procesos_updated
   for each row execute function kaze.touch_updated_at();
 ```
 
+**Vista de la lista (`kaze.procesos_lista`).** La misma migración crea una vista `with (security_invoker =
+true)` con una fila por proceso y sin el documento: `id, nombre, codigo, prefijo, client_id, cliente,
+project_id, a3, numero_asis, numero_tobe, updated_at`, los estados derivados `estado_asis` y `estado_tobe`
+(§6.2, calculados en SQL; `estado_tobe` es null si no hay To-Be) y `tiene_solicitudes` (con alguna
+solicitud el proceso es evidencia y la lista oculta «Eliminar»). Corre con los permisos y la RLS de quien
+consulta: un no miembro ve 0 filas. Sus grants parten de cero, como los de las tablas: `select` a
+`authenticated` y `service_role`, nada a `anon`. `listarProcesos` la lee con `selectAllRows`, así no baja
+todas las solicitudes para derivar los estados en TS (el techo de 1000 filas lo alcanzarían antes las
+solicitudes que los procesos).
+
 ### 4.2 RLS, grants y funciones
 
 **Lecturas.** Todas las tablas del módulo tienen RLS con `kaze.es_miembro()`. Los
@@ -344,7 +354,8 @@ bloqueo.
   - bloquea el proceso y exige `rev = rev_esperado`;
   - exige que no haya solicitud abierta;
   - inserta la solicitud y las personas;
-  - hace `rev = rev + 1`, para que un autoguardado atrasado choque (§6.1).
+  - hace `rev = rev + 1`, para que un autoguardado atrasado choque (§6.1), y `ultimo_guardado = null`
+    (§5.3).
 - `aprobacion_identificar(token, codigo_hash, ip_hash)`: aplica los límites por proceso y registra el
   intento fallido (§6.5). Devuelve la persona o el motivo del rechazo. `lock_timeout = 2s`.
 - `aprobacion_registrar(solicitud, persona, decision, comentario, via, registrada_por, fecha)`:
@@ -361,10 +372,10 @@ bloqueo.
   - solo procede si el estado derivado de esa versión es `revision` o `aprobado` (si no, `estado`);
   - si hay una solicitud abierta de esa versión, la pasa a `retirada` (así lo hace el prototipo desde
     «en revisión»);
-  - hace `numero_x = numero_x + 1` y `rev = rev + 1`.
+  - hace `numero_x = numero_x + 1`, `rev = rev + 1` y `ultimo_guardado = null` (§5.3).
   - Crear el To-Be es una variante que fija `numero_tobe = 1` y escribe `p_tobe` (el modelo que arma
     `crearTobe` sobre el As-Is guardado) **solo** en `documento.versiones.tobe`, con `jsonb_set`: nunca
-    reescribe el As-Is, el nombre ni el código.
+    reescribe el As-Is, el nombre ni el código. También sube el `rev` y limpia `ultimo_guardado`.
 
 Esas funciones deben quedar **sin `EXECUTE` para `authenticated`**. Los `alter default privileges` de la
 migración de RLS (l. 60–61) lo dan automáticamente, y el esquema `kaze` está expuesto en la Data API: sin
@@ -481,7 +492,20 @@ copia, cambia, apila para deshacer y programa el guardado.
   $guardadoId, updated_by = <usuario> where id = $id and rev = $revEsperada returning rev`.
 - **Reintento de un guardado propio.** Si no cambia ninguna fila y `ultimo_guardado` ya es igual a
   `$guardadoId`, el guardado sí entró (se había perdido la respuesta): se toma como éxito con el `rev`
-  actual.
+  actual. El reintento puede traer una copia **más nueva** que la que entró (la cola reintenta con la
+  última copia y el mismo `guardadoId`): se responde igual `ok` con el `rev` actual, lo guardado sigue
+  siendo lo del primer intento, y lo nuevo sale en el siguiente guardado de la cola, con id nuevo y ese
+  `rev`.
+- **Las funciones que suben el `rev` limpian `ultimo_guardado`.** `aprobacion_enviar` y
+  `crear_version_siguiente` (crear el To-Be y versión siguiente del As-Is o del To-Be) hacen también
+  `ultimo_guardado = null`. Así, el reintento de un guardado que entró antes de ellas no pasa por propio:
+  da conflicto y trae el documento vigente, y el editor se entera del bloqueo o del To-Be nuevo. Sin la
+  limpieza respondería `ok` con el `rev` nuevo sobre una copia que ya no es la vigente.
+- **Documentos que no se pueden guardar.** Antes de todo, el documento pasa por JSON (se compara y se
+  guarda lo que de verdad viaja). Se responde `estructura` si `versiones` o `versiones.asis` no son
+  objetos, o si `versiones.tobe` no coincide con `numero_tobe` (`undefined` equivale a `null`), y
+  `caracteres` si trae U+0000 o un surrogate sin pareja, que `jsonb` no admite. En los dos casos no se
+  escribe nada.
 - **Conflicto real.** Si no, la acción devuelve el documento y el `rev` actuales; el editor reemplaza su
   copia y dice «Alguien más actualizó este proceso: ves la versión más reciente.» (copy del prototipo).
   El último guardado **no** gana.
@@ -511,6 +535,12 @@ copia, cambia, apila para deshacer y programa el guardado.
   usar `PRC`, igual que para un nombre vacío. Así cumple el `check` de la columna.
 - Se puede editar en Resumen **hasta el primer envío**, porque después los códigos ya salieron por
   correo. El servidor también rechaza el cambio si ya hay una solicitud.
+- **Cambiar el prefijo sube el `rev`** (`cambiarPrefijo(db, id, prefijo, revEsperada)`, con un UPDATE
+  condicional como el del guardado). Así no se cruza con un envío, que bloquea el proceso y exige su
+  `rev`: si el envío entra entre la comprobación de solicitudes y el UPDATE, el UPDATE no toca filas y
+  la relectura encuentra la solicitud (rechazo); si el cambio entra antes, el envío con el `rev` viejo
+  responde `rev`. Otro `rev` sin envíos (p. ej. un autoguardado) → `{ ok: false, motivo: 'conflicto',
+  rev }`. El editor vacía antes su cola de guardado, pasa su `rev` y fija el que le devuelven.
 - No necesita ser único: cada código se valida dentro de su solicitud.
 - El código completo es `prefijo + '-' + NN + '-' + verif`, con NN = `num` del contacto en dos
   dígitos. Se muestra en la tabla de contactos.

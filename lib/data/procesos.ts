@@ -7,18 +7,19 @@ import { prefijoProceso, estadoVersion, type EstadoSolicitud } from '@/lib/captu
 import { mismoJson } from '@/lib/captura/json'
 
 type DB = SupabaseClient<Database>
-type SolicitudMin = { proceso_id: string; version: VersionId; numero: number; ronda: number; estado: EstadoSolicitud }
+type SolicitudMin = { version: VersionId; numero: number; ronda: number; estado: EstadoSolicitud }
 
 const VERSIONES = ['asis', 'tobe'] as const
 
-async function solicitudesDe(db: DB, ids: string[] | null): Promise<SolicitudMin[]> {
-  let q = db.from('aprobacion_solicitudes').select('proceso_id, version, numero, ronda, estado', { count: 'exact' })
-  if (ids) q = q.in('proceso_id', ids)
-  return (await selectAllRows('aprobacion_solicitudes', q.order('ronda', { ascending: false }).order('id'))) as SolicitudMin[]
+async function solicitudesDe(db: DB, procesoId: string): Promise<SolicitudMin[]> {
+  return (await selectAllRows('aprobacion_solicitudes', db.from('aprobacion_solicitudes')
+    .select('version, numero, ronda, estado', { count: 'exact' })
+    .eq('proceso_id', procesoId).order('ronda', { ascending: false }).order('id'))) as SolicitudMin[]
 }
-/** Estados derivados (§6.2) a partir de las solicitudes DE ESE proceso. */
-function estados(mias: SolicitudMin[], asis: number, tobe: number | null) {
-  return { asis: estadoVersion(mias, 'asis', asis), tobe: tobe === null ? null : estadoVersion(mias, 'tobe', tobe) }
+/** Estados derivados (§6.2) a partir de las solicitudes del proceso. La lista usa la vista
+ *  procesos_lista, que deriva lo mismo en SQL (tests/data/procesos.test.ts los compara). */
+function estados(sols: SolicitudMin[], asis: number, tobe: number | null) {
+  return { asis: estadoVersion(sols, 'asis', asis), tobe: tobe === null ? null : estadoVersion(sols, 'tobe', tobe) }
 }
 
 export type ProcesoListaRow = { id: string; nombre: string; codigo: string | null; prefijo: string
@@ -27,24 +28,22 @@ export type ProcesoListaRow = { id: string; nombre: string; codigo: string | nul
   /** Con alguna solicitud (de cualquier estado) el proceso es evidencia y no se puede eliminar: la lista oculta «Eliminar». */
   tieneSolicitudes: boolean; updatedAt: string }
 
+/** Fila de kaze.procesos_lista. Los tipos generados dan nullable TODA columna de una vista; aquí van
+ *  los reales: las de procesos que son not null, y los estados, que la vista nunca deja en null
+ *  (salvo estado_tobe cuando no hay To-Be). */
+type FilaLista = { id: string; nombre: string | null; codigo: string | null; prefijo: string; client_id: string
+  cliente: string | null; project_id: string | null; a3: string | null; numero_asis: number; numero_tobe: number | null
+  updated_at: string; estado_asis: EstadoVersion; estado_tobe: EstadoVersion | null; tiene_solicitudes: boolean }
+
 export async function listarProcesos(db: DB): Promise<ProcesoListaRow[]> {
-  // Solo columnas: nunca los documentos enteros (§12, techo de filas y peso).
-  const filas = await selectAllRows('procesos', db.from('procesos')
-    .select('id, nombre, codigo, prefijo, client_id, project_id, numero_asis, numero_tobe, updated_at, clients(nombre), projects(code)', { count: 'exact' })
-    .order('updated_at', { ascending: false }).order('id'))
-  const porProceso = new Map<string, SolicitudMin[]>()
-  for (const s of await solicitudesDe(db, null)) {
-    const lista = porProceso.get(s.proceso_id)
-    if (lista) lista.push(s)
-    else porProceso.set(s.proceso_id, [s])
-  }
-  return filas.map(f => {
-    const mias = porProceso.get(f.id) ?? []
-    const e = estados(mias, f.numero_asis, f.numero_tobe)
-    return { id: f.id, nombre: f.nombre ?? '', codigo: f.codigo, prefijo: f.prefijo, cliente: f.clients?.nombre ?? null,
-      clientId: f.client_id, a3: f.projects?.code ?? null, projectId: f.project_id, numeroAsis: f.numero_asis,
-      numeroTobe: f.numero_tobe, estadoAsis: e.asis, estadoTobe: e.tobe, tieneSolicitudes: mias.length > 0, updatedAt: f.updated_at }
-  })
+  // Solo columnas: nunca los documentos enteros (§12, techo de filas y peso). Los estados se derivan
+  // en la vista (§4.1): una fila por proceso, sin bajar todas las solicitudes.
+  const filas = (await selectAllRows('procesos_lista', db.from('procesos_lista')
+    .select('id, nombre, codigo, prefijo, client_id, cliente, project_id, a3, numero_asis, numero_tobe, updated_at, estado_asis, estado_tobe, tiene_solicitudes', { count: 'exact' })
+    .order('updated_at', { ascending: false }).order('id'))) as FilaLista[]
+  return filas.map(f => ({ id: f.id, nombre: f.nombre ?? '', codigo: f.codigo, prefijo: f.prefijo, cliente: f.cliente,
+    clientId: f.client_id, a3: f.a3, projectId: f.project_id, numeroAsis: f.numero_asis, numeroTobe: f.numero_tobe,
+    estadoAsis: f.estado_asis, estadoTobe: f.estado_tobe, tieneSolicitudes: f.tiene_solicitudes, updatedAt: f.updated_at }))
 }
 
 export type ProcesoCargado = { id: string; clientId: string; projectId: string | null; prefijo: string; rev: number
@@ -55,7 +54,7 @@ export async function obtenerProceso(db: DB, id: string): Promise<ProcesoCargado
   const { data: f, error } = await db.from('procesos').select('id, client_id, project_id, prefijo, rev, documento, numero_asis, numero_tobe, updated_at').eq('id', id).maybeSingle()
   if (error) throw error
   if (!f) return null
-  const sols = await solicitudesDe(db, [id])
+  const sols = await solicitudesDe(db, id)
   return { id: f.id, clientId: f.client_id, projectId: f.project_id, prefijo: f.prefijo, rev: f.rev,
     documento: f.documento as unknown as ProcesoDoc, numeros: { asis: f.numero_asis, tobe: f.numero_tobe },
     estados: estados(sols, f.numero_asis, f.numero_tobe), haySolicitudes: sols.length > 0, updatedAt: f.updated_at }
@@ -78,32 +77,48 @@ export type ResultadoGuardado =
   | { ok: false; motivo: 'conflicto'; rev: number; documento: ProcesoDoc }
   | { ok: false; motivo: 'bloqueada'; version: VersionId }
   | { ok: false; motivo: 'estructura' }
+  | { ok: false; motivo: 'caracteres' }
   | { ok: false; motivo: 'no_existe' }
 
 const esObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 /** Lo que el editor inyecta en cada versión y NO es del documento (§4.3): el número vive en
  *  numero_asis/numero_tobe y el resto se deriva de las solicitudes (§6.2). «Al guardar, lo descarta». */
 const INFO_DE_VERSION = ['numero', 'estado', 'aprobacion', 'historial'] as const
+/** Copia de una versión sin INFO_DE_VERSION. Lo que no es un objeto pasa tal cual. Se aplica a la
+ *  versión que llega Y a la guardada antes de compararlas: un documento guardado con esos campos
+ *  (datos anteriores, el seed) no debe verse «cambiado» en una versión bloqueada. */
+function sinInfo(m: unknown): unknown {
+  if (!esObjeto(m)) return m
+  const copia = { ...m }
+  for (const k of INFO_DE_VERSION) delete copia[k]
+  return copia
+}
+/** En el JSON serializado: un escape de U+0000 o de un surrogate (JSON.stringify solo escapa los que
+ *  van sin pareja) que no sea texto escrito a mano, es decir, no precedido de una barra escapada. jsonb
+ *  rechaza los dos: sin esta guardia el UPDATE lanzaba en vez de responder. */
+const ESCAPE_NO_ADMITIDO = /(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f][0-9a-f]{2})/i
 
-/** El documento exactamente como quedaría guardado, o null si su forma no sirve.
+type Preparado = { ok: true; documento: ProcesoDoc } | { ok: false; motivo: 'estructura' | 'caracteres' }
+/** El documento exactamente como quedaría guardado, o por qué no se puede guardar.
  *  - Pasa por JSON primero: es lo que viaja a PostgREST. Así la guardia de §5.4 compara lo que se
  *    ESCRIBIRÍA y no lo que llegó (`[undefined]` y `[]` dan el mismo JSON canónico, pero se guarda `[null]`).
+ *  - Texto que jsonb no admite (ESCAPE_NO_ADMITIDO) → 'caracteres'.
  *  - `versiones` y `versiones.asis` deben ser objetos: sin ellos, el guardado borraba el As-Is (o
  *    lanzaba un TypeError en vez de responder).
  *  - `versiones.tobe` ausente (undefined) equivale a null y se guarda como null; si está, es un objeto.
- *  - Quita de cada versión número, estado, aprobación e historial. */
-function documentoParaGuardar(entrada: unknown): ProcesoDoc | null {
-  let d: unknown
-  try { d = JSON.parse(JSON.stringify(entrada)) } catch { return null }   // undefined, BigInt, ciclos
-  if (!esObjeto(d) || !esObjeto(d.versiones) || !esObjeto(d.versiones.asis)) return null
+ *  - Quita de cada versión número, estado, aprobación e historial (sinInfo). */
+function documentoParaGuardar(entrada: unknown): Preparado {
+  let json: string | undefined
+  try { json = JSON.stringify(entrada) } catch { return { ok: false, motivo: 'estructura' } }   // BigInt, ciclos
+  if (json === undefined) return { ok: false, motivo: 'estructura' }
+  if (ESCAPE_NO_ADMITIDO.test(json)) return { ok: false, motivo: 'caracteres' }
+  const d: unknown = JSON.parse(json)
+  if (!esObjeto(d) || !esObjeto(d.versiones) || !esObjeto(d.versiones.asis)) return { ok: false, motivo: 'estructura' }
   const versiones = d.versiones
   versiones.tobe ??= null
-  if (versiones.tobe !== null && !esObjeto(versiones.tobe)) return null
-  for (const v of VERSIONES) {
-    const m = versiones[v]
-    if (esObjeto(m)) for (const k of INFO_DE_VERSION) delete m[k]
-  }
-  return d as unknown as ProcesoDoc
+  if (versiones.tobe !== null && !esObjeto(versiones.tobe)) return { ok: false, motivo: 'estructura' }
+  for (const v of VERSIONES) versiones[v] = sinInfo(versiones[v])
+  return { ok: true, documento: d as unknown as ProcesoDoc }
 }
 
 /** §5.3–5.4. El UPDATE condicional (rev = revEsperada) es la barrera de concurrencia; la comparación de
@@ -115,11 +130,19 @@ function documentoParaGuardar(entrada: unknown): ProcesoDoc | null {
  *  sube (registrar, retirar) solo la deja igual o la desbloquea. Así, si entre la lectura y el UPDATE
  *  la versión pasó a bloqueada, el UPDATE ya no encuentra su rev.
  *
+ *  Reintento propio (se perdió la respuesta): el guardado entró si ultimo_guardado es su guardadoId, y
+ *  se responde ok con el rev actual. El reintento puede traer una copia MÁS NUEVA que la que entró (la
+ *  cola de lib/captura/guardado.ts reintenta con lo último y el mismo id): lo guardado sigue siendo lo
+ *  del primer intento, y lo nuevo sale en el siguiente guardado de la cola, con id nuevo y este rev.
+ *  Las funciones SQL que suben el rev ponen ultimo_guardado = null, así que un reintento posterior a
+ *  un envío o a una versión nueva da conflicto y trae el documento vigente.
+ *
  *  Solo escribe documento, rev, ultimo_guardado y updated_by: nunca numero_asis/numero_tobe (tampoco
  *  podría: no hay grant de UPDATE sobre esas columnas para authenticated). */
 export async function guardarProceso(db: DB, userId: string, a: { id: string; documento: ProcesoDoc; revEsperada: number; guardadoId: string }): Promise<ResultadoGuardado> {
-  const documento = documentoParaGuardar(a.documento)
-  if (!documento) return { ok: false, motivo: 'estructura' }
+  const preparado = documentoParaGuardar(a.documento)
+  if (!preparado.ok) return { ok: false, motivo: preparado.motivo }
+  const { documento } = preparado
   const leer = async () => {
     const { data, error } = await db.from('procesos').select('rev, documento, numero_asis, numero_tobe, ultimo_guardado').eq('id', a.id).maybeSingle()
     if (error) throw error
@@ -129,11 +152,13 @@ export async function guardarProceso(db: DB, userId: string, a: { id: string; do
   if (!actual) return { ok: false, motivo: 'no_existe' }
   if (actual.rev === a.revEsperada) {
     if ((actual.numero_tobe === null) !== (documento.versiones.tobe === null)) return { ok: false, motivo: 'estructura' }
-    const e = estados(await solicitudesDe(db, [a.id]), actual.numero_asis, actual.numero_tobe)
+    const e = estados(await solicitudesDe(db, a.id), actual.numero_asis, actual.numero_tobe)
     const guardado = actual.documento as unknown as Partial<ProcesoDoc> | null
     for (const v of VERSIONES) {
       const est = e[v]
-      if (est && bloqueada(est) && !mismoJson(documento.versiones[v], guardado?.versiones?.[v])) return { ok: false, motivo: 'bloqueada', version: v }
+      if (est && bloqueada(est) && !mismoJson(documento.versiones[v], sinInfo(guardado?.versiones?.[v]))) {
+        return { ok: false, motivo: 'bloqueada', version: v }
+      }
     }
     const { data, error } = await db.from('procesos')
       .update({ documento: documento as never, rev: a.revEsperada + 1, ultimo_guardado: a.guardadoId, updated_by: userId })
@@ -143,11 +168,7 @@ export async function guardarProceso(db: DB, userId: string, a: { id: string; do
   }
   const ahora = await leer()
   if (!ahora) return { ok: false, motivo: 'no_existe' }
-  // Reintento de un guardado propio (se perdió la respuesta): entró si ultimo_guardado es el suyo Y el
-  // documento sigue siendo el que escribió. Lo segundo no sobra: crear_version_siguiente escribe
-  // versiones.tobe y sube el rev sin tocar ultimo_guardado, y dar ese rev por bueno haría creer al
-  // editor que su copia (sin To-Be) es la vigente. Si el documento cambió, es conflicto y viaja el actual.
-  if (ahora.ultimo_guardado === a.guardadoId && mismoJson(ahora.documento, documento)) return { ok: true, rev: ahora.rev }
+  if (ahora.ultimo_guardado === a.guardadoId) return { ok: true, rev: ahora.rev }
   return { ok: false, motivo: 'conflicto', rev: ahora.rev, documento: ahora.documento as unknown as ProcesoDoc }
 }
 
@@ -166,18 +187,32 @@ export async function cambiarVinculos(db: DB, id: string, a: { clientId: string;
   if (error) throw error
   if (!data.length) throw new Error('El proceso no existe')
 }
-/** §5.6. Nota: la comprobación de solicitudes y el UPDATE no son atómicos; un envío que entre justo
- *  entre ambos dejaría el prefijo cambiado tras el primer envío (los códigos ya enviados siguen
- *  valiendo: el hash se guarda por persona). Cerrarlo del todo exige hacerlo en SQL. */
-export async function cambiarPrefijo(db: DB, id: string, prefijo: string) {
+
+async function exigirSinEnvios(db: DB, id: string) {
+  const { count, error } = await db.from('aprobacion_solicitudes').select('id', { count: 'exact', head: true }).eq('proceso_id', id)
+  if (error) throw error
+  if (count) throw new Error('El prefijo ya no se puede cambiar: los códigos salieron en un envío')
+}
+export type ResultadoPrefijo = { ok: true; rev: number } | { ok: false; motivo: 'conflicto'; rev: number }
+/** §5.6. El prefijo se cambia hasta el primer envío, y el cambio sube el rev: así un envío y un cambio
+ *  de prefijo no se cruzan. aprobacion_enviar bloquea el proceso y exige su rev, y este UPDATE exige
+ *  el rev esperado: si el envío entró entre la comprobación y el UPDATE, el UPDATE no toca filas y la
+ *  relectura encuentra la solicitud; si el cambio entró antes, el envío con el rev viejo responde 'rev'.
+ *  Formato inválido, proceso inexistente o ya enviado → lanza (mensajes para la interfaz). Otro rev sin
+ *  envíos (p. ej. un autoguardado) → conflicto con el rev actual. El editor vacía antes su cola de
+ *  guardado (`cola.ahoraMismo()`), pasa `cola.rev` y con la respuesta hace `cola.fijarRev(rev)`. */
+export async function cambiarPrefijo(db: DB, id: string, prefijo: string, revEsperada: number): Promise<ResultadoPrefijo> {
   const p = prefijo.trim().toUpperCase()
   if (!/^[A-Z0-9]{2,4}$/.test(p)) throw new Error('El prefijo lleva de 2 a 4 letras o números')
-  const { count, error: e1 } = await db.from('aprobacion_solicitudes').select('id', { count: 'exact', head: true }).eq('proceso_id', id)
-  if (e1) throw e1
-  if (count) throw new Error('El prefijo ya no se puede cambiar: los códigos salieron en un envío')
-  const { data, error } = await db.from('procesos').update({ prefijo: p }).eq('id', id).select('id')
+  await exigirSinEnvios(db, id)
+  const { data, error } = await db.from('procesos').update({ prefijo: p, rev: revEsperada + 1 }).eq('id', id).eq('rev', revEsperada).select('rev')
   if (error) throw error
-  if (!data.length) throw new Error('El proceso no existe')
+  if (data.length === 1) return { ok: true, rev: data[0].rev }
+  const { data: ahora, error: e2 } = await db.from('procesos').select('rev').eq('id', id).maybeSingle()
+  if (e2) throw e2
+  if (!ahora) throw new Error('El proceso no existe')
+  await exigirSinEnvios(db, id)
+  return { ok: false, motivo: 'conflicto', rev: ahora.rev }
 }
 /** Decisión 2026-09-26 (revisión de la 2.1): `aprobacion_solicitudes.proceso_id` es `on delete restrict`:
  *  un proceso que pasó por aprobación se conserva como evidencia. El 23503 se traduce a un mensaje. */

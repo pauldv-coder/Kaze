@@ -9,6 +9,11 @@
 -- compararlo, y lo que no depende del estado de la base se valida antes de tomar el bloqueo.
 -- Los errores de forma (que solo puede provocar un servidor con un bug) devuelven 'invalido' en vez
 -- de romper con una excepción del insert, de un cast, de una FK o de un unique.
+--
+-- Toda función que sube procesos.rev pone también ultimo_guardado = null (§5.3). guardarProceso toma
+-- un guardado como reintento propio solo si ultimo_guardado es su guardadoId; sin esta limpieza, el
+-- reintento de un guardado que entró ANTES de un envío o de una versión nueva respondería ok con el
+-- rev nuevo, y el editor seguiría sin saber que la versión quedó bloqueada o que el documento cambió.
 
 create function kaze.aprobacion_enviar(
   p_proceso uuid, p_version text, p_rev integer, p_con_vobo boolean, p_token text,
@@ -107,7 +112,7 @@ begin
     from jsonb_to_recordset(p_personas) as x(etapa text, orden int, contacto_num int, nombre text, cargo text,
       area text, correo text, codigo text, codigo_hash text);
 
-  update kaze.procesos set rev = rev + 1 where id = p_proceso returning rev into v_rev;
+  update kaze.procesos set rev = rev + 1, ultimo_guardado = null where id = p_proceso returning rev into v_rev;
   return jsonb_build_object('solicitud', v_sol, 'ronda', v_ronda, 'numero', v_num, 'rev', v_rev);
 end $$;
 
@@ -240,7 +245,8 @@ begin
     if jsonb_typeof(p_tobe) is distinct from 'object' or v_versiones is distinct from 'object' then
       return jsonb_build_object('error', 'documento');
     end if;
-    update kaze.procesos set numero_tobe = 1, documento = jsonb_set(documento, '{versiones,tobe}', p_tobe), rev = rev + 1
+    update kaze.procesos set numero_tobe = 1, documento = jsonb_set(documento, '{versiones,tobe}', p_tobe), rev = rev + 1,
+        ultimo_guardado = null
       where id = p_proceso returning rev into v_rev;
     return jsonb_build_object('numero', 1, 'rev', v_rev);
   end if;
@@ -259,10 +265,12 @@ begin
   update kaze.aprobacion_solicitudes set estado = 'retirada', cerrada_at = now()
     where proceso_id = p_proceso and version = p_version and estado = 'revision';
   if p_version = 'asis' then
-    update kaze.procesos set numero_asis = numero_asis + 1, rev = rev + 1 where id = p_proceso returning rev, numero_asis into v_rev, v_asis;
+    update kaze.procesos set numero_asis = numero_asis + 1, rev = rev + 1, ultimo_guardado = null
+      where id = p_proceso returning rev, numero_asis into v_rev, v_asis;
     return jsonb_build_object('numero', v_asis, 'rev', v_rev);
   end if;
-  update kaze.procesos set numero_tobe = numero_tobe + 1, rev = rev + 1 where id = p_proceso returning rev, numero_tobe into v_rev, v_tobe;
+  update kaze.procesos set numero_tobe = numero_tobe + 1, rev = rev + 1, ultimo_guardado = null
+    where id = p_proceso returning rev, numero_tobe into v_rev, v_tobe;
   return jsonb_build_object('numero', v_tobe, 'rev', v_rev);
 end $$;
 
