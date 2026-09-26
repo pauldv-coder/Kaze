@@ -359,7 +359,7 @@ create table kaze.a3_pasos (
   project_id      uuid not null references kaze.projects(id) on delete cascade,
   paso            smallint not null check (paso between 1 and 7),
   estado          text not null default 'todo' check (estado in ('todo','wip','done')),
-  rev             integer not null default 0,
+  rev             integer not null default 0 check (rev >= 0),
   ultimo_guardado uuid,
   updated_at      timestamptz not null default now(),
   updated_by      uuid references kaze.profiles(id) on delete set null,
@@ -381,7 +381,7 @@ create table kaze.actividades (
 create table kaze.cambios_plan (                 -- solo inserción (§3.4)
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
-  actividad_id  uuid references kaze.actividades(id) on delete set null,
+  actividad_id  uuid references kaze.actividades(id),   -- no action: no se borra una actividad con cambios (spec §3.3)
   fin_anterior  date not null,
   fin_nuevo     date not null,
   motivo        text not null check (length(trim(motivo)) > 0),
@@ -412,6 +412,7 @@ create table kaze.compromisos (
 
 create index on kaze.actividades (action_id);
 create index on kaze.cambios_plan (action_id);
+create index on kaze.cambios_plan (actividad_id);
 create index on kaze.reuniones (project_id);
 create index on kaze.compromisos (reunion_id);
 
@@ -437,15 +438,19 @@ begin
 end $$;
 
 create policy "miembros_select" on kaze.cambios_plan for select to authenticated using (kaze.es_miembro());
-create policy "miembros_insert" on kaze.cambios_plan for insert to authenticated with check (kaze.es_miembro());
+-- Nadie registra un cambio a nombre de otro: plan_cambiar_cierre ya pone autor_id = auth.uid().
+create policy "miembros_insert" on kaze.cambios_plan for insert to authenticated
+  with check (kaze.es_miembro() and autor_id = auth.uid());
 
--- GRANTs explícitos. Los alter default privileges de 20260920000002 ya dan select/insert/update/delete
--- a authenticated en tablas nuevas: por eso cambios_plan necesita el revoke.
+-- GRANTs explícitos partiendo de cero, como la migración de Captura: los alter default privileges de
+-- 20260920000002 dan permisos a authenticated en tablas nuevas y el proyecto compartido expone tablas
+-- nuevas solo. cambios_plan queda en select/insert (solo inserción).
+revoke all on kaze.a3_pasos, kaze.actividades, kaze.cambios_plan, kaze.reuniones, kaze.compromisos from anon, public, authenticated;
 grant select, insert, update, delete on kaze.a3_pasos, kaze.actividades, kaze.reuniones, kaze.compromisos to authenticated;
 grant select, insert on kaze.cambios_plan to authenticated;
-revoke update, delete on kaze.cambios_plan from authenticated;
 grant all on kaze.a3_pasos, kaze.actividades, kaze.cambios_plan, kaze.reuniones, kaze.compromisos to service_role;
 -- La sincronización del paso 5 corre como el usuario (security invoker) y toma nextval.
+revoke all on sequence kaze.actions_code_seq from anon, public;
 grant usage, select on sequence kaze.actions_code_seq to authenticated, service_role;
 
 -- Relleno: marca done los pasos 1…avance_pasos de cada proyecto SIN filas en a3_pasos (§3.5).
@@ -465,7 +470,8 @@ as $$
   select count(*)::int from ins
 $$;
 
-revoke execute on function kaze.a3_rellenar_desde_avance() from public, authenticated;
+-- Explícito: el alter default privileges por esquema NO quita el EXECUTE global de PUBLIC.
+revoke execute on function kaze.a3_rellenar_desde_avance() from public, anon, authenticated;
 grant execute on function kaze.a3_rellenar_desde_avance() to service_role;
 
 select kaze.a3_rellenar_desde_avance();
@@ -529,7 +535,29 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Files:**
 - Create: `supabase/migrations/20260926000002_kaze_editor_a3_funciones.sql`
 - Create: `tests/data/a3-funciones.test.ts`
+- Modify: `tests/data/_a3.ts` (vuelven `guardar()` y `marcar()`: la Tarea 0.1 los quitó porque sus
+  funciones SQL aún no existían y `tsc` fallaba)
 - Regenerate: `lib/database.types.ts`
+
+- [ ] **Step 0: Helpers** — añadir a `tests/data/_a3.ts` (y el `import type { Database, Json }`),
+sustituyendo el comentario que dejó la 0.1:
+
+```ts
+export function guardar(db: DB, projectId: string, paso: number, contenido: Json, rev: number,
+  guardadoId: string = crypto.randomUUID(), tieneContenido = true) {
+  return db.rpc('a3_guardar_paso', {
+    p_project_id: projectId, p_paso: paso, p_contenido: contenido,
+    p_rev_esperado: rev, p_guardado_id: guardadoId, p_tiene_contenido: tieneContenido,
+  })
+}
+
+export function marcar(db: DB, projectId: string, paso: number, completo: boolean) {
+  return db.rpc('a3_marcar_paso', { p_project_id: projectId, p_paso: paso, p_completo: completo })
+}
+```
+
+(Vitest no comprueba tipos: con los helpers ya puestos, el Step 2 falla por «función no encontrada»,
+que es lo que se busca; `tsc` queda en verde tras el `db:types` del Step 4.)
 
 - [ ] **Step 1: Test que falla** — crear `tests/data/a3-funciones.test.ts`:
 
@@ -782,9 +810,9 @@ begin
   return jsonb_build_object('estado', v_estado, 'avance_pasos', v_avance);
 end $$;
 
-revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) from public;
-revoke execute on function kaze.a3_tocar_paso(uuid, smallint) from public;
-revoke execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) from public;
+revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) from public, anon;
+revoke execute on function kaze.a3_tocar_paso(uuid, smallint) from public, anon;
+revoke execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) from public, anon;
 grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) to authenticated, service_role;
 grant execute on function kaze.a3_tocar_paso(uuid, smallint) to authenticated, service_role;
 grant execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) to authenticated, service_role;
@@ -1264,7 +1292,7 @@ begin
   return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado);
 end $$;
 
-revoke execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) from public;
+revoke execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) from public, anon;
 grant execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) to authenticated, service_role;
 ```
 
@@ -4110,6 +4138,18 @@ describe('actividades', () => {
   })
 })
 
+describe('borrarActividad con cambios registrados', () => {
+  it('no se borra, con un mensaje claro', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const a = await conAccion(p.id)
+      const t = await crearActividad(carmen, a)
+      await admin.from('cambios_plan').insert({ action_id: a, actividad_id: t.id, fin_anterior: '2026-06-10', fin_nuevo: '2026-06-12', motivo: 'M', autorizo: 'A' })
+      await expect(borrarActividad(carmen, t.id)).rejects.toThrow('Esta actividad tiene cambios de fecha registrados: no se puede borrar.')
+    } finally { await p.borrar() }
+  })
+})
+
 describe('cambiarCierre', () => {
   it('pasa por plan_cambiar_cierre y valida la fecha', async () => {
     const p = await proyectoDePrueba()
@@ -4195,7 +4235,11 @@ export async function actualizarActividad(db: DB, id: string, c: CambioActividad
   if (error) throw error
 }
 
+/** Una actividad con cambios de cierre registrados no se borra (la FK lo impide; spec §3.3). */
 export async function borrarActividad(db: DB, id: string): Promise<void> {
+  const { count, error: e1 } = await db.from('cambios_plan').select('*', { count: 'exact', head: true }).eq('actividad_id', id)
+  if (e1) throw e1
+  if ((count ?? 0) > 0) throw new ErrorA3('Esta actividad tiene cambios de fecha registrados: no se puede borrar.')
   const { error } = await db.from('actividades').delete().eq('id', id)
   if (error) throw error
 }
@@ -7995,6 +8039,9 @@ del plan (`git log --oneline` desde el primer `feat(editor-a3)`). Atender lo cr�
   Las funciones son `security invoker` y se llaman con `.rpc()` desde el cliente de sesión.
 - **Semilla del Editor A3:** `scripts/a3-semilla.ts` (idempotente; no toca un A3 con contenido). En
   producción se usa `scripts/seed-a3.ts --confirmar`, nunca `scripts/seed.ts`.
+- **`alter default privileges in schema kaze revoke execute on functions from public` NO hace nada**
+  (un default por esquema solo añade a los globales, no los quita): toda función nueva de `kaze` necesita
+  su `revoke execute … from public, anon` explícito, o queda ejecutable por cualquiera con USAGE.
 ```
 
 - [ ] **Step 4: `START-HERE.md`** — sección «Plan en ejecución: Editor A3»: todas las fases ✅ salvo el

@@ -176,7 +176,7 @@ create table kaze.a3_pasos (
   project_id      uuid not null references kaze.projects(id) on delete cascade,
   paso            smallint not null check (paso between 1 and 7),
   estado          text not null default 'todo' check (estado in ('todo','wip','done')),
-  rev             integer not null default 0,
+  rev             integer not null default 0 check (rev >= 0),
   ultimo_guardado uuid,                          -- id del último guardado aceptado (§4.2)
   updated_at      timestamptz not null default now(),
   updated_by      uuid references kaze.profiles(id) on delete set null,
@@ -198,7 +198,7 @@ create table kaze.actividades (
 create table kaze.cambios_plan (                 -- solo inserción
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
-  actividad_id  uuid references kaze.actividades(id) on delete set null,
+  actividad_id  uuid references kaze.actividades(id),   -- no action: ver nota abajo
   fin_anterior  date not null,
   fin_nuevo     date not null,
   motivo        text not null check (length(trim(motivo)) > 0),
@@ -229,7 +229,15 @@ create table kaze.compromisos (
 ```
 
 Más índices por las FK de lectura (`actividades(action_id)`, `cambios_plan(action_id)`,
-`reuniones(project_id)`, `compromisos(reunion_id)`).
+`cambios_plan(actividad_id)`, `reuniones(project_id)`, `compromisos(reunion_id)`).
+
+- **El registro de cambios no pierde su sentido.** Con `on delete set null`, borrar una actividad dejaría
+  sus cambios con `actividad_id` nulo, y se leerían como cambios del cierre de la acción. Por eso
+  `actividad_id` usa la acción por defecto (`no action`, comprobada al final de la sentencia): **no se
+  puede borrar una actividad con cambios registrados** (la capa de datos lo avisa con un mensaje), pero
+  borrar la acción o el proyecto sigue funcionando, porque la misma cascada se lleva sus cambios.
+  `action_id` sigue en `cascade`: el único camino del editor que borra acciones (la sincronización del
+  paso 5, §4.3) ya se niega si tienen cambios.
 
 - En `a3_pasos`, **fila ausente = `todo` con `rev` 0**. Las funciones hacen `insert … on conflict`.
 - Reuniones, compromisos y cambios van en tablas y no en el `jsonb` porque varias personas **añaden
@@ -240,9 +248,15 @@ Más índices por las FK de lectura (`actividades(action_id)`, `cambios_plan(act
 - Las 5 tablas nuevas: las mismas cuatro policies `miembros_*` con `kaze.es_miembro()` que crea el
   bucle de `20260920000002_kaze_rls.sql` (ese bucle solo cubrió las tablas que existían; aquí se crean
   explícitamente).
-- `cambios_plan`: solo policies de `select` e `insert`, y `revoke update, delete … from authenticated`.
-- GRANTs explícitos (los `alter default privileges` ya dan `select/insert/update/delete` a
-  `authenticated`, pero el patrón del repo es no depender de eso en silencio: se escriben y se prueban).
+- `cambios_plan`: solo policies de `select` e `insert`, y el `insert` exige además
+  `autor_id = auth.uid()` (nadie registra un cambio a nombre de otro; `plan_cambiar_cierre` ya lo
+  pone así). Permisos: `revoke all` y luego solo `select, insert` para `authenticated`.
+- GRANTs explícitos **partiendo de cero**, como la migración de Captura: `revoke all … from anon,
+  public` en las tablas nuevas y la secuencia, y luego los `grant` (los `alter default privileges` dan
+  permisos a `authenticated` en tablas nuevas y el proyecto compartido expone tablas nuevas solo; el
+  patrón es no depender de eso en silencio: se escriben y se prueban, también por el lado positivo).
+- Toda función nueva hace `revoke execute … from public, anon` explícito: el `alter default privileges
+  … revoke execute on functions from public` por esquema **no** quita el permiso global de Postgres.
 - `grant usage on sequence kaze.actions_code_seq to authenticated` (la sincronización corre como el
   usuario, §4.7).
 - `anon` no recibe nada; `service_role` todo.
