@@ -141,10 +141,11 @@ type A3Content = {
 - Textos cortos (etiquetas, nombres, ids, títulos): ≤ 200 caracteres. Textos largos (descripción,
   objetivo, dolor, hallazgos, conclusión, notas): ≤ 4000.
 
-### 3.3 Cambios de esquema (una sola migración)
+### 3.3 Cambios de esquema
 
-Nombre timestamped al nivel superior de `supabase/migrations/`, con el timestamp del momento en que se
-crea (§11).
+Dos archivos timestamped al nivel superior de `supabase/migrations/`, con el timestamp del momento en que
+se crean (§11): uno con tablas, columnas, secuencia, RLS, permisos y relleno; otro con las funciones de
+§4 (como hizo Captura), para poder iterarlas con `create or replace`.
 
 **`kaze.actions`** gana tres columnas:
 
@@ -260,6 +261,12 @@ from kaze.projects p cross join generate_series(1, 7) as g(n)
 where g.n <= p.avance_pasos;
 ```
 
+Va dentro de una función, `kaze.a3_rellenar_desde_avance()` (solo `service_role`), que solo rellena los
+proyectos **sin ninguna fila** en `a3_pasos` (idempotente). La migración la llama una vez (eso cubre
+producción), y **`scripts/seed.ts` la llama tras insertar los proyectos**: en local, `db reset` aplica la
+migración con la tabla de proyectos vacía, así que sin esa llamada el seed dejaría `avance_pasos` sin
+pasos que lo respalden.
+
 La lista de `/proyectos` no cambia en producción. Precio aceptado: A3-012 abre con los 7 pasos
 «completos» pero vacíos, que es lo que la lista ya afirma hoy.
 
@@ -365,7 +372,8 @@ Cambia `actions.vence` (si `p_actividad_id` es nulo) o `actividades.fin`. En una
 
 1. Bloquea la fila y lee la fecha anterior.
 2. Si la anterior es nula o igual a `p_fin` → actualiza sin registro (**poner la primera fecha nunca
-   cuenta como cambio**).
+   cuenta como cambio**). Con el paso 6 `done`, **vaciar** una fecha que ya existía devuelve
+   `fecha_requerida` sin cambiar nada (la línea base no se borra).
 3. Si el **paso 6 del proyecto está `done`** (el plan completo es la línea base):
    - sin `p_motivo` o sin `p_autorizo` (vacíos tras `trim`) → devuelve `falta_motivo` sin cambiar nada;
    - con ambos → actualiza e inserta en `cambios_plan` con `autor_id = auth.uid()`.
@@ -597,8 +605,11 @@ Con la serie de mediciones ordenada por `fecha`, `id`; referencia = `base`, o la
 - **Idempotente y no pisa trabajo real:** si `a3_content` de A3-014 no es `{}`, no hace nada.
 - Construye su propio cliente con `db: { schema: 'kaze' }` (los scripts no lo heredan de
   `lib/supabase/`).
-- **Fechas:** las del prototipo se desplazan para que su «hoy» (2026-06-16) caiga en el día en que corre
-  el script, así el semáforo y el plan se ven como en el prototipo.
+- **Fechas:** las del prototipo se desplazan **+4 días**, para que su «hoy» (2026-06-16) caiga en el
+  «hoy» congelado del seed (`HOY = '2026-06-20'`, `scripts/seed.ts`), al que ya están anclados las
+  mediciones y los vencimientos de A3-014 en local y en producción. (Anclarlas al día en que corre el
+  script dejaría, p. ej., el inicio de C1 después del `vence` de AC-41.) El semáforo sí usa el día real,
+  así que en la demo las acciones no iniciadas aparecen atrasadas: es coherente con los datos.
 - **Contenido:**
   - pasos 1–5 con los datos del prototipo;
   - el objetivo del paso 3 **reescrito para cuadrar con los KPIs de la tabla** y sin fecha dentro del
