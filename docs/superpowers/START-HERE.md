@@ -23,7 +23,7 @@
 | Fase | Tareas | Estado |
 |---|---|---|
 | F0 Preparación | 0.1–0.3 | ✅ `f334328` + `7770156` + esta tarea |
-| F1 Lógica pura | 1.1–1.11 | ⬜ |
+| F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`8e884bb` |
 | F2 Datos y seguridad | 2.1–2.7 | ⬜ |
 | F3 Lista | 3.1–3.2 | ⬜ |
 | F4 Editor | 4.1–4.13 | ⬜ |
