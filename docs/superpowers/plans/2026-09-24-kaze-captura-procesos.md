@@ -2757,7 +2757,9 @@ export const MAX_ARCHIVO = 25 * 1024 * 1024
 export async function urlSubida(db: SupabaseClient, procesoId: string, nombre: string) {
   if (!UUID.test(procesoId) || !nombre || nombre.length > 200) throw new Error('Datos inválidos')
   const m = /\.([A-Za-z0-9]{1,10})$/.exec(nombre)
-  const path = `procesos/${procesoId}/${randomUUID()}/${nombreArchivo(nombre.replace(/\.[^.]*$/, ''))}${m ? '.' + m[1].toLowerCase() : ''}`
+  // El uuid evita colisiones entre nombres parecidos; nombreArchivo no acota longitud: se corta aquí.
+  const base = nombreArchivo(nombre.replace(/\.[^.]*$/, '')).slice(0, 100).replace(/-$/, '') || 'archivo'
+  const path = `procesos/${procesoId}/${randomUUID()}/${base}${m ? '.' + m[1].toLowerCase() : ''}`
   const { data, error } = await db.storage.from(BUCKET).createSignedUploadUrl(path)
   if (error) throw error
   return { path, signedUrl: data.signedUrl }
