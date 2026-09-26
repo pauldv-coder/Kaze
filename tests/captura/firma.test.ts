@@ -1,0 +1,108 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { hashCodigo, hashIp, nuevoToken, TOKEN_RE } from '@/lib/aprobar/hash'
+import { firmarAcceso, leerAcceso, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
+
+const S = 'secreto-de-prueba-de-32-bytes-o-mas!!'
+const SOL = '11111111-1111-4111-8111-111111111111', PER = '22222222-2222-4222-8222-222222222222'
+const OTRO = '33333333-3333-4333-8333-333333333333'
+
+describe('hash', () => {
+  it('el hash del código no depende de mayúsculas ni guiones', () => {
+    expect(hashCodigo('cbm-01-p3gm')).toBe(hashCodigo('CBM01P3GM'))
+    expect(hashCodigo('CBM-01-P3GM')).toMatch(/^[0-9a-f]{64}$/)
+  })
+  it('hashIp depende de la sal', () => { expect(hashIp('1.2.3.4', S)).not.toBe(hashIp('1.2.3.4', S + 'x')) })
+  it('hashIp no contiene la IP en claro', () => {
+    expect(hashIp('1.2.3.4', S)).not.toContain('1.2.3.4')
+    expect(hashIp('190.10.20.30', S)).not.toContain('190.10.20.30')
+  })
+  it('token de 192 bits en base64url', () => {
+    const t = nuevoToken(); expect(t).toMatch(TOKEN_RE); expect(nuevoToken()).not.toBe(t)
+  })
+  it('nuevoToken: 1000 llamadas, 32 caracteres base64url, todas distintas', () => {
+    const tokens = Array.from({ length: 1000 }, () => nuevoToken())
+    expect(tokens.every(t => TOKEN_RE.test(t) && t.length === 32)).toBe(true)
+    expect(new Set(tokens).size).toBe(1000)
+  })
+})
+
+describe('firma de acceso', () => {
+  it('ida y vuelta', () => {
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(leerAcceso(S, v, 1000 + 60_000)).toEqual({ solicitud: SOL, persona: PER })
+  })
+  it('rechaza alterada, vencida, otra clave y basura', () => {
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(leerAcceso(S, v.replace(PER, SOL), 2000)).toBeNull()
+    expect(leerAcceso(S, v, 1000 + 8 * 3600_000 + 1)).toBeNull()
+    expect(leerAcceso(S + 'x', v, 2000)).toBeNull()
+    expect(leerAcceso(S, 'a.b.c', 2000)).toBeNull()
+    expect(leerAcceso(S, undefined, 2000)).toBeNull()
+  })
+  it('firmarAcceso es determinista para las mismas entradas y el mismo "ahora"', () => {
+    const v1 = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    const v2 = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(v1).toBe(v2)
+  })
+  it('en el instante exacto de vencimiento todavía vale (Number(vence) < ahora)', () => {
+    const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+    expect(leerAcceso(S, v, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, v, 1000 + DURACION_ACCESO_MS + 1)).toBeNull()
+  })
+
+  describe('leerAcceso: formato inválido', () => {
+    it('firma de longitud distinta a la esperada', () => {
+      const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+      const partes = v.split('.')
+      const truncado = [...partes.slice(0, 3), partes[3].slice(0, -4)].join('.')
+      expect(leerAcceso(S, truncado, 2000)).toBeNull()
+    })
+    it('vence no numérico', () => {
+      expect(leerAcceso(S, `${SOL}.${PER}.abc.firmaquesea`, 2000)).toBeNull()
+    })
+    it('vence negativo', () => {
+      expect(leerAcceso(S, `${SOL}.${PER}.-1000.firmaquesea`, 2000)).toBeNull()
+    })
+    it('UUID en mayúsculas se rechaza: la regex solo acepta minúsculas ' +
+      '(crypto.randomUUID() y Postgres siempre devuelven minúsculas; es intencional, no un bug)', () => {
+      // SOL/PER son solo dígitos (sin a-f), así que toUpperCase() no los cambiaría: se usa un
+      // UUID con letras hex para que la prueba de mayúsculas sea real.
+      const conLetras = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      const vMayus = firmarAcceso(S, { solicitud: conLetras.toUpperCase(), persona: PER }, 1000)
+      expect(leerAcceso(S, vMayus, 2000)).toBeNull()
+      // Y en minúsculas sí funciona (confirma que el rechazo es por el case, no por otra cosa).
+      const vMinus = firmarAcceso(S, { solicitud: conLetras, persona: PER }, 1000)
+      expect(leerAcceso(S, vMinus, 2000)).toEqual({ solicitud: conLetras, persona: PER })
+    })
+    it('valor con 5 partes', () => {
+      const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+      expect(leerAcceso(S, `${v}.extra`, 2000)).toBeNull()
+    })
+    it('valor con espacios', () => {
+      const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+      expect(leerAcceso(S, v.replace(SOL, SOL + ' '), 2000)).toBeNull()
+      expect(leerAcceso(S, ' ' + v, 2000)).toBeNull()
+    })
+    it('valor vacío', () => {
+      expect(leerAcceso(S, '', 2000)).toBeNull()
+    })
+    it('firmado con otro "persona" pero con el mac del original', () => {
+      const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+      const [solicitud, , vence, firma] = v.split('.')
+      const tampered = [solicitud, OTRO, vence, firma].join('.')
+      expect(leerAcceso(S, tampered, 2000)).toBeNull()
+    })
+  })
+})
+
+describe('fronteras de import (§6.5: firma.ts es lógica pura, sin depender de captura)', () => {
+  const leer = (rel: string) => readFileSync(path.resolve(__dirname, rel), 'utf8')
+  it('firma.ts no importa nada de lib/captura', () => {
+    expect(leer('../../lib/aprobar/firma.ts')).not.toMatch(/from ['"]@\/lib\/captura/)
+  })
+  it('hash.ts importa normalizarCodigo de @/lib/captura/aprobacion', () => {
+    expect(leer('../../lib/aprobar/hash.ts')).toMatch(/import\s*\{\s*normalizarCodigo\s*\}\s*from\s*['"]@\/lib\/captura\/aprobacion['"]/)
+  })
+})
