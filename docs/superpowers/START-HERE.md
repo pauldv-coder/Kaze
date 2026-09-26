@@ -35,7 +35,7 @@
 `npm run e2e` (Playwright) necesita el stack local levantado y seedeado (`npx supabase status`), y
 `.env.local` con `KAZE_URL` y `KAZE_APROBAR_SECRETO`.
 
-## En brainstorming: Editor A3 (otra línea de trabajo, en paralelo a Captura)
+## Plan escrito: Editor A3 (otra línea de trabajo, en paralelo a Captura)
 
 **Hay dos líneas de trabajo vivas sobre el mismo `main`:** Captura de procesos (sección de arriba,
 con su propia sesión y su propio prompt más abajo) y el **Editor A3** (esta sección). Usa el prompt
@@ -45,11 +45,32 @@ El Editor A3 es la pantalla que se abre al hacer clic en un proyecto de `/proyec
 `a3_content`. **No existe todavía**: hoy la app en producción es solo la portada (lista + `/admin`).
 El usuario lo priorizó el 2026-09-25.
 
-**Estado (2026-09-26):** diseño **aprobado** en sus 4 secciones y **spec escrito**:
-**`docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md`**. Pendiente: que el usuario revise el
-spec escrito y, con su visto bueno, `superpowers:writing-plans` (plan en
-`docs/superpowers/plans/2026-09-26-kaze-editor-a3.md`). Las notas del brainstorming
-(`2026-09-25-kaze-editor-a3-brainstorming.md`) quedan como histórico; **manda el spec**.
+**Estado (2026-09-26):** spec **aprobado** y **plan escrito**, **pendiente de la revisión del usuario**
+antes de ejecutar nada.
+
+- **Spec:** `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md` (manda sobre las notas del
+  brainstorming, que quedan como histórico).
+- **Plan:** `docs/superpowers/plans/2026-09-26-kaze-editor-a3.md` — 53 tareas en 10 fases, con código,
+  pruebas y commit por tarea. **Metodología:** `superpowers:subagent-driven-development`, subagentes
+  **siempre en primer plano**.
+
+| Fase | Tareas | Estado |
+|---|---|---|
+| F0 Base de datos | 0.1–0.5 | ⬜ |
+| F1 Lógica pura | 1.1–1.13 | ⬜ |
+| F2 Datos | 2.1–2.7 | ⬜ |
+| F3 Esqueleto | 3.1–3.4 | ⬜ |
+| F4 Pasos 1–3 (primer punto usable) | 4.1–4.4 | ⬜ |
+| F5 Paso 4 | 5.1–5.6 | ⬜ |
+| F6 Paso 5 | 6.1–6.2 | ⬜ |
+| F7 Paso 6 | 7.1–7.3 | ⬜ |
+| F8 Paso 7 | 8.1–8.3 | ⬜ |
+| F9 Cierre (semilla, E2E, enlaces, despliegue con el usuario) | 9.1–9.6 | ⬜ |
+
+Ojo al ejecutar: `npm run db:reset` recrea la base local **de las dos sesiones**; las filas de
+`/proyectos` solo se vuelven enlaces en la 9.4 (para que un push de Captura no publique un editor a
+medias); migraciones `20260926…` con timestamp posterior a las de Captura (`20260924…`): el `db push` a
+producción va coordinado (Tarea 9.6).
 
 Correcciones importantes respecto a las notas viejas: lo que pasa al plan es la **contramedida** (no la
 propuesta), el paso 6 tiene actividades y control de cambios, el paso 7 son reuniones con compromisos,
@@ -67,11 +88,11 @@ AGENTS.md y docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md (el spec 
 y verifica git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 ALCANCE DE ESTA SESIÓN: el Editor A3 (la pantalla que se abre al hacer clic en un proyecto
-de /proyectos y que llena a3_content). El diseño está aprobado y el spec escrito. Si en
-START-HERE sigue "pendiente de revisión del spec", pregúntame si lo apruebo; con mi visto
-bueno, usa superpowers:writing-plans para escribir el plan en
-docs/superpowers/plans/2026-09-26-kaze-editor-a3.md (fases F0-F9 del spec §10). Si el plan
-ya existe, ejecútalo con superpowers:subagent-driven-development desde la primera tarea ⬜.
+de /proyectos y que llena a3_content). Spec aprobado y plan escrito en
+docs/superpowers/plans/2026-09-26-kaze-editor-a3.md. Si en START-HERE sigue "pendiente de
+la revisión del usuario", pregúntame si apruebo el plan antes de tocar código. Con mi visto
+bueno, ejecútalo con superpowers:subagent-driven-development desde la primera tarea ⬜ de su
+§3 (y actualiza esa tabla y la de START-HERE al cerrar cada fase).
 
 El prototipo (solo referencia visual) está en
 reference/prototype/Cota - Editor A3 v2.dc.html; léelo con grep (en el panel del navegador

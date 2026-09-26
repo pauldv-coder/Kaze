@@ -5,19 +5,6 @@
 
 **Goal:** Construir el Editor A3 de Kaze —la pantalla que se abre al hacer clic en un proyecto de
 `/proyectos`— con los 7 pasos editables, sus diagramas, autoguardado con control de concurrencia y la
-> **⚠️ BORRADOR SIN TERMINAR (2026-09-26, sesión cortada por límite de uso).** Escrito completo (F0–F9 +
-> autorrevisión), pero la autorrevisión de la parte F7–F9 quedó a medias. **Antes de ejecutar**, aplicar:
-> 1. **F7:** mover `control-cambios.tsx` (hoy en la Tarea 7.3) a la 7.1 y pintar `<ControlCambios cambios={cambios} />`
->    en `paso-plan.tsx` desde la 7.1; quitar el estado `zoom` de la 7.1 y declararlo en la 7.2 (Gantt);
->    borrar la Tarea 7.3 y renumerar la 7.4 → 7.3 (tabla §3: F7 = 7.1–7.3; autorrevisión: idem).
->    Quitar la nota «si el linter protesta por variables sin uso…» de la 7.1.
-> 2. **8.2:** en `reuniones.tsx` usar `<Casilla etiqueta="Hecho" …/>` y borrar el párrafo sobre `etiqueta=""`.
-> 3. **9.2:** localizar la fila con
->    `page.getByText('A3-014', { exact: true }).locator('xpath=ancestor::*[contains(normalize-space(.), "/7")][1]')`
->    (el `locator('div', …).last()` se rompe cuando la 9.4 convierte las filas en enlaces).
-> 4. **E2E:** `{ exact: true }` en todos los `getByLabel` (`'Objetivo'` también casa con «Fecha objetivo»;
->    igual `'Métrica'`, `'Hallazgos'`, `'Tema'`, `'Título de C5'`).
-
 sincronización del paso 5 con el plan.
 
 **Architecture:** Una ruta por paso (`/proyectos/[code]/[paso]`) bajo un layout común con cabecera y
@@ -146,7 +133,7 @@ e2e/editor-a3.spec.ts            E2E
 | F4 Pasos 1–3 (primer punto usable) | 4.1–4.4 | ⬜ |
 | F5 Paso 4 | 5.1–5.6 | ⬜ |
 | F6 Paso 5 | 6.1–6.2 | ⬜ |
-| F7 Paso 6 | 7.1–7.4 | ⬜ |
+| F7 Paso 6 | 7.1–7.3 | ⬜ |
 | F8 Paso 7 | 8.1–8.3 | ⬜ |
 | F9 Cierre | 9.1–9.6 | ⬜ |
 
@@ -1314,7 +1301,7 @@ Run: `npx tsc --noEmit`
 Expected: sin errores.
 
 - [ ] **Step 2: Estado** — en §3 de este plan, F0 → `✅ <hash corto del último commit>`. En
-`START-HERE.md`, sección «En brainstorming: Editor A3» (renombrarla a «Plan en ejecución: Editor A3» si
+`START-HERE.md`, sección «Plan escrito: Editor A3» (renombrarla a «Plan en ejecución: Editor A3» si
 aún no lo está): «F0 cerrada (`<hash>`); siguiente: Task 1.1».
 
 - [ ] **Step 3: Commit**
@@ -5746,11 +5733,11 @@ test.describe('Editor A3 · pasos 1–3', () => {
     const marca = `Métrica E2E ${Date.now()}`
     await page.goto('/proyectos/A3-014/2')
     await page.getByRole('button', { name: /Agregar métrica/ }).click()
-    const campo = page.getByLabel('Métrica').last()
+    const campo = page.getByLabel('Métrica', { exact: true }).last()
     await campo.fill(marca)
     await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
     await page.reload()
-    await expect(page.getByLabel('Métrica').last()).toHaveValue(marca)
+    await expect(page.getByLabel('Métrica', { exact: true }).last()).toHaveValue(marca)
     // Limpieza: quitar la métrica creada.
     await page.getByRole('button', { name: /Quitar métrica/ }).last().click()
     await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
@@ -6374,10 +6361,10 @@ test.describe('Editor A3 · paso 4', () => {
     await page.getByRole('button', { name: /Añadir herramienta/ }).click()
     await page.getByPlaceholder('Buscar herramienta…').fill('kanban')
     await page.getByRole('dialog', { name: 'Añadir herramienta' }).getByRole('button', { name: /Kanban/ }).click()
-    await page.getByLabel('Hallazgos').last().fill(texto)
+    await page.getByLabel('Hallazgos', { exact: true }).last().fill(texto)
     await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
     await page.reload()
-    await expect(page.getByLabel('Hallazgos').last()).toHaveValue(texto)
+    await expect(page.getByLabel('Hallazgos', { exact: true }).last()).toHaveValue(texto)
     // Limpieza
     page.once('dialog', d => void d.accept())
     await page.getByRole('button', { name: 'Quitar Kanban' }).last().click()
@@ -6842,19 +6829,67 @@ export function AccionPlan({ accion: a, perfiles, hoy, filas, onCambio, pedirCie
 }
 ```
 
-- [ ] **Step 3:** `paso-plan.tsx` (orquesta el cambio de cierre, §4.5):
+- [ ] **Step 3:** `control-cambios.tsx` (tabla del registro; se pinta desde esta misma tarea porque aquí
+se registran los cambios):
+
+```tsx
+import { etiquetaDia } from '@/lib/a3/plan'
+import type { CambioA3 } from '@/lib/data/a3/lectura'
+
+const larga = (f: string) => (f ? `${etiquetaDia(f)} ${f.slice(0, 4)}` : '—')
+const registro = (iso: string) => larga(new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }))
+
+export function ControlCambios({ cambios }: { cambios: CambioA3[] }) {
+  return (
+    <div className="rounded-lg border border-borde bg-white p-4">
+      <div className="mb-1 flex items-center gap-2">
+        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-apagado">Control de cambios</span>
+        <span className="rounded bg-panel px-1.5 text-[10.5px] font-bold text-tinta">{cambios.length}</span>
+      </div>
+      <p className="mb-3 text-[12px] text-apagado">Registro de modificaciones a las fechas de cierre del plan, con su justificación y autorización.</p>
+      {cambios.length === 0 ? (
+        <p className="text-[12.5px] text-apagado">Sin cambios registrados.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-[12px]">
+            <thead>
+              <tr className="text-left text-[10.5px] uppercase tracking-wider text-apagado">
+                {['Tarea', 'Cambio de cierre', 'Motivo', 'Autorizó', 'Registro'].map(h => <th key={h} className="pb-1 pr-3 font-semibold">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {cambios.map(c => (
+                <tr key={c.id} className="border-t border-panel align-top">
+                  <td className="py-1.5 pr-3"><span className="font-display font-bold">{c.contramedida}</span> {c.actividad ?? c.accion}</td>
+                  <td className="py-1.5 pr-3 tabular-nums">{larga(c.finAnterior)} → {larga(c.finNuevo)}</td>
+                  <td className="py-1.5 pr-3">{c.motivo}</td>
+                  <td className="py-1.5 pr-3">{c.autorizo}</td>
+                  <td className="py-1.5 text-apagado">{c.autor ?? '—'} · {registro(c.cuando)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+```
+
+- [ ] **Step 4:** `paso-plan.tsx` (orquesta el cambio de cierre, §4.5):
 
 ```tsx
 'use client'
 import Link from 'next/link'
 import { useState } from 'react'
-import { sumaPesos, type Zoom } from '@/lib/a3/plan'
+import { sumaPesos } from '@/lib/a3/plan'
 import type { AccionA3, ActividadA3, CambioA3, PerfilA3, PlanA3 } from '@/lib/data/a3/lectura'
 import { cambiarCierreAction } from '../../actions'
 import { useA3 } from '../proveedor-a3'
 import { MarcoPaso } from '../marco-paso'
 import { useGuardadoFilas } from '../use-guardado-filas'
 import { AccionPlan, type PedirCierre } from './accion-plan'
+import { ControlCambios } from './control-cambios'
 import { DialogoCambio, type CambioPendiente } from './dialogo-cambio'
 
 type Pendiente = { accion: AccionA3; actividad: ActividadA3 | null; anterior: string; nuevo: string }
@@ -6864,7 +6899,6 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
   const filas = useGuardadoFilas(6)
   const [acciones, setAcciones] = useState(plan.acciones)
   const [cambios, setCambios] = useState<CambioA3[]>(plan.cambios)
-  const [zoom, setZoom] = useState<Zoom>('sem')
   const [pendiente, setPendiente] = useState<Pendiente | null>(null)
   const [error, setError] = useState<string | null>(null)
   const lineaBase = pasos[6] === 'done'
@@ -6935,12 +6969,13 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
               : 'Al marcar el plan como completo se vuelve línea base: desde entonces cada cambio de fecha de cierre pide motivo y autorización.'}
             {sumaPlan !== 100 && <span className="ml-2 font-semibold text-estado-alerta-texto">⚠ Los pesos de las acciones suman {sumaPlan}% (≠100).</span>}
           </p>
-          {/* Task 7.2: Gantt (zoom + semáforo). Task 7.3: Control de cambios. */}
+          {/* Task 7.2: aquí va el Gantt. */}
           <div className="flex flex-col gap-3">
             {acciones.map(a => (
               <AccionPlan key={a.id} accion={a} perfiles={perfiles} hoy={hoy} filas={filas} onCambio={reemplazar} pedirCierre={pedirCierre} />
             ))}
           </div>
+          <ControlCambios cambios={cambios} />
         </>
       )}
       {dialogo && pendiente && (
@@ -6952,13 +6987,10 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
 }
 ```
 
-(`zoom`/`setZoom` y `cambios` se usan en las Tareas 7.2 y 7.3; si el linter protesta por variables sin
-uso en este paso intermedio, añadirlas en esas tareas en vez de ahora.)
-
 > Al descartar el diálogo, el `<input type="date">` vuelve a mostrar la fecha guardada porque el valor
 > controlado (`a.vence` / `t.fin`) no cambió.
 
-- [ ] **Step 4:** `[paso]/page.tsx` — `case 6` (imports: `getPlanA3`, `getPerfilesA3`, `diaDelNegocio` de
+- [ ] **Step 5:** `[paso]/page.tsx` — `case 6` (imports: `getPlanA3`, `getPerfilesA3`, `diaDelNegocio` de
 `@/lib/data/metrics`, `PasoPlan`):
 
 ```tsx
@@ -6968,18 +7000,20 @@ uso en este paso intermedio, añadirlas en esas tareas en vez de ahora.)
     }
 ```
 
-- [ ] **Step 5: Verificar en el navegador** (con una propuesta de A3-014 «Al plan» en el paso 5):
+- [ ] **Step 6: Verificar en el navegador** (con una propuesta de A3-014 «Al plan» en el paso 5):
 - `/proyectos/A3-014/6` muestra la acción; responsable, inicio y peso persisten al recargar;
 - «Iniciada» la pasa a `doing` (ver en psql) y desmarcarla la devuelve a `todo`;
 - agregar dos actividades con pesos 40/40 → aviso «ponderación suma 80%»; reordenar y quitar funcionan;
 - con el paso 6 **sin** completar, cambiar el cierre no pide motivo; marcar el paso 6 completo y
-  cambiarlo de nuevo → aparece el diálogo; «Descartar» no cambia nada; «Registrar» guarda.
+  cambiarlo de nuevo → aparece el diálogo; «Descartar» no cambia nada; «Registrar» guarda;
+- el cambio registrado aparece arriba del Control de cambios («Tú · <hoy>»); tras recargar, con el
+  nombre de quien lo hizo.
 - Captura.
-- [ ] **Step 6:** `npx tsc --noEmit` → OK. **Commit:**
+- [ ] **Step 7:** `npx tsc --noEmit` → OK. **Commit:**
 
 ```bash
-git add "app/(app)/proyectos/[code]/_components/paso-6/paso-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/accion-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/dialogo-cambio.tsx" "app/(app)/proyectos/[code]/[paso]/page.tsx"
-git commit -m "feat(editor-a3): paso 6 · acciones, actividades y cambio de cierre
+git add "app/(app)/proyectos/[code]/_components/paso-6/paso-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/accion-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/dialogo-cambio.tsx" "app/(app)/proyectos/[code]/_components/paso-6/control-cambios.tsx" "app/(app)/proyectos/[code]/[paso]/page.tsx"
+git commit -m "feat(editor-a3): paso 6 · acciones, actividades, cierre y control de cambios
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -7052,9 +7086,12 @@ export function Gantt({ acciones, zoom, onZoom, hoy }: { acciones: AccionA3[]; z
 }
 ```
 
-- [ ] **Step 2:** En `paso-plan.tsx`, sustituir el comentario `{/* Task 7.2 … */}` por
-`<Gantt acciones={acciones} zoom={zoom} onZoom={setZoom} hoy={hoy} />` (y dejar un comentario solo para
-la 7.3). Import `Gantt` de `./gantt`.
+- [ ] **Step 2:** En `paso-plan.tsx`:
+  - añadir el estado del zoom junto a los demás: `const [zoom, setZoom] = useState<Zoom>('sem')`, y
+    ampliar el import a `import { sumaPesos, type Zoom } from '@/lib/a3/plan'`;
+  - sustituir el comentario `{/* Task 7.2: aquí va el Gantt. */}` por
+    `<Gantt acciones={acciones} zoom={zoom} onZoom={setZoom} hoy={hoy} />`;
+  - import `Gantt` de `./gantt`.
 - [ ] **Step 3: Verificar en el navegador:** barras de acción coloreadas por semáforo (una acción `todo`
 con inicio hace 3+ días sale roja), actividades en gris debajo, marca «hoy», el zoom cambia la escala.
 Captura en los tres zooms.
@@ -7067,70 +7104,7 @@ git commit -m "feat(editor-a3): paso 6 · Gantt con zoom y semáforo
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-### Task 7.3: Control de cambios
-
-**Files:** Create `paso-6/control-cambios.tsx` · Modify `paso-6/paso-plan.tsx`
-
-- [ ] **Step 1:** `control-cambios.tsx`:
-
-```tsx
-import { etiquetaDia } from '@/lib/a3/plan'
-import type { CambioA3 } from '@/lib/data/a3/lectura'
-
-const larga = (f: string) => (f ? `${etiquetaDia(f)} ${f.slice(0, 4)}` : '—')
-const registro = (iso: string) => larga(new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }))
-
-export function ControlCambios({ cambios }: { cambios: CambioA3[] }) {
-  return (
-    <div className="rounded-lg border border-borde bg-white p-4">
-      <div className="mb-1 flex items-center gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-apagado">Control de cambios</span>
-        <span className="rounded bg-panel px-1.5 text-[10.5px] font-bold text-tinta">{cambios.length}</span>
-      </div>
-      <p className="mb-3 text-[12px] text-apagado">Registro de modificaciones a las fechas de cierre del plan, con su justificación y autorización.</p>
-      {cambios.length === 0 ? (
-        <p className="text-[12.5px] text-apagado">Sin cambios registrados.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-[12px]">
-            <thead>
-              <tr className="text-left text-[10.5px] uppercase tracking-wider text-apagado">
-                {['Tarea', 'Cambio de cierre', 'Motivo', 'Autorizó', 'Registro'].map(h => <th key={h} className="pb-1 pr-3 font-semibold">{h}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {cambios.map(c => (
-                <tr key={c.id} className="border-t border-panel align-top">
-                  <td className="py-1.5 pr-3"><span className="font-display font-bold">{c.contramedida}</span> {c.actividad ?? c.accion}</td>
-                  <td className="py-1.5 pr-3 tabular-nums">{larga(c.finAnterior)} → {larga(c.finNuevo)}</td>
-                  <td className="py-1.5 pr-3">{c.motivo}</td>
-                  <td className="py-1.5 pr-3">{c.autorizo}</td>
-                  <td className="py-1.5 text-apagado">{c.autor ?? '—'} · {registro(c.cuando)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  )
-}
-```
-
-- [ ] **Step 2:** En `paso-plan.tsx`, tras la lista de acciones: `<ControlCambios cambios={cambios} />`
-(import de `./control-cambios`); quitar el comentario de marcador.
-- [ ] **Step 3: Verificar en el navegador:** registrar un cambio con el paso 6 completo → aparece arriba
-de la tabla («Tú · <hoy>»); tras recargar aparece con el nombre de quien lo hizo. Captura.
-- [ ] **Step 4:** `npx tsc --noEmit` → OK. **Commit:**
-
-```bash
-git add "app/(app)/proyectos/[code]/_components/paso-6/control-cambios.tsx" "app/(app)/proyectos/[code]/_components/paso-6/paso-plan.tsx"
-git commit -m "feat(editor-a3): paso 6 · control de cambios
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-```
-
-### Task 7.4: E2E «Al plan → Gantt» y cierre de F7
+### Task 7.3: E2E «Al plan → Gantt» y cierre de F7
 
 **Files:** Modify `e2e/editor-a3.spec.ts`
 
@@ -7144,7 +7118,7 @@ test.describe('Editor A3 · paso 5 → paso 6', () => {
     await page.getByRole('button', { name: /Agregar propuesta/ }).click()
     const i = await page.getByRole('checkbox', { name: 'Al plan' }).count()
     await page.getByLabel(`Contramedida ${i}`, { exact: true }).selectOption('C5')
-    await page.getByLabel('Título de C5').fill(titulo)
+    await page.getByLabel('Título de C5', { exact: true }).fill(titulo)
     await page.getByRole('checkbox', { name: 'Al plan' }).nth(i - 1).check()
     await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
 
@@ -7406,7 +7380,7 @@ export function Reuniones({ iniciales, filas }: { iniciales: ReunionA3[]; filas:
             <ul className="mt-1 flex flex-col gap-1.5">
               {r.compromisos.map(c => (
                 <li key={c.id} className="grid grid-cols-[auto_1fr_180px_auto] items-center gap-2 max-md:grid-cols-[auto_1fr_auto]">
-                  <Casilla etiqueta="" marcado={c.hecho} onCambio={v => campoC(r, c, { hecho: v }, false)} />
+                  <Casilla etiqueta="Hecho" marcado={c.hecho} onCambio={v => campoC(r, c, { hecho: v }, false)} />
                   <CampoTexto etiqueta={`Compromiso: ${c.texto}`} ocultarEtiqueta valor={c.texto} onCambio={v => campoC(r, c, { texto: v }, true)} />
                   <CampoTexto etiqueta="Responsable" ocultarEtiqueta placeholder="Responsable" valor={c.responsable} onCambio={v => campoC(r, c, { responsable: v }, true)} />
                   <BotonIcono etiqueta={`Quitar compromiso ${c.texto}`} onClick={() => void quitarCompromiso(r, c)}>✕</BotonIcono>
@@ -7422,10 +7396,6 @@ export function Reuniones({ iniciales, filas }: { iniciales: ReunionA3[]; filas:
   )
 }
 ```
-
-La casilla de «hecho» lleva una etiqueta accesible: `Casilla` con `etiqueta=""` deja el texto vacío, así
-que pasarle `etiqueta={`Hecho: ${c.texto}`}` y ocultar el texto visualmente **no** es posible con su API
-actual; usar en su lugar `etiqueta="Hecho"` (visible y corto). Ajustar la línea así antes de compilar.
 
 - [ ] **Step 2:** En `paso-seguimiento.tsx`: quitar `void reuniones` y, tras las tarjetas de KPI, añadir
 `<Reuniones iniciales={reuniones} filas={filas} />` (import de `./reuniones`).
@@ -7452,13 +7422,13 @@ test.describe('Editor A3 · paso 7', () => {
     const tema = `Reunión E2E ${Date.now()}`
     await page.goto('/proyectos/A3-014/7')
     await page.getByRole('button', { name: /Agregar reunión/ }).click()
-    await page.getByLabel('Tema').first().fill(tema)
+    await page.getByLabel('Tema', { exact: true }).first().fill(tema)
     await expect(page.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
     await page.reload()
-    await expect(page.getByLabel('Tema').first()).toHaveValue(tema)
+    await expect(page.getByLabel('Tema', { exact: true }).first()).toHaveValue(tema)
     page.once('dialog', d => void d.accept())
     await page.getByRole('button', { name: `Borrar reunión ${tema}` }).click()
-    await expect(page.getByLabel('Tema').first()).not.toHaveValue(tema)
+    await expect(page.getByLabel('Tema', { exact: true }).first()).not.toHaveValue(tema)
   })
 })
 ```
@@ -7817,6 +7787,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ```ts
 test.describe('Editor A3 · concurrencia y avance', () => {
+  // Solo en escritorio: en `movil` repetiría los mismos cambios sobre el mismo dato.
+  test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'solo escritorio')
+
   test('dos pestañas en el mismo paso: la segunda recibe la versión más reciente', async ({ browser }) => {
     const estado = 'e2e/.auth/carmen.json'
     const ca = await browser.newContext({ storageState: estado })
@@ -7825,16 +7798,16 @@ test.describe('Editor A3 · concurrencia y avance', () => {
     const b = await cb.newPage()
     await a.goto('/proyectos/A3-014/3')
     await b.goto('/proyectos/A3-014/3')
-    const original = await a.getByLabel('Objetivo').inputValue()
+    const original = await a.getByLabel('Objetivo', { exact: true }).inputValue()
     try {
-      await a.getByLabel('Objetivo').fill(`${original} (A)`)
+      await a.getByLabel('Objetivo', { exact: true }).fill(`${original} (A)`)
       await expect(a.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
-      await b.getByLabel('Objetivo').fill(`${original} (B)`)
+      await b.getByLabel('Objetivo', { exact: true }).fill(`${original} (B)`)
       await expect(b.getByRole('alert')).toHaveText('Alguien más actualizó este paso: ves la versión más reciente.', { timeout: 10_000 })
-      await expect(b.getByLabel('Objetivo')).toHaveValue(`${original} (A)`)
+      await expect(b.getByLabel('Objetivo', { exact: true })).toHaveValue(`${original} (A)`)
     } finally {
       await a.reload()
-      await a.getByLabel('Objetivo').fill(original)
+      await a.getByLabel('Objetivo', { exact: true }).fill(original)
       await expect(a.getByRole('status').filter({ hasText: 'Guardado' })).toBeVisible({ timeout: 10_000 })
       await ca.close()
       await cb.close()
@@ -7842,7 +7815,9 @@ test.describe('Editor A3 · concurrencia y avance', () => {
   })
 
   test('marcar un paso completo mueve la barra de /proyectos', async ({ page }) => {
-    const fila = () => page.locator('div', { hasText: 'A3-014' }).filter({ hasText: /\d\/7/ }).last()
+    // El ancestro más cercano del código que contiene «N/7» es la fila, sea <div> (antes de la 9.4) o <a>.
+    const fila = () => page.getByText('A3-014', { exact: true })
+      .locator('xpath=ancestor::*[contains(normalize-space(.), "/7")][1]')
     await page.goto('/proyectos')
     const antes = Number((await fila().innerText()).match(/(\d)\/7/)![1])
     await page.goto('/proyectos/A3-014/7')
@@ -7858,9 +7833,6 @@ test.describe('Editor A3 · concurrencia y avance', () => {
 })
 ```
 
-Nota: el E2E de conflicto solo se ejecuta en el proyecto `escritorio` (en `movil` duplicaría el cambio
-sobre el mismo dato): envolver el `describe` con
-`test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'solo escritorio')`.
 
 - [ ] **Step 2:** Run `npm run e2e -- e2e/editor-a3.spec.ts` → PASS.
 - [ ] **Step 3: Commit:**
@@ -8076,7 +8048,7 @@ respetó la lista: en el SQL editor del dashboard,
 | §4.2 `a3_guardar_paso` | 0.2, 0.3, 2.3 |
 | §4.3 sincronización del paso 5 | 0.3, 6.1 |
 | §4.4 escrituras de fila, `a3_tocar_paso` | 0.2, 1.12, 2.4–2.7, 3.3 |
-| §4.5 `plan_cambiar_cierre` | 0.4, 2.5, 7.1, 7.3 |
+| §4.5 `plan_cambiar_cierre` | 0.4, 2.5, 7.1 |
 | §4.6 `a3_marcar_paso` | 0.2, 2.3, 3.3 |
 | §4.7 validación | 1.3–1.5, 2.3–2.6 |
 | §4.8 permisos de funciones | 0.2–0.4, 2.7 |
@@ -8085,7 +8057,7 @@ respetó la lista: en el SQL editor del dashboard,
 | §6 caja de herramientas | 1.2, 1.4, 5.1–5.5 |
 | §7 cálculos | 1.6–1.10 |
 | §8 semilla | 9.1 |
-| §9 pruebas | tests/a3 (F1), tests/data (F0, F2, 9.1, 9.3), e2e (3.4, 4.4, 5.6, 6.2, 7.4, 8.3, 9.2, 9.4) |
+| §9 pruebas | tests/a3 (F1), tests/data (F0, F2, 9.1, 9.3), e2e (3.4, 4.4, 5.6, 6.2, 7.3, 8.3, 9.2, 9.4) |
 | §10 fases | estructura del plan |
 | §11 riesgos y coordinación | §1 de este plan, 9.4 (enlaces al final), 9.6 |
 | §12 fuera de alcance | no hay tareas (a propósito) |
