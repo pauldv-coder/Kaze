@@ -1531,7 +1531,7 @@ async function enviar(procesoId: string, rev: number, personas = PERSONAS, conVo
   return { r: data as Record<string, unknown>, token }
 }
 const identificar = (token: string, codigo: string, ip = '1.1.1.1') =>
-  db.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp(ip, 'sal') }).then(r => r.data as Record<string, string>)
+  db.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp(ip, 'sal-de-pruebas-de-32-caracteres!!') }).then(r => r.data as Record<string, string>)
 const registrar = (sol: string, per: string, decision: string, comentario: string | null = null) =>
   db.rpc('aprobacion_registrar', { p_solicitud: sol, p_persona: per, p_decision: decision, p_comentario: comentario, p_via: 'enlace', p_registrada_por: null, p_fecha: null }).then(r => r.data)
 const personaPorCodigo = async (sol: string, codigo: string) =>
@@ -2942,15 +2942,12 @@ import 'server-only'
 import { cookies, headers } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { identificar, leerSolicitudPublica, personaPublica, responder } from '@/lib/data/aprobacion-publica'
-import { firmarAcceso, leerAcceso, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
+import { firmarAcceso, leerAcceso, exigirSecreto, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
 import { TOKEN_RE } from '@/lib/aprobar/hash'
 
 const COOKIE = 'kz_aprobar'
-const secreto = () => {
-  const s = process.env.KAZE_APROBAR_SECRETO
-  if (!s || s.length < 32) throw new Error('Falta KAZE_APROBAR_SECRETO')
-  return s
-}
+// exigirSecreto lanza si falta o mide < 32 (con un secreto vacío, cualquiera podría firmar la cookie).
+const secreto = () => exigirSecreto(process.env.KAZE_APROBAR_SECRETO)
 async function ipDe() {
   const h = await headers()
   return (h.get('x-forwarded-for') ?? '').split(',')[0].trim() || h.get('x-real-ip') || 'desconocida'
@@ -2973,9 +2970,10 @@ export async function responderAction(token: unknown, decision: unknown, comenta
   const admin = createAdminClient()
   const sol = await leerSolicitudPublica(admin, token)
   if (!sol) return { ok: false as const, error: 'enlace' }
-  const acceso = leerAcceso(secreto(), (await cookies()).get(COOKIE)?.value)
-  // La identidad sale SOLO de la cookie firmada, y debe ser de la solicitud de ESTE token.
-  if (!acceso || acceso.solicitud !== sol.id) return { ok: false as const, error: 'sesion' }
+  // La identidad sale SOLO de la cookie firmada, y debe ser de la solicitud de ESTE token
+  // (leerAcceso devuelve null si la cookie es de otra solicitud).
+  const acceso = leerAcceso(secreto(), (await cookies()).get(COOKIE)?.value, { solicitud: sol.id })
+  if (!acceso) return { ok: false as const, error: 'sesion' }
   if (!(await personaPublica(admin, sol.id, acceso.persona))) return { ok: false as const, error: 'sesion' }
   const r = await responder(admin, { solicitud: sol.id, persona: acceso.persona, decision, comentario })
   return r === 'ok' ? { ok: true as const } : { ok: false as const, error: r }
@@ -2987,7 +2985,7 @@ import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { leerSolicitudPublica, personaPublica, contenidoDeSolicitud } from '@/lib/data/aprobacion-publica'
-import { leerAcceso } from '@/lib/aprobar/firma'
+import { leerAcceso, exigirSecreto } from '@/lib/aprobar/firma'
 import { contenidoPublico } from '@/lib/captura/fotografia'
 import { FormCodigo } from './_components/form-codigo'
 import { TuRespuesta } from './_components/tu-respuesta'
@@ -3012,8 +3010,8 @@ export default async function AprobarPage({ params }: { params: Promise<{ token:
   if (sol.estado === 'cambios') return marco(<p role="status">{MENSAJES.cambios}</p>)
   if (sol.estado === 'aprobada') return marco(<p role="status">{MENSAJES.aprobada}</p>)
 
-  const acceso = leerAcceso(process.env.KAZE_APROBAR_SECRETO!, (await cookies()).get('kz_aprobar')?.value)
-  const persona = acceso && acceso.solicitud === sol.id ? await personaPublica(admin, sol.id, acceso.persona) : null
+  const acceso = leerAcceso(exigirSecreto(process.env.KAZE_APROBAR_SECRETO), (await cookies()).get('kz_aprobar')?.value, { solicitud: sol.id })
+  const persona = acceso ? await personaPublica(admin, sol.id, acceso.persona) : null
   if (!persona) return marco(<FormCodigo token={token} />)       // sin código válido no se lee nada
 
   const c = await contenidoDeSolicitud(admin, sol.id)
