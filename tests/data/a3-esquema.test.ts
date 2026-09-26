@@ -153,9 +153,9 @@ describe('RLS de las tablas nuevas', () => {
     }
   })
 
-  it('anon no llega al esquema', async () => {
+  it('anon no llega al esquema (42501)', async () => {
     const { error } = await anonimo().from('a3_pasos').select('*')
-    // Verificado en T9 de la migración: anon recibe «permission denied for schema kaze».
+    // Verificado en T9 de la migración: anon recibe «permission denied for schema kaze» (sin USAGE).
     expect(error?.code).toBe('42501')
   })
 })
@@ -359,6 +359,18 @@ describe('integridad referencial de cambios_plan (spec §3.3)', () => {
       const { data: huerfano, error: eHuerfano } = await admin.from('cambios_plan').select('id').eq('id', cambio.id)
       if (eHuerfano) throw eHuerfano
       expect(huerfano).toEqual([])
+    } finally {
+      await p.borrar()
+    }
+  })
+})
+
+describe('a3_content siempre es un objeto (constraint projects_a3_content_objeto)', () => {
+  it('un update a un arreglo falla con 23514 (check violation)', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { error } = await admin.from('projects').update({ a3_content: [] }).eq('id', p.id)
+      expect(error?.code).toBe('23514')
     } finally {
       await p.borrar()
     }

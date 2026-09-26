@@ -35,6 +35,17 @@ describe('a3_guardar_paso (spec §4.2)', () => {
     try {
       const { data } = await guardar(carmen, p.id, 2, { metricas: [], flujo: [] }, 0, crypto.randomUUID(), false)
       expect(data).toEqual({ resultado: 'ok', rev: 1, estado: 'todo' })
+      expect(await contenidoA3(p.id)).toEqual({ actual: { metricas: [], flujo: [] } })
+    } finally { await p.borrar() }
+  })
+
+  it('segundo guardado normal: rev 1 → 2', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 1, { descripcion: 'uno' }, 0)
+      const { data } = await guardar(carmen, p.id, 1, { descripcion: 'dos' }, 1)
+      expect(data).toEqual({ resultado: 'ok', rev: 2, estado: 'wip' })
+      expect(await contenidoA3(p.id)).toEqual({ contexto: { descripcion: 'dos' } })
     } finally { await p.borrar() }
   })
 
@@ -59,6 +70,29 @@ describe('a3_guardar_paso (spec §4.2)', () => {
     } finally { await p.borrar() }
   })
 
+  it('reintento con el mismo guardado_id pero contenido distinto: ok sin reescribir (queda el primero)', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const id = crypto.randomUUID()
+      await guardar(carmen, p.id, 1, { descripcion: 'primero' }, 0, id)
+      const { data } = await guardar(carmen, p.id, 1, { descripcion: 'segundo' }, 0, id)
+      expect(data).toEqual({ resultado: 'ok', rev: 1, estado: 'wip' })
+      expect(await contenidoA3(p.id)).toEqual({ contexto: { descripcion: 'primero' } })
+    } finally { await p.borrar() }
+  })
+
+  it('reintento de un guardado viejo (A, rev 0) tras que B avanzó a rev 2: conflicto con el contenido de B', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const idA = crypto.randomUUID()
+      const idB = crypto.randomUUID()
+      await guardar(carmen, p.id, 1, { descripcion: 'A' }, 0, idA)
+      await guardar(carmen, p.id, 1, { descripcion: 'B' }, 1, idB)
+      const { data } = await guardar(carmen, p.id, 1, { descripcion: 'A otra vez' }, 0, idA)
+      expect(data).toEqual({ resultado: 'conflicto', rev: 2, contenido: { descripcion: 'B' } })
+    } finally { await p.borrar() }
+  })
+
   it('un paso completo sigue completo al editarlo (decisión 6)', async () => {
     const p = await proyectoDePrueba()
     try {
@@ -76,12 +110,33 @@ describe('a3_guardar_paso (spec §4.2)', () => {
     } finally { await p.borrar() }
   })
 
+  it('contenido nulo es un error 22004', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { error } = await guardar(carmen, p.id, 1, null, 0)
+      expect(error?.code).toBe('22004')
+    } finally { await p.borrar() }
+  })
+
   it('un no-miembro no encuentra el proyecto (P0002) y no escribe', async () => {
     const p = await proyectoDePrueba()
     try {
       const { error } = await guardar(ajeno, p.id, 1, { descripcion: 'intruso' }, 0)
       expect(error?.code).toBe('P0002')
       expect(await contenidoA3(p.id)).toEqual({})
+    } finally { await p.borrar() }
+  })
+
+  it('la fila de a3_pasos queda con updated_by = quien guardó', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 1, { descripcion: 'hola' }, 0)
+      const { data: user, error: eUser } = await carmen.auth.getUser()
+      if (eUser) throw eUser
+      const { data, error } = await admin.from('a3_pasos').select('updated_by')
+        .eq('project_id', p.id).eq('paso', 1).single()
+      if (error) throw error
+      expect(data.updated_by).toBe(user.user.id)
     } finally { await p.borrar() }
   })
 })
@@ -100,11 +155,23 @@ describe('a3_tocar_paso', () => {
     } finally { await p.borrar() }
   })
 
-  it('un no-miembro recibe P0002', async () => {
+  it('un no-miembro recibe P0002 y no crea fila', async () => {
     const p = await proyectoDePrueba()
     try {
       const { error } = await ajeno.rpc('a3_tocar_paso', { p_project_id: p.id, p_paso: 6 })
       expect(error?.code).toBe('P0002')
+      const { data } = await admin.from('a3_pasos').select('paso').eq('project_id', p.id)
+      expect(data).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con paso 0 u 8 es un error 22023', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const r0 = await carmen.rpc('a3_tocar_paso', { p_project_id: p.id, p_paso: 0 })
+      expect(r0.error?.code).toBe('22023')
+      const r8 = await carmen.rpc('a3_tocar_paso', { p_project_id: p.id, p_paso: 8 })
+      expect(r8.error?.code).toBe('22023')
     } finally { await p.borrar() }
   })
 })
@@ -128,6 +195,14 @@ describe('a3_marcar_paso (spec §4.6)', () => {
       expect((await marcar(anonimo(), p.id, 1, true)).error?.code).toBe('42501')
       const { data } = await admin.from('projects').select('avance_pasos').eq('id', p.id).single()
       expect(data?.avance_pasos).toBe(0)
+    } finally { await p.borrar() }
+  })
+
+  it('con paso 0 u 8 es un error 22023', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      expect((await marcar(carmen, p.id, 0, true)).error?.code).toBe('22023')
+      expect((await marcar(carmen, p.id, 8, true)).error?.code).toBe('22023')
     } finally { await p.borrar() }
   })
 })

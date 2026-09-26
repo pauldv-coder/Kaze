@@ -21,8 +21,13 @@ begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
   end if;
+  if p_contenido is null then
+    raise exception 'contenido nulo' using errcode = '22004';
+  end if;
 
-  perform 1 from kaze.projects where id = p_project_id for update;
+  -- for no key update (no for update): serializa los guardados del proyecto sin bloquear los insert de
+  -- tablas hijas (su FK toma key share). Con for update, un a3_tocar_paso simultáneo se interbloqueaba.
+  perform 1 from kaze.projects where id = p_project_id for no key update;
   if not found then raise exception 'proyecto no encontrado' using errcode = 'P0002'; end if;
 
   select rev, ultimo_guardado, estado into v_rev, v_ultimo, v_estado
@@ -30,8 +35,10 @@ begin
   v_rev := coalesce(v_rev, 0);
   v_estado := coalesce(v_estado, 'todo');
 
-  if v_rev <> p_rev_esperado then
+  if v_rev is distinct from p_rev_esperado then
     -- Reintento de un guardado que ya había entrado (se perdió la respuesta): éxito sin reescribir.
+    -- Contrato: un mismo guardado_id lleva siempre el mismo contenido (lo garantiza la cola del editor,
+    -- que reintenta el MISMO documento con el MISMO id); aquí no se puede comprobar.
     if v_ultimo = p_guardado_id then
       return jsonb_build_object('resultado', 'ok', 'rev', v_rev, 'estado', v_estado);
     end if;
@@ -62,7 +69,7 @@ create or replace function kaze.a3_tocar_paso(p_project_id uuid, p_paso smallint
 as $$
 declare v_estado text;
 begin
-  if p_paso not between 1 and 7 then
+  if p_paso is null or p_paso not between 1 and 7 then
     raise exception 'paso inválido: %', p_paso using errcode = '22023';
   end if;
   perform 1 from kaze.projects where id = p_project_id;
@@ -86,10 +93,13 @@ declare
   v_estado text := case when p_completo then 'done' else 'wip' end;
   v_avance integer;
 begin
-  if p_paso not between 1 and 7 then
+  if p_paso is null or p_paso not between 1 and 7 then
     raise exception 'paso inválido: %', p_paso using errcode = '22023';
   end if;
-  perform 1 from kaze.projects where id = p_project_id for update;
+  if p_completo is null then
+    raise exception 'completo nulo' using errcode = '22004';
+  end if;
+  perform 1 from kaze.projects where id = p_project_id for no key update;
   if not found then raise exception 'proyecto no encontrado' using errcode = 'P0002'; end if;
 
   insert into kaze.a3_pasos as a (project_id, paso, estado, updated_at, updated_by)
