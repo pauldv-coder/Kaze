@@ -1,9 +1,10 @@
 # Editor A3 — notas de brainstorming (EN CURSO, no es el spec aprobado)
 
-> **Estado a 2026-09-25:** brainstorming a medias con `superpowers:brainstorming`. Hay **6 decisiones
-> tomadas y el enfoque elegido**. La **Sección 1 de 4 está APROBADA** (con correcciones sobre los pasos
-> 5–7, ver esa sección). Faltan las Secciones 2–4, escribir el spec, su auto-revisión, la revisión del
-> usuario y después `superpowers:writing-plans`.
+> **Estado a 2026-09-26:** las **4 secciones del diseño están APROBADAS** y el spec está escrito en
+> `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md`, **que manda sobre estas notas**. Falta
+> la revisión del usuario sobre el spec escrito y después `superpowers:writing-plans`.
+> (Sección 4 aprobada tal como se presentó: relleno de `a3_pasos` desde `avance_pasos`, semilla
+> `sembrarA3` + `scripts/seed-a3.ts`, pruebas, fases F0–F9, riesgos; todo volcado en el spec.)
 >
 > Cuando el diseño esté aprobado, el spec va a `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md`.
 > Este archivo es la memoria de trabajo del brainstorming; no lo trates como spec.
@@ -183,7 +184,23 @@ parte se oculta sin romper nada.
 Esto es lo que se iba a proponer; **no está validado con el usuario**. Presentarlo sección a sección y
 esperar su aprobación en cada una.
 
-### Sección 2 — Guardado, concurrencia y estados
+### Sección 2 — ✅ APROBADA (2026-09-25) tal como se presentó en la conversación
+
+Resumen de lo aprobado (manda sobre el borrador de abajo): autoguardado ~1 s tras dejar de escribir,
+cambios estructurales al momento (vaciando antes el texto pendiente), un guardado en vuelo por paso,
+indicador, aviso `beforeunload`. Pasos 1–5: `kaze.a3_guardar_paso(proyecto, paso, contenido,
+rev_esperado, guardado_id)` bloquea el proyecto, compara `rev` en `a3_pasos`, `jsonb_set` de solo esa
+clave, `rev+1`, `todo→wip` si hay contenido; **en el paso 5 sincroniza `actions` en la misma
+transacción** (crea / renombra / retira la de la contramedida que se quedó sin propuestas, solo si está
+intacta: `estado='todo'`, sin notas, sin actividades, sin cambios; si no, rechaza con `bloqueado` y el
+editor re-marca la casilla). Devuelve `ok | conflicto | bloqueado`. Conflicto = patrón y copy de
+Captura; reintento propio vía `ultimo_guardado`. Normalizadores a mano en `lib/a3/`. Pasos 6–7: server
+actions con cliente de sesión que mandan solo los campos cambiados (mismo campo → gana el último,
+aceptado). `kaze.plan_cambiar_cierre` = fecha + fila en `cambios_plan`, atómico. `kaze.a3_marcar_paso`
+= done/wip + recalcula `avance_pasos`. Las tres funciones `security invoker`, `.rpc()` con el cliente
+de sesión, `EXECUTE` a `authenticated` y no a `anon`; no se bloquea la escritura directa por Data API.
+
+Borrador original:
 
 - **Autoguardado** con espera corta tras dejar de escribir e indicador discreto ("Guardando… /
   Guardado ✓ / Sin conexión, reintentando").
@@ -200,7 +217,32 @@ esperar su aprobación en cada una.
   Captura), aplicados en el servidor antes de escribir. Nada del navegador llega al `jsonb` sin pasar
   por ellos.
 
-### Sección 3 — Los 7 pasos
+### Sección 3 — ✅ APROBADA (2026-09-25) tal como se presentó en la conversación
+
+Lo aprobado (manda sobre el borrador de abajo):
+- **KPIs unificados con la tabla `kpis`**: paso 1 crea/edita filas (nombre, dolor→`descripcion`, base,
+  unidad, `mejor_baja`; ≤5), paso 3 fija `kpis.meta` (+ objetivo y fecha en `jsonb`), paso 7 registra
+  `measurements`. No se borra un KPI con mediciones (cascada).
+- Paso 1: descripción, generales (icono de lista fija, etiqueta, valor; ≤10), KPIs, flujo con enlace
+  actividad→KPI por id. Paso 2: métricas de diagnóstico en `jsonb` (etiqueta, valor, unidad, dolor),
+  flujo actual con «problema», tarjeta Procesos vinculados. Paso 5: propuestas ≤12 (id editable, nombre,
+  resultado, dificultad, impacto, cm C1–C5, Al plan), **título editable por contramedida**, flujo
+  futuro (igual/nuevo/modificado/eliminado), PICK con `pickCat` del prototipo. Paso 6: por acción
+  `owner_id` (perfil), inicio, `vence`, peso, Iniciada; actividades (responsable libre); Gantt
+  mes/sem/día; aviso pesos ≠100; semáforo 1–2 d amarillo, ≥3 rojo en `America/Bogota`; control de
+  cambios. Paso 7: añadir/borrar mediciones; reuniones + compromisos.
+- Paso 4: catálogo de 23 en `lib/a3/catalogo.ts`; 5 porqués (≤5), Ishikawa (6M fijas), Pareto (barras +
+  acumulado + 80 %), VSM (actual/futuro, copiar actual→futuro, métricas `vsmMetrics` con jornada de 8 h),
+  genérica = objetivo + filas campo/dato + hallazgos + conclusión.
+- Reglas: motivo de cambio de fecha exigido **desde que el paso 6 está completo** (primera fecha no
+  cuenta); «Iniciada» = `estado` todo↔doing (en check/done solo se muestra); estado KPI = Mejora (mejor
+  que base y última variación favorable, `deltaFavorable`) / Deterioro (peor que base) / Alerta (resto) /
+  Sin datos (<2 mediciones).
+- Fuera: herramientas sugeridas, tarjeta de casos de negocio del paso 5, «Ver seguimiento completo»,
+  compromisos→acciones.
+- Todos los cálculos y geometrías = funciones puras en `lib/a3/` con tests unitarios.
+
+Borrador original:
 
 - **1–3** (Contexto, Condición actual, Meta): texto + listas con la forma del spec de Fundación
   (`generales`, `dolores`, `objetivos`).

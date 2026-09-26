@@ -45,12 +45,15 @@ El Editor A3 es la pantalla que se abre al hacer clic en un proyecto de `/proyec
 `a3_content`. **No existe todavía**: hoy la app en producción es solo la portada (lista + `/admin`).
 El usuario lo priorizó el 2026-09-25.
 
-**Estado:** a mitad de `superpowers:brainstorming`. **6 decisiones tomadas + enfoque A** (una ruta por
-paso, `/proyectos/A3-014/4`). La **Sección 1 de 4** del diseño está presentada y **pendiente de
-aprobación**. Todo el detalle —decisiones, hechos verificados, borrador de las Secciones 2–4 y reglas
-de coordinación con Captura— está en:
+**Estado (2026-09-26):** diseño **aprobado** en sus 4 secciones y **spec escrito**:
+**`docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md`**. Pendiente: que el usuario revise el
+spec escrito y, con su visto bueno, `superpowers:writing-plans` (plan en
+`docs/superpowers/plans/2026-09-26-kaze-editor-a3.md`). Las notas del brainstorming
+(`2026-09-25-kaze-editor-a3-brainstorming.md`) quedan como histórico; **manda el spec**.
 
-**`docs/superpowers/specs/2026-09-25-kaze-editor-a3-brainstorming.md`** (notas de trabajo, no es el spec).
+Correcciones importantes respecto a las notas viejas: lo que pasa al plan es la **contramedida** (no la
+propuesta), el paso 6 tiene actividades y control de cambios, el paso 7 son reuniones con compromisos,
+y **los KPIs de los pasos 1/3/7 son las filas de `kpis`**.
 
 Dos hechos que cambian el diseño y no hay que redescubrir: **`a3_content` está vacío (`{}`) en los
 tres proyectos de producción** (el seed nunca cargó el contenido del prototipo), y **las tablas
@@ -60,20 +63,19 @@ tres proyectos de producción** (el seed nunca cargó el contenido del prototipo
 
 ```
 Retoma el proyecto Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md,
-AGENTS.md y docs/superpowers/specs/2026-09-25-kaze-editor-a3-brainstorming.md, y verifica
-git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
+AGENTS.md y docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md (el spec aprobado),
+y verifica git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 ALCANCE DE ESTA SESIÓN: el Editor A3 (la pantalla que se abre al hacer clic en un proyecto
-de /proyectos y que llena a3_content). Estamos a mitad de superpowers:brainstorming: hay 6
-decisiones tomadas y el enfoque A elegido (una ruta por paso, /proyectos/A3-014/4), todo en
-el archivo de notas. La Sección 1 de 4 del diseño se presentó y está PENDIENTE de mi
-aprobación. Retoma el skill desde ahí: vuelve a presentarme la Sección 1 (y confírmame el
-vínculo propuesto con Captura en el paso 2), luego las Secciones 2-4 una a una, escribe el
-spec en docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md y, aprobado, pasa a
-superpowers:writing-plans. No escribas código antes de que apruebe el diseño.
+de /proyectos y que llena a3_content). El diseño está aprobado y el spec escrito. Si en
+START-HERE sigue "pendiente de revisión del spec", pregúntame si lo apruebo; con mi visto
+bueno, usa superpowers:writing-plans para escribir el plan en
+docs/superpowers/plans/2026-09-26-kaze-editor-a3.md (fases F0-F9 del spec §10). Si el plan
+ya existe, ejecútalo con superpowers:subagent-driven-development desde la primera tarea ⬜.
 
-Si te sirve para las preguntas, ábreme el prototipo en el panel del navegador:
-file:///C:/Users/pauld/dev/cota/reference/prototype/Cota%20-%20Editor%20A3%20v2.dc.html
+El prototipo (solo referencia visual) está en
+reference/prototype/Cota - Editor A3 v2.dc.html; léelo con grep (en el panel del navegador
+sale como instantánea sin renderizar).
 
 OJO: Captura de procesos lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
 lib/captura, app/(app)/procesos, reference/captura ni su plan/spec; haz git add por nombre
