@@ -1,5 +1,7 @@
 import 'server-only'
 import { redirect } from 'next/navigation'
+import type { User } from '@supabase/supabase-js'
+import type { Database } from '@/lib/database.types'
 import { createClient } from '@/lib/supabase/server'
 
 // Gate de UI y de server actions: sesión + rol admin. Las server actions DEBEN llamarlo
@@ -11,4 +13,22 @@ export async function requireAdmin() {
   const { data: profile } = await supabase.from('profiles').select('rol').eq('id', user.id).single()
   if (profile?.rol !== 'admin') redirect('/proyectos')
   return user
+}
+
+type Perfil = Pick<Database['kaze']['Tables']['profiles']['Row'], 'id' | 'nombre' | 'iniciales' | 'rol'>
+
+// Gate de las server actions de Captura: sesión + fila en kaze.profiles. auth.users se comparte con el
+// CMS y el HUB, así que estar autenticado no basta. Devuelve el cliente de sesión para no crear dos.
+export async function requireMiembro(): Promise<{
+  user: User
+  perfil: Perfil
+  supabase: Awaited<ReturnType<typeof createClient>>
+}> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+  const { data: perfil, error } = await supabase.from('profiles').select('id, nombre, iniciales, rol').eq('id', user.id).maybeSingle()
+  if (error) throw error
+  if (!perfil) throw new Error('No eres miembro de Kaze')
+  return { user, perfil, supabase }
 }
