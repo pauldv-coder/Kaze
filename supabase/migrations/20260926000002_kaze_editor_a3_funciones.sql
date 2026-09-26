@@ -5,6 +5,8 @@
 -- HUB) no ve el proyecto y recibe P0002.
 
 -- Pasos 1–5: escribe SOLO la clave de su paso en projects.a3_content, con control optimista por rev.
+-- En el paso 5, además, sincroniza actions (§4.3). La guardia de retiro se evalúa ANTES de escribir:
+-- en plpgsql devolver un valor no deshace lo ya escrito.
 create or replace function kaze.a3_guardar_paso(
   p_project_id uuid, p_paso smallint, p_contenido jsonb,
   p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean
@@ -17,6 +19,11 @@ declare
   v_rev integer;
   v_ultimo uuid;
   v_estado text;
+  v_deseadas text[];
+  v_bloqueo text;
+  v_cm text;
+  v_titulo text;
+  v_code text;
 begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
@@ -46,6 +53,37 @@ begin
       'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
   end if;
 
+  if p_paso = 5 then
+    -- Contramedidas con al menos una propuesta al plan (misma regla que contramedidasAlPlan en lib/a3/pick.ts).
+    select coalesce(array_agg(distinct x ->> 'cm'), '{}') into v_deseadas
+      from jsonb_array_elements(coalesce(p_contenido -> 'propuestas', '[]'::jsonb)) as x
+      where coalesce((x ->> 'alPlan')::boolean, false) and x ->> 'cm' is not null;
+
+    -- Bloquea las acciones del plan: una actividad o nota que llegue a la vez espera a este commit.
+    perform 1 from kaze.actions
+      where project_id = p_project_id and contramedida is not null for update;
+
+    -- Guardia: solo se retira una acción intacta (estado todo, sin notas, actividades ni cambios).
+    select a.contramedida into v_bloqueo
+      from kaze.actions a
+      where a.project_id = p_project_id and a.contramedida is not null
+        and not (a.contramedida = any (v_deseadas))
+        and (coalesce(a.estado, 'todo') <> 'todo'
+             or exists (select 1 from kaze.action_notes n where n.action_id = a.id)
+             or exists (select 1 from kaze.actividades t where t.action_id = a.id)
+             or exists (select 1 from kaze.cambios_plan c where c.action_id = a.id))
+      order by a.contramedida
+      limit 1;
+    if v_bloqueo is not null then
+      -- rev y contenido leídos bajo el mismo bloqueo, como en conflicto: el editor vuelve a esta versión
+      -- sin una segunda lectura que pudiera mezclar contenido y rev de momentos distintos.
+      return jsonb_build_object('resultado', 'bloqueado', 'contramedida', v_bloqueo,
+        'motivo', v_bloqueo || ' ya tiene trabajo; no se puede retirar del plan',
+        'rev', v_rev,
+        'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
+    end if;
+  end if;
+
   update kaze.projects set a3_content = jsonb_set(a3_content, array[v_clave], p_contenido, true)
     where id = p_project_id;
 
@@ -59,6 +97,29 @@ begin
     updated_by = excluded.updated_by,
     estado = case when a.estado = 'todo' and p_tiene_contenido then 'wip' else a.estado end
   returning a.rev, a.estado into v_rev, v_estado;
+
+  if p_paso = 5 then
+    foreach v_cm in array v_deseadas loop
+      -- El título manda desde el paso 5 (§4.3).
+      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm), ''), 'Contramedida ' || v_cm);
+      if exists (select 1 from kaze.actions where project_id = p_project_id and contramedida = v_cm) then
+        update kaze.actions set titulo = v_titulo
+          where project_id = p_project_id and contramedida = v_cm and titulo is distinct from v_titulo;
+      else
+        loop
+          v_code := 'AC-' || nextval('kaze.actions_code_seq');
+          exit when not exists (select 1 from kaze.actions where code = v_code);
+        end loop;
+        insert into kaze.actions (code, project_id, titulo, estado, contramedida)
+          values (v_code, p_project_id, v_titulo, 'todo', v_cm);
+      end if;
+    end loop;
+
+    -- La guardia de arriba ya garantizó que todas las que se borran están intactas.
+    delete from kaze.actions
+      where project_id = p_project_id and contramedida is not null
+        and not (contramedida = any (v_deseadas));
+  end if;
 
   return jsonb_build_object('resultado', 'ok', 'rev', v_rev, 'estado', v_estado);
 end $$;
