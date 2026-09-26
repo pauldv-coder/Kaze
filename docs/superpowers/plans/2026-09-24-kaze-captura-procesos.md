@@ -1510,6 +1510,16 @@ grant execute on function
   Nota sobre `crear_version_siguiente` desde `aprobado`: la solicitud aprobada queda como historial; la
   versión nueva empieza en `borrador` porque no hay solicitudes de ese número (§6.2).
 
+  **Lo que quedó en el repo (commits `cd22b0c` y siguientes) es más estricto que el SQL de arriba**; manda
+  el código de la migración. Códigos nuevos que las capas de F2.5 y la interfaz deben traducir:
+  - `aprobacion_enviar`: `aprobada` (esa versión/número ya está aprobada: hay que crear la siguiente) e
+    `invalido` (entrada mal formada; solo por un bug del servidor).
+  - `aprobacion_identificar`: `invalido`.
+  - `aprobacion_registrar`: `invalido` también si llega `p_fecha`/`p_registrada_por` con `via='enlace'`,
+    o `via='manual'` sin registrador.
+  - `crear_version_siguiente`: `invalido`, y `estado` si la versión no está en `revision` ni `aprobado`
+    (decisión 2026-09-26, como el prototipo; la creación del To-Be no tiene esa restricción).
+
 - [ ] **Step 2:** `npm run db:reset && npm run seed && npm run db:types && npx tsc --noEmit`.
 - [ ] **Step 3: Tests** — `tests/data/aprobaciones-sql.test.ts`:
 ```ts
