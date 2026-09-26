@@ -663,6 +663,48 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      aprobacion_enviar: {
+        Args: {
+          p_con_vobo: boolean
+          p_enviada_por: string
+          p_fotografia: Json
+          p_personas: Json
+          p_proceso: string
+          p_remitente_correo: string
+          p_remitente_nombre: string
+          p_rev: number
+          p_svg: string
+          p_token: string
+          p_version: string
+        }
+        Returns: Json
+      }
+      aprobacion_identificar: {
+        Args: { p_codigo_hash: string; p_ip_hash: string; p_token: string }
+        Returns: Json
+      }
+      aprobacion_registrar: {
+        Args: {
+          p_comentario: string
+          p_decision: string
+          p_fecha: string
+          p_persona: string
+          p_registrada_por: string
+          p_solicitud: string
+          p_via: string
+        }
+        Returns: string
+      }
+      aprobacion_retirar: { Args: { p_solicitud: string }; Returns: string }
+      crear_version_siguiente: {
+        Args: {
+          p_documento: Json
+          p_proceso: string
+          p_rev: number
+          p_version: string
+        }
+        Returns: Json
+      }
       es_miembro: { Args: never; Returns: boolean }
     }
     Enums: {
