@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-09-25**.
+> Léeme primero al retomar. Última actualización: **2026-09-27**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -18,13 +18,13 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan):**
+**Estado de las fases (§3 del plan), a 2026-09-27:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Preparación | 0.1–0.3 | ✅ `f334328` + `7770156` + esta tarea |
-| F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`8e884bb` |
-| F2 Datos y seguridad | 2.1–2.7 | ⬜ |
+| F0 Preparación | 0.1–0.3 | ✅ `f334328`, `7770156`, `2eac14f` |
+| F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
+| F2 Datos y seguridad | 2.1–2.7 | 🔄 ver tabla de abajo |
 | F3 Lista | 3.1–3.2 | ⬜ |
 | F4 Editor | 4.1–4.13 | ⬜ |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
@@ -32,8 +32,100 @@
 | F7 Aprobación | 7.1–7.8 | ⬜ |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
+**Dónde va F2:**
+
+| Tarea | Estado |
+|---|---|
+| 2.1 Migración `20260924000001` (tablas, RLS, grants) | ✅ `6e36ac1` + arreglos `eaf6776` |
+| 2.2 Migración `20260924000002` (5 funciones, solo `service_role`) | ✅ `cd22b0c` + `1ba6658` + `1a74772` |
+| 2.3 `requireMiembro()` | ✅ `b872ae4` |
+| 2.4 `lib/data/procesos.ts` (+ vista `procesos_lista`) | ✅ `439cac8` + `ec5dbbd` |
+| 2.5 `lib/data/aprobaciones.ts` | ✅ `f4d5dc0` + `42aafe9` |
+| 2.6 `lib/data/aprobacion-publica.ts` | 🔄 `efadbd1` hecho y ✅ de spec; la **revisión de seguridad pidió arreglos que NO se han aplicado** (el subagente se cortó por el límite semanal nada más empezar). Dejó **sin commitear** `tests/captura/ip.test.ts` (test de `ipDelCliente`, en rojo porque `lib/aprobar/ip.ts` no existe): úsalo como punto de partida del M1 o bórralo |
+| 2.7 Cierre de F2 | ⬜ |
+
+**Siguiente: ronda de arreglos de la 2.6** (un implementador nuevo, opus; TDD; solo local):
+- **I1 (Important)** — la capa pública exige el acceso y devuelve solo lo que se pinta:
+  - `paginaAprobar(admin, { token, cookie, secreto, ahora? })` → unión: `{tipo:'enlace'}` (token
+    inválido, inexistente o solicitud retirada: mismo resultado a propósito) | `{tipo:'cerrada', estado:
+    'cambios'|'aprobada'}` | `{tipo:'pideCodigo'}` (sin cookie válida para ESA solicitud o persona ajena) |
+    `{tipo:'abierta', persona, version, numero, contenido: contenidoPublico(leerFotografia(…)), svgDataUrl,
+    remitente, enviadaAt}`. Usa `leerAcceso(exigirSecreto(secreto), cookie, { solicitud: sol.id }, ahora)`.
+  - `responderConAcceso(admin, { token, cookie, secreto, decision, comentario, ahora? })`: relee por
+    token, exige `revision` (si no → `cerrada`), cookie de esa solicitud (si no → `sesion`), persona de esa
+    solicitud; luego `responder`.
+  - `identificar` deja de exponer `estado` en `cerrada` (no distinguir retirada de inexistente).
+  - `contenidoDeSolicitud`, `personaPublica`, `leerSolicitudPublica` pasan a internas (no exportadas).
+- **M1** `lib/aprobar/ip.ts`: `ipDelCliente(h, { vercel })` — en Vercel `x-vercel-forwarded-for` ??
+  `x-real-ip`; fuera, `x-forwarded-for` ?? `x-real-ip` ?? 'local'; `::ffff:a.b.c.d` → IPv4; IPv6 → su /64.
+- **M3** `responder`: `\u0000` o `!comentario.isWellFormed()` → `invalido` sin tocar la base.
+- **M4** la consulta de personas trae solo `id, etapa, decision` de todas.
+- **M5** test con una fotografía SUCIA guardada (participantes, correos, sesiones, preguntas, evidencia,
+  archivos, `P3GM`): nada de eso sale en `paginaAprobar`.
+- **M6** en `20260924000002`, `aprobacion_identificar` sin `for update` sobre la solicitud (el advisory lock
+  por proceso ya serializa el conteo) + test de que no espera un bloqueo ajeno.
+- Commit sugerido: `fix(aprobar): la capa pública exige el acceso y devuelve solo lo que se pinta`.
+- **Después, el controlador** reescribe en el plan la Task 7.6 (`page.tsx` y `actions.ts` de `/aprobar`)
+  sobre `paginaAprobar`/`responderConAcceso`/`ipDelCliente`, y en la acción `identificarAction` devuelve
+  solo `{ ok:false, error }` (M2). Luego **2.7** (npm test, tsc, build, START-HERE) y **F3**.
+
+**Cómo se está ejecutando (repetir igual):** por tarea, implementador → revisión (spec + calidad; opus y
+con mentalidad adversarial en lo de seguridad) → arreglos por el mismo implementador → verificación del
+controlador (tests + diff). Al subagente se le da el **rango de líneas** de su tarea
+(`grep -n "^### Task" <plan>`) + las reglas (líneas 40–66) + lo ya hecho que le afecte, no el plan
+entero. **Las revisiones están encontrando defectos del propio plan** (SQL y seguridad): se corrigen plan
+y spec en un commit `docs(plan)` y, desde entonces, **manda el código** (el plan lo dice en cada nota).
+
+**Decisiones tomadas durante la ejecución (ya en spec/plan/código; no re-litigar):**
+- **SVG** (`lib/captura/svg.ts`): lista blanca + escáner lineal (sin regex sobre la entrada), falla cerrado;
+  fuera `<use>`, `<style>`, `<a>`, SMIL y todo lo que tenga `:`; `marker-*` solo en path/line/polyline/
+  polygon y fuera de `<marker>`; `<marker>` solo como hijo de `<defs>`; ≤ 64 atributos; 2 MB en bytes.
+  Enviar con un SVG que no se sanea → error `diagrama` (visible, no se envía sin diagrama).
+- **Cookie de `/aprobar`** (`lib/aprobar/firma.ts`): `exigirSecreto` (≥ 32), subclaves derivadas
+  (`acceso`/`ip`), `leerAcceso(…, { solicitud })` atada a la solicitud del token.
+- **La evidencia no se borra con el proceso**: `aprobacion_solicitudes.proceso_id` es `on delete restrict`;
+  «Eliminar proceso» solo para procesos nunca enviados (23503 → «Este proceso ya pasó por aprobación…»).
+- Policy de insert de `procesos` exige `created_by = auth.uid()` (o null); `rev >= 0`; permisos desde
+  `revoke all` + grants explícitos.
+- **Funciones SQL** más estrictas que el plan (manda la migración): códigos nuevos `aprobada`, `invalido`,
+  `estado` (versión siguiente solo desde revisión/aprobado), `fecha` (registro manual: día de Bogotá entre
+  el envío y hoy, y la final no antes del último visto bueno), `documento`; `crear_version_siguiente(…,
+  p_tobe)` solo hace `jsonb_set` de `versiones.tobe`; intentos contados **por proceso** con advisory lock,
+  solo se graban los fallidos; `lock_timeout` 2 s; `codigo_hash` recalculado en SQL; `registrada_at`.
+- Las funciones que suben `rev` ponen `ultimo_guardado = null`; el reintento propio es solo
+  `ultimo_guardado === guardadoId` (§5.3). `cambiarPrefijo(db, id, prefijo, revEsperada)` sube el `rev`.
+- Vista `kaze.procesos_lista` (`security_invoker`) para la lista; `guardarProceso` rechaza `estructura`
+  y `caracteres` (NUL o surrogates).
+- Capa de aprobación: remitente y registrador salen **de la sesión** (no se pasan); errores específicos
+  `demasiadas_personas`, `datos_persona {contacto, campo, maximo}`, `documento_grande`.
+- La migración de Storage (6.1) lleva el timestamp de su creación, **posterior** a la última del directorio.
+
+**Coordinación con la otra sesión (Editor A3), mismo `main`:**
+- `npm run db:reset` recrea la base local de las dos; si un test falla con `AuthRetryableFetchError`,
+  la otra sesión reseteó: esperar y repetir. Commits con `git add <archivos>` o `git commit -- <archivos>`.
+- La otra sesión **ya hizo push** una vez y arrastró commits de Captura hasta `91bd098` (lógica pura:
+  inofensivo). **Hoy `main` va 46 commits por delante de `origin`** con migraciones de las dos líneas.
+  Las de Captura (`20260924000001/2`) aún se editan **en su sitio** porque no están en producción: **nadie
+  debe hacer `db push` ni push sin coordinarlo** con el usuario (Tareas 8.4 de Captura y 9.6 del Editor A3).
+
+**Pendientes del usuario (Captura):**
+- ¿Corregir el bug del prototipo en ramas paralelas del relato? (`narrador.ts`, comentario junto a
+  `R(mayus1(...), r)`; hoy dice «Sí, todo cruza: sigue en el paso 6…» en vez de «El paso 6 (…)»).
+- ¿Código de aprobación de 4 o 6 caracteres aleatorios? (decisión de §1.2; hoy 4).
+- Agregar `"reference/**"` a `globalIgnores` de `eslint.config.mjs` (el agente no puede editarlo).
+- En F8: `KAZE_URL` (Config) y `KAZE_APROBAR_SECRETO` (Secret) en Vercel.
+
+**Trampas del entorno que NO hay que redescubrir:**
+- La herramienta Write/Edit **convierte los escapes `\uXXXX` en caracteres literales** (invisibles en el
+  caso de los diacríticos combinantes). Verificar con `LC_ALL=C.UTF-8 grep -nP "[\x{0300}-\x{036f}]"` y
+  reescribir la línea con `node -e` armando la barra con `String.fromCharCode(92)`.
+- En Next 16 + Turbopack el CSS compilado está en `.next/static/chunks/*.css`, no en `.next/static/css/`.
+- En scripts `npx tsx` fuera del repo, importar con ruta `C:/Users/...` (no `/c/Users/...`).
+- Backlog anotado: retención de `aprobacion_intentos.ip_hash`; limpieza de huérfanos de Storage; agregar
+  `tareaBpmn` al tipo `Actividad` al portar `sincronizar` (5.2); índices redundantes en `aprobacion_*`.
+
 `npm run e2e` (Playwright) necesita el stack local levantado y seedeado (`npx supabase status`), y
-`.env.local` con `KAZE_URL` y `KAZE_APROBAR_SECRETO`.
+`.env.local` con `KAZE_URL` y `KAZE_APROBAR_SECRETO` (ya están en local).
 
 ## Plan en ejecución: Editor A3 (otra línea de trabajo, en paralelo a Captura)
 
@@ -442,35 +534,42 @@ La migración y el SSO están **cerrados**. Lo que sigue, en paralelo y en sesio
 - **Captura de procesos**: en ejecución (ver la primera sección). Reemplazó al diagramador BPMN: el
   spec `docs/superpowers/specs/2026-07-26-kaze-diagramador-bpmn-design.md` queda **sustituido** por
   `docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md`.
-- **Editor A3**: en brainstorming (ver "En brainstorming: Editor A3").
+- **Editor A3**: en ejecución (ver "Plan en ejecución: Editor A3").
 
 Después, el orden previsto sigue siendo: Casos de negocio → Indicadores → Kanban → Vista de Cliente.
 
-## Prompt para retomar (copiar y pegar en la siguiente sesión)
+## Prompt para retomar Captura de procesos (copiar y pegar en la siguiente sesión)
 
 ```
-Retoma el proyecto Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md
-y AGENTS.md, y verifica git log + git status (rama main, origin github.com/pauldv-coder/Kaze).
+Retoma Captura de procesos de Kaze en C:\Users\pauld\dev\cota. Lee docs/superpowers/START-HERE.md
+(sección "Plan en ejecución: Captura de procesos (BPMN)") y AGENTS.md, y verifica git log +
+git status (rama main, origin github.com/pauldv-coder/Kaze).
 
-ESTADO: el plan en ejecución es Captura de procesos (BPMN):
-docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md, spec
-docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md. F0 está cerrada
-(commits f334328, 7770156 y el de START-HERE). Sigue el plan desde la primera tarea ⬜
-(inicio de F1) con superpowers:subagent-driven-development — subagentes SIEMPRE en
-primer plano (nunca run_in_background).
+El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
+docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
+ejecución con superpowers:subagent-driven-development. F0 y F1 están cerradas; en F2 van
+2.1–2.5. Sigue exactamente donde dice START-HERE: primero la ronda de arreglos de la 2.6
+(I1, M1, M3–M6; hay un tests/captura/ip.test.ts sin commitear que dejó el subagente
+cortado), luego reescribe la Task 7.6 del plan sobre las funciones nuevas, cierra F2
+(2.7) y sigue con F3 sin pararte a preguntarme entre tareas. Por tarea: implementador →
+revisión (spec + calidad; opus y adversarial en lo de seguridad) → arreglos del mismo
+implementador → verificación tuya (tests + diff). A cada subagente pásale el rango de
+líneas de su tarea (grep -n "^### Task" <plan>) y las reglas (líneas 40–66), no el plan
+entero. Si una revisión encuentra un defecto del propio plan, corrige plan y spec (commit
+docs(plan)) antes de aplicarlo en código; desde ahí manda el código. Al cerrar cada fase,
+actualiza la tabla de START-HERE (solo la sección de Captura).
 
-El plan de migración a esquema `kaze` + SSO (docs/superpowers/plans/2026-09-20-kaze-migracion-esquema-sso.md)
-ya NO está en pausa: T11 está desplegada y el SSO FUNCIONA entre Kaze y el HUB (verificado
-el 2026-09-25 con curl, sin navegador). De ese plan solo quedan los Steps 2-3 de la T12,
-la T13 (tile en hub.modules) y la T14 (docs), más tres pasos [USUARIO] de dashboard que
-están listados en "Pendientes conocidos" — el que más urge es Settings → Git del proyecto
-vento-cms, porque el CMS no despliega y su commit del SSO espera en origin/main.
+OJO: el Editor A3 lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
+lib/a3, app/(app)/proyectos/[code], tests/data/a3-*, las migraciones 20260926*, ni su
+plan/spec; haz git add por nombre de archivo (nunca -A ni .) o git commit -- <archivos>;
+no reescribas su sección ni su prompt en START-HERE. Un db:reset recrea la base de las dos
+sesiones: si un test falla con AuthRetryableFetchError, espera y repite. NO hagas push ni
+`npx supabase db push` sin preguntarme (push = deploy y arrastra también sus commits).
 
-No introduzcas contraseñas ni pegues claves en servicios externos: eso lo hago yo. Push
-a main y `supabase db push` solo coordinados conmigo (push = deploy).
-
-Antes de trabajar en local: arranca Docker Desktop y haz `npx supabase start` (puertos
-553xx; no tocar *_loro). En bash usa rutas /c/Users/..., no C:\Users\...
+No introduzcas contraseñas ni pegues claves en servicios externos: eso lo hago yo. A los
+subagentes, TODO en primer plano (nunca run_in_background). Antes de trabajar en local:
+Docker Desktop y `npx supabase status` (si no corre, `npx supabase start`; puertos 553xx;
+no tocar *_loro). En bash usa rutas /c/Users/..., no C:\Users\...
 ```
 
 ## Coordenadas
