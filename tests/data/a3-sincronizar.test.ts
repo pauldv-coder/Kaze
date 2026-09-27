@@ -128,22 +128,26 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
   it('bloqueo por C2 con trabajo no retira C1 intacta, y tampoco aplica renombres ni altas nuevas (atomicidad)', async () => {
     const p = await proyectoDePrueba()
     try {
-      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 0)
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true), prop('P4', 'C4', true)]), 0)
       const antes = await accionesPlan(p.id)
       const c2 = antes.find(a => a.contramedida === 'C2')!
       await TRABAJO.estado(c2.id)
       const contenidoAntes = await contenidoA3(p.id)
 
-      // El guardado bloqueado intenta retirar C1 y C2, renombrar C1 y además dar de alta C3: nada de eso
-      // debe aplicarse (todo o nada).
+      // El guardado bloqueado intenta retirar C1 y C2, renombrar C1 (que sale del plan, así que el bucle de
+      // renombrado ni la mira) y C4 (que SÍ se queda deseada, así que sin atomicidad sí se renombraría), y
+      // además dar de alta C3: nada de eso debe aplicarse (todo o nada).
       const { data } = await guardar(carmen, p.id, 5,
-        paso5([prop('P1', 'C1', false), prop('P2', 'C2', false), prop('P3', 'C3', true)], { C1: 'Renombrada' }), 1)
+        paso5([prop('P1', 'C1', false), prop('P2', 'C2', false), prop('P3', 'C3', true), prop('P4', 'C4', true)],
+          { C1: 'Renombrada', C4: 'Renombrada' }), 1)
       expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C2', rev: 1 })
 
-      // Nada se retiró, nada se renombró y no apareció C3: mismos ids y mismos títulos que antes del intento.
+      // Nada se retiró, nada se renombró (ni C1 ni C4) y no apareció C3: mismos ids y mismos títulos que
+      // antes del intento.
       const despues = await accionesPlan(p.id)
       expect(despues.map(a => a.id).sort()).toEqual(antes.map(a => a.id).sort())
       expect(despues.find(a => a.contramedida === 'C1')?.titulo).toBe('Contramedida C1')
+      expect(despues.find(a => a.contramedida === 'C4')?.titulo).toBe('Contramedida C4')
       expect(despues.some(a => a.contramedida === 'C3')).toBe(false)
       expect((await filaPaso(p.id, 5))?.rev).toBe(1)
       expect(await contenidoA3(p.id)).toEqual(contenidoAntes)
@@ -249,6 +253,14 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
       expect(error).toBeNull()
       expect(data).toMatchObject({ resultado: 'ok' })
       expect((await accionesPlan(p.id))[0].titulo).toBe('Contramedida C1')
+    } finally { await p.borrar() }
+  })
+
+  it('el recorte no quita EM SPACE (U+2003): no es parte del límite', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: '\u2003Andon' }), 0)
+      expect((await accionesPlan(p.id))[0].titulo).toBe('\u2003Andon')
     } finally { await p.borrar() }
   })
 
