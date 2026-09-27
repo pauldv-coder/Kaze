@@ -137,7 +137,7 @@ El Editor A3 es la pantalla que se abre al hacer clic en un proyecto de `/proyec
 `a3_content`. **No existe todavía**: hoy la app en producción es solo la portada (lista + `/admin`).
 El usuario lo priorizó el 2026-09-25.
 
-**Estado (2026-09-26):** el usuario **aprobó el plan** y está **en ejecución** con
+**Estado (2026-09-27):** el usuario **aprobó el plan** y está **en ejecución** con
 `superpowers:subagent-driven-development` (subagentes **siempre en primer plano**).
 
 - **Spec:** `docs/superpowers/specs/2026-09-25-kaze-editor-a3-design.md` (manda sobre las notas del
@@ -150,41 +150,23 @@ El usuario lo priorizó el 2026-09-25.
 | Tarea | Estado |
 |---|---|
 | 0.1 Tablas, RLS, permisos, relleno | ✅ `6e0c25b` + arreglos de revisión `bbc51d9` + pruebas `68acb6c` |
-| 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | ✅ `c57e3e9` + arreglos `ccd8875` (aprobada en re-revisión). Dos menores pasan como paso previo de la 0.3: renombrar el test de `anon` de `marcar` en `a3-funciones.test.ts` («…anon no llega al esquema (42501)») y probar `p_completo` nulo → 22004 |
-| 0.3 Sincronización del paso 5 | 🔄 `f2cf083` (menores de la 0.2) + `8687ce2` (la tarea): ✅ de spec; la revisión de calidad **pidió arreglos y aún NO se han aplicado** (el subagente se cortó por el límite semanal antes de empezar; árbol limpio) |
-| 0.4 `plan_cambiar_cierre` · 0.5 cierre de F0 | ⬜ |
+| 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | ✅ `c57e3e9` + arreglos `ccd8875` + menores `f2cf083` |
+| 0.3 Sincronización del paso 5 | ✅ `8687ce2` + arreglos `eee766b`, `11dde89`, `c30b2aa` (plan/spec `14848a1`); aprobada en la re-revisión de calidad |
+| 0.4 `plan_cambiar_cierre` | 🔄 plan/spec ajustados antes de implementar (`d518e70`: `for no key update`, helpers de prueba que lanzan, tres pruebas más) |
+| 0.5 Cierre de F0 | ⬜ |
 
-**Siguiente: ronda de arreglos de la 0.3** (un implementador nuevo; el plan y el spec ya están al día
-en `e7a9ef2`). Luego re-revisión de calidad de la 0.3 (dar al revisor `8687ce2` + el commit de
-arreglos), y seguir con la 0.4. Lo que hay que aplicar:
-- **A) `20260926000002_…funciones.sql`:** volver a sustituir el cuerpo de `a3_guardar_paso` por el del
-  plan (Task 0.3, Step 3). Cambios respecto a `8687ce2`:
-  - `v_deseadas` con `case when jsonb_typeof(p_contenido -> 'propuestas') = 'array' …`,
-    `(x -> 'alPlan') = 'true'::jsonb` y `x ->> 'cm' in ('C1'…'C5')`, más el comentario del RLS por cliente;
-  - el `for update` bloquea **solo** las acciones que se retiran (`and not (contramedida = any (v_deseadas)) order by id`);
-  - **nuevo, decisión del usuario:** con el paso 6 `done` (línea base) no se retira ninguna acción →
-    `bloqueado` con «El plan está completo (línea base): reabre el Paso 6 para retirar Cn.», con `rev` y
-    `contenido`, **antes** de la guardia de trabajo y de cualquier escritura;
-  - recorte del título con `btrim(…, E' \t\n\r ')`.
-- **B) `20260926000001_kaze_editor_a3.sql`:** tras `create sequence kaze.actions_code_seq;`, el
-  `select setval(…)` del plan (Task 0.1) para numerar tras el mayor `AC-n` existente.
-- **C) `tests/data/a3-sincronizar.test.ts`, pruebas nuevas:**
-  - atomicidad con varias contramedidas: C1 intacta + C2 con trabajo → `bloqueado` C2 y C1 sigue viva;
-    C1 y C3 con trabajo → nombra C1;
-  - línea base: paso 6 `done` → `bloqueado` con ese motivo y la acción sigue; con el paso 6 en `wip`, se retira;
-  - renombrar a título vacío o solo espacios o tabuladores → `Contramedida Cn`;
-  - `rev` atrasado + cambio que se bloquearía → `conflicto`, no `bloqueado`;
-  - reintento con el mismo `guardado_id` no vuelve a sincronizar (borrar la acción creada y reintentar:
-    no se recrea);
-  - acción sin contramedida junto a una cm deseada: no se renombra ni se reclama;
-  - entrada mala por RPC directo: `propuestas` objeto o `null` → sin error ni acciones; `alPlan: "true"`
-    o `1` no cuenta; `cm: 'C9'` se ignora.
-- Commit sugerido: `fix(editor-a3): línea base bloquea el retiro, bloqueo acotado y entrada robusta`.
+**Siguiente: Task 0.4** (implementador nuevo), luego 0.5 y F1.
+
+**Pregunta abierta al usuario (no bloquea; mientras no conteste, se sigue el spec):** con el plan en
+línea base (paso 6 completo), ¿se puede **agregar** una contramedida nueva al plan desde el paso 5? Hoy
+sí (en §4.3 crear no tiene condición): la acción nace sin fechas y, como la primera fecha no cuenta como
+cambio, entra al plan sin rastro en el Control de cambios. Alternativas: bloquearlo como el retiro, o
+permitirlo registrándolo. Afecta a la Task 6.1 (UI del paso 5) y quizá a `a3_guardar_paso`.
 
 **Cómo se está ejecutando (repetir igual):** por tarea, implementador (sonnet) → revisión de spec
 (sonnet) → revisión de calidad (opus) → arreglos por el mismo implementador → re-revisión. Al
 implementador se le da el **rango de líneas** de su tarea en el plan (`grep -n "^### Task" <plan>`) más
-las líneas 29–79 (reglas) y un bloque de reglas de coordinación, en vez de pegar tareas de cientos de
+las líneas 29–84 (reglas; §1 creció con la de los escapes Unicode) y un bloque de reglas de coordinación, en vez de pegar tareas de cientos de
 líneas. **Las revisiones de calidad están encontrando defectos del propio plan** (SQL): se corrigen
 plan y spec en un commit `docs(editor-a3)` antes de que el implementador los aplique.
 
@@ -211,11 +193,16 @@ plan y spec en un commit `docs(editor-a3)` antes de que el implementador los apl
 tiempos de `aprobaciones-sql.test.ts`): no bloquean, se reportan aparte. **Límites de uso:** tres
 subagentes se cortaron (dos por límite de sesión, uno por el semanal). Antes de relanzar, mirar
 `git log` y `git status`: a veces alcanzan a commitear antes de cortarse. Los ids de subagente de una
-sesión no sirven en otra: en una sesión nueva, relanzar la tarea con un implementador nuevo.
+sesión no sirven en otra: en una sesión nueva, relanzar la tarea con un implementador nuevo. Dentro de
+la misma sesión, un subagente cortado se reanuda con `SendMessage` a su id (conserva su contexto).
+**Kong tras `db:reset`:** a veces el `seed` da 502 (`AuthRetryableFetchError`) porque Kong se queda con
+la IP vieja del contenedor de auth: `docker restart supabase_kong_cota`, esperar a `healthy` y repetir.
+**Escapes Unicode:** las herramientas Edit/Write convierten `\u00a0` y compañía en el carácter
+literal (regla en §1 del plan): comprobar los bytes y, si hace falta, escribirlos con un script de Node.
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 pendiente de arreglos) |
+| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 ✅, 0.4 en curso) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
@@ -250,21 +237,27 @@ El plan docs/superpowers/plans/2026-09-26-kaze-editor-a3.md está APROBADO y en 
 con superpowers:subagent-driven-development. Sigue exactamente donde dice START-HERE:
 primero cierra lo que esté a medias (la tabla "Dónde va" y el párrafo "Siguiente"; mira
 git status por cambios del Editor A3 sin commitear), y luego la siguiente tarea ⬜, sin
-pararte a preguntarme entre tareas. Por tarea: implementador → revisión de spec →
-revisión de calidad → arreglos del mismo implementador → re-revisión. A cada subagente
-pásale el rango de líneas de su tarea en el plan (grep -n "^### Task" <plan>) y las
-líneas 29–79 de reglas, no el plan entero. Si una revisión encuentra un defecto del
-propio plan, corrige plan y spec (commit docs) antes de que se aplique en código. Al
-cerrar cada tarea/fase, actualiza la tabla de §3 del plan y la de START-HERE.
+pararte a preguntarme entre tareas.
+
+Por tarea: implementador (sonnet) → revisión de spec (sonnet) → revisión de calidad (opus)
+→ arreglos del mismo implementador → re-revisión. A cada subagente pásale el rango de
+líneas de su tarea en el plan (grep -n "^### Task" <plan>) y las líneas 29–84 de reglas,
+no el plan entero. Si una revisión encuentra un defecto del propio plan, corrige plan y
+spec (commit docs) antes de que se aplique en código; si es una decisión de producto,
+pregúntame. Al cerrar cada tarea/fase, actualiza la tabla de §3 del plan y la de
+START-HERE. Si un subagente se corta por límite de uso, mira git log/status antes de
+relanzarlo (a veces alcanza a commitear).
 
 El prototipo (solo referencia visual) está en
 reference/prototype/Cota - Editor A3 v2.dc.html; léelo con grep (en el panel del navegador
 sale como instantánea sin renderizar).
 
 OJO: Captura de procesos lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
-lib/captura, app/(app)/procesos, reference/captura ni su plan/spec; haz git add por nombre
-de archivo (nunca -A ni .); no reescribas su sección ni su prompt en START-HERE; y no hagas
-push sin preguntarme (push = deploy y arrastra también sus commits).
+lib/captura, app/(app)/procesos, reference/captura, lib/data/procesos.ts,
+lib/data/aprobaciones.ts, lib/auth/guards.ts ni su plan/spec; haz git add por nombre de
+archivo (nunca -A ni .); no reescribas su sección ni su prompt en START-HERE; y no hagas
+push sin preguntarme (push = deploy y arrastra también sus commits). npm run db:reset
+recrea la base local de las dos sesiones: tras cada reset, npm run seed.
 
 No introduzcas contraseñas ni pegues claves en servicios externos: eso lo hago yo. A los
 subagentes, TODO en primer plano (nunca run_in_background). En bash usa rutas /c/Users/...,

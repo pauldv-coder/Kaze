@@ -70,6 +70,11 @@ plan (ya volcadas en el spec):
   `estado-bien`, `estado-alerta`, `estado-mal`, `estado-alerta-texto`, `sugerencia-ia`…); **no** crear
   `tailwind.config.ts`. En SVG, colores con `var(--color-…)`.
 - Archivos UTF-8 sin BOM (herramienta Write). En bash, rutas `/c/Users/...`.
+- **Escapes Unicode en el código (`\u00a0`, `\u2003`, `\ufffd`…):** las herramientas
+  Edit/Write los convierten en el carácter literal, invisible, y una prueba así deja de probar lo que
+  dice. Nunca caracteres invisibles literales en el código: tras escribir un escape, comprobar los
+  bytes (`grep -n 'u00a0' <archivo>` lo encuentra y `grep -c $'\xc2\xa0' <archivo>` da 0); si
+  quedó literal, reescribirlo con un script de Node (`String.fromCharCode(92) + 'u00a0'`).
 - Credenciales: los tests usan la demo local `carmen@cota.test` / `ajeno@cota.test` con
   `cota-demo-2026` (AGENTS.md). **Nunca** contra producción; el agente no escribe contraseñas reales.
 - Commits frecuentes estilo conventional, terminados con
@@ -126,7 +131,7 @@ e2e/editor-a3.spec.ts            E2E
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 0.1 ✅ (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 ✅ (`c57e3e9`, `ccd8875`) · 0.3 pendiente de arreglos de revisión (`f2cf083`, `8687ce2`) |
+| F0 Base de datos | 0.1–0.5 | 🔄 0.1 ✅ (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 ✅ (`c57e3e9`, `ccd8875`, `f2cf083`) · 0.3 ✅ (`8687ce2`, `eee766b`, `11dde89`, `c30b2aa`) · 0.4 en curso |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
