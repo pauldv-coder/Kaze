@@ -1,9 +1,12 @@
 -- 20260924000002_kaze_captura_funciones.sql — Escrituras de la aprobación y del número de versión (§4.2).
--- Todas: security invoker y search_path fijo. Las que cambian la solicitud o el proceso los bloquean
--- (for update) y validan BAJO ese bloqueo; aprobacion_identificar solo lee la solicitud y serializa sus
--- intentos con un advisory lock por proceso. Solo service_role las ejecuta; los alter default
--- privileges de 20260920000002 dan EXECUTE a authenticated y el esquema kaze está expuesto: sin el
--- revoke, cualquier autenticado del ecosistema (CMS, HUB) podría llamarlas por RPC.
+-- Todas: security invoker y search_path fijo. Las que cambian la solicitud o el proceso los bloquean y
+-- validan BAJO ese bloqueo: el proceso con `for update`; la solicitud con `for no key update`, que
+-- excluye a las demás que la cambian pero no al FOR KEY SHARE con que la FK de aprobacion_intentos la
+-- lee (grabar un intento fallido no espera a nadie; ninguna cambia la clave de una solicitud).
+-- aprobacion_identificar solo lee la solicitud y serializa sus intentos con un advisory lock por
+-- proceso. Solo service_role las ejecuta; los alter default privileges de 20260920000002 dan EXECUTE a
+-- authenticated y el esquema kaze está expuesto: sin el revoke, cualquier autenticado del ecosistema
+-- (CMS, HUB) podría llamarlas por RPC.
 --
 -- Argumentos: un null no se cuela por un `if x <> y` / `if x not in (...)` (la condición da null y
 -- plpgsql no entra al if). Por eso cada argumento se valida con su `is null` explícito ANTES de
@@ -148,9 +151,10 @@ begin
   select id into v_per from kaze.aprobacion_personas where solicitud_id = v_sol and codigo_hash = p_codigo_hash;
   if v_per is null then
     -- Solo los fallidos se graban: son los que cuentan, y un acierto no necesita dejar ip_hash.
-    -- Este insert sí puede esperar: su FK lee la solicitud con FOR KEY SHARE, que choca con el for update
-    -- de registrar, retirar o crear_version_siguiente (lo acota el lock_timeout). Mientras espera retiene
-    -- el advisory lock, así que los demás intentos del proceso, también los aciertos, esperan detrás.
+    -- Su FK lee la solicitud con FOR KEY SHARE, compatible con el for no key update de registrar, retirar
+    -- y crear_version_siguiente: no los espera. Solo esperaría un bloqueo de clave (un for update directo
+    -- o un delete de la solicitud), acotado por el lock_timeout; mientras tanto retendría el advisory lock
+    -- y los demás intentos del proceso, también los aciertos, esperarían detrás.
     insert into kaze.aprobacion_intentos (solicitud_id, ip_hash, ok) values (v_sol, p_ip_hash, false);
     return jsonb_build_object('error', 'codigo');
   end if;
@@ -166,7 +170,9 @@ as $$
 declare v_estado text; v_enviada timestamptz; v_per kaze.aprobacion_personas; v_nuevo text;
         v_dia date; v_ultimo_vobo timestamptz;
 begin
-  select estado, enviada_at into v_estado, v_enviada from kaze.aprobacion_solicitudes where id = p_solicitud for update;
+  -- for no key update: excluye a otro registro, al retiro y a la versión siguiente, no a la FK de los
+  -- intentos (ver la cabecera).
+  select estado, enviada_at into v_estado, v_enviada from kaze.aprobacion_solicitudes where id = p_solicitud for no key update;
   if v_estado is null then return 'no_existe'; end if;
   if v_estado <> 'revision' then return 'cerrada'; end if;
   select * into v_per from kaze.aprobacion_personas where id = p_persona and solicitud_id = p_solicitud;
@@ -224,7 +230,7 @@ create function kaze.aprobacion_retirar(p_solicitud uuid) returns text
 as $$
 declare v_estado text;
 begin
-  select estado into v_estado from kaze.aprobacion_solicitudes where id = p_solicitud for update;
+  select estado into v_estado from kaze.aprobacion_solicitudes where id = p_solicitud for no key update;
   if v_estado is null then return 'no_existe'; end if;
   if v_estado <> 'revision' then return 'no_abierta'; end if;
   update kaze.aprobacion_solicitudes set estado = 'retirada', cerrada_at = now() where id = p_solicitud;
@@ -261,13 +267,13 @@ begin
   end if;
   -- La versión siguiente solo se crea desde `revision` o `aprobado` («Crear As-Is v2 para editar»,
   -- como en el prototipo, §5.7). Estado derivado (§6.2): la solicitud de ronda más alta del número
-  -- actual; sin solicitud, o retirada, es borrador. Se bloquea también esa solicitud: registrar y
-  -- retirar la bloquean a ella (no al proceso), y sin este `for update` un retiro concurrente la
-  -- dejaría en borrador entre la lectura y el cambio de número.
+  -- actual; sin solicitud, o retirada, es borrador. Se bloquea también esa solicitud (for no key update,
+  -- como registrar y retirar, que la bloquean a ella y no al proceso): sin este bloqueo, un retiro
+  -- concurrente la dejaría en borrador entre la lectura y el cambio de número.
   select estado into v_estado from kaze.aprobacion_solicitudes
     where proceso_id = p_proceso and version = p_version
       and numero = case p_version when 'asis' then v_asis else v_tobe end
-    order by ronda desc limit 1 for update;
+    order by ronda desc limit 1 for no key update;
   if v_estado is null or v_estado not in ('revision', 'aprobada') then
     return jsonb_build_object('error', 'estado');
   end if;
@@ -285,7 +291,8 @@ end $$;
 
 -- La página pública y el registro no esperan un bloqueo más de 2 s: mejor un error (55P03) que una
 -- petición colgada (el authenticator de PostgREST trae lock_timeout = 8s). identificar no bloquea la
--- solicitud, pero puede esperar el advisory lock de su proceso y, al grabar un fallido, la FK.
+-- solicitud, pero puede esperar el advisory lock de su proceso y, al grabar un fallido, la FK si alguien
+-- tiene la solicitud con un bloqueo de clave.
 alter function kaze.aprobacion_identificar(text, text, text) set lock_timeout = '2s';
 alter function kaze.aprobacion_registrar(uuid, uuid, text, text, text, uuid, timestamptz) set lock_timeout = '2s';
 

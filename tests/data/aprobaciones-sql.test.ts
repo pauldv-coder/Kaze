@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import type { PostgrestError } from '@supabase/supabase-js'
 import {
-  adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, cronometrar, limpiarProcesos, retenerSolicitud, type DB,
+  adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, cronometrar, limpiarProcesos, retener, retenerSolicitud, type DB,
 } from './_captura'
 import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
@@ -440,39 +440,67 @@ describe('aprobacion_registrar', () => {
   })
 })
 
-describe('bloqueos: identificar no bloquea la solicitud; lock_timeout de 2 s', () => {
+describe('bloqueos: identificar no espera a quien cambia la solicitud; lock_timeout de 2 s', () => {
   const rpcIdentificar = (c: DB, token: string, codigo: string) =>
     c.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp('1.1.1.1', SAL) })
+  const rpcRegistrar = (c: DB, sol: string, per: string) =>
+    c.rpc('aprobacion_registrar', { p_solicitud: sol, p_persona: per, p_decision: 'aprobado', p_comentario: null as never,
+      p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })
+  const decisiones = async (sol: string) => (await db.from('aprobacion_personas').select('decision').eq('solicitud_id', sol)).data!.map(p => p.decision)
 
-  it('con la solicitud retenida (for update) por otra conexión: identificar con el código correcto responde sin esperar; registrar falla con 55P03 en ~2 s', async () => {
+  /** Las tres funciones que bloquean la solicitud, llamadas DE VERDAD dentro de la transacción retenida.
+   *  Si no responden ok, el `do` lanza y `listo` rechaza: así consta que tomaron su bloqueo. */
+  type Retenible = { sol: string; carlos: string; proceso: string; rev: number }
+  const A_MEDIAS: Record<string, (x: Retenible) => string> = {
+    aprobacion_registrar: x => `do $$ begin if kaze.aprobacion_registrar('${x.sol}', '${x.carlos}', 'aprobado', null, 'enlace', null, null)`
+      + ` <> 'ok' then raise exception 'registrar no respondió ok'; end if; end $$`,
+    aprobacion_retirar: x => `do $$ begin if kaze.aprobacion_retirar('${x.sol}') <> 'ok' then raise exception 'retirar no respondió ok'; end if; end $$`,
+    // Con la solicitud del As-Is en revisión y el rev al día, retira esa solicitud (for no key update) y
+    // sube el número (for update del proceso).
+    crear_version_siguiente: x => `do $$ begin if kaze.crear_version_siguiente('${x.proceso}', 'asis', ${x.rev}, null) ? 'error'`
+      + ` then raise exception 'crear_version_siguiente respondió error'; end if; end $$`,
+  }
+
+  it.each(Object.keys(A_MEDIAS))('con %s a medio correr en otra transacción: código malo → codigo en < 1 s y se graba; código bueno → ok en < 1 s; otro registrar sí espera: 55P03 en ~2 s', async fn => {
+    const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
+    const s = r.solicitud as string
+    const [marta, carlos] = [await personaPorCodigo(s, 'CBM-01-P3GM'), await personaPorCodigo(s, 'CBM-04-C8WQ')]
+    const retenida = retener(A_MEDIAS[fn]({ sol: s, carlos, proceso: p.id, rev: r.rev as number }), 5)
+    await retenida.listo
+    const [mal, bien, reg] = await Promise.all([
+      cronometrar(rpcIdentificar(db, token, 'MAL-00-0000')),
+      cronometrar(rpcIdentificar(adminDb(), token, 'CBM-01-P3GM')),
+      cronometrar(rpcRegistrar(adminDb(), s, marta)),
+    ])
+    await retenida.fin
+    // El FOR KEY SHARE de la FK del intento no choca con su for no key update: no espera a nadie.
+    expect(mal.r.error).toBeNull()
+    expect(mal.r.data).toEqual({ error: 'codigo' })
+    expect(mal.ms).toBeLessThan(1000)
+    expect(bien.r.error).toBeNull()
+    expect(bien.r.data).toEqual({ solicitud: s, persona: marta })
+    expect(bien.ms).toBeLessThan(1000)
+    // Pero las que cambian la solicitud siguen en fila: registrar espera el lock_timeout y falla.
+    expect(reg.r.error?.code).toBe('55P03')
+    expect(reg.ms).toBeGreaterThanOrEqual(1900)
+    expect(reg.ms).toBeLessThan(4000)
+    // La transacción retenida se deshizo; el intento fallido iba en la suya y quedó.
+    expect(await intentosDe(s)).toBe(1)
+    expect(await estado(s)).toBe('revision')
+    expect(await decisiones(s)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+  }, 15_000)
+
+  it('caso residual, un bloqueo de CLAVE (for update directo; también lo toma un delete): el código bueno entra enseguida, pero el intento fallido espera su FK → 55P03 en ~2 s y no queda grabado', async () => {
     const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
     const s = r.solicitud as string, marta = await personaPorCodigo(s, 'CBM-01-P3GM')
     const retenida = retenerSolicitud(s, 5)
     await retenida.listo
-    const [ide, reg] = await Promise.all([
-      cronometrar(rpcIdentificar(db, token, 'CBM-01-P3GM')),
-      cronometrar(adminDb().rpc('aprobacion_registrar', { p_solicitud: s, p_persona: marta, p_decision: 'aprobado', p_comentario: null as never,
-        p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })),
-    ])
-    await retenida.fin
-    // identificar solo LEE la solicitud: un for update ajeno no lo detiene.
-    expect(ide.r.error).toBeNull()
-    expect(ide.r.data).toEqual({ solicitud: s, persona: marta })
-    expect(ide.ms).toBeLessThan(1000)
-    // registrar sí la bloquea: espera el lock_timeout y falla, en vez de colgar la petición.
-    expect(reg.r.error?.code).toBe('55P03')
-    expect(reg.ms).toBeGreaterThanOrEqual(1900)
-    expect(reg.ms).toBeLessThan(4000)
-    expect((await db.from('aprobacion_personas').select('decision').eq('id', marta).single()).data!.decision).toBe('pendiente')
-  }, 15_000)
-
-  it('con un código MALO sí espera: grabar el intento valida su FK (FOR KEY SHARE sobre la solicitud), que choca con el for update ajeno → 55P03 en ~2 s y el intento no queda', async () => {
-    const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
-    const s = r.solicitud as string
-    const retenida = retenerSolicitud(s, 5)
-    await retenida.listo
+    // En serie: mientras el fallido espera, retiene el advisory lock del proceso y el bueno esperaría detrás.
+    const bien = await cronometrar(rpcIdentificar(db, token, 'CBM-01-P3GM'))
     const mal = await cronometrar(rpcIdentificar(db, token, 'MAL-00-0000'))
     await retenida.fin
+    expect(bien.r.data).toEqual({ solicitud: s, persona: marta })
+    expect(bien.ms).toBeLessThan(1000)
     expect(mal.r.error?.code).toBe('55P03')
     expect(mal.ms).toBeGreaterThanOrEqual(1900)
     expect(mal.ms).toBeLessThan(4000)
