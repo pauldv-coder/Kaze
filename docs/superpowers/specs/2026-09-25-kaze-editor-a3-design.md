@@ -365,8 +365,9 @@ Dentro de `a3_guardar_paso(…, 5, …)`, a partir del contenido que se acaba de
 - Las acciones con `contramedida` nula no se tocan nunca.
 - Contramedidas deseadas y títulos se calculan con **la misma regla en SQL y en `lib/a3/pick.ts`**:
   `alPlan` solo cuenta si es exactamente `true`, `cm` solo C1–C5, `propuestas` que no sea un arreglo
-  cuenta como vacío, y el recorte del título quita espacios, tabuladores, saltos de línea y NBSP en
-  los dos lados.
+  cuenta como vacío, un título que no sea texto cuenta como ausente, y el recorte del título quita
+  espacios, tabuladores, saltos de línea y NBSP en los dos lados (en el código, escritos como escapes:
+  `\u00A0` en SQL, `\u00a0` en TS; nunca el carácter invisible).
 
 ### 4.4 Pasos 6–7 y KPIs (escrituras de fila)
 
@@ -426,7 +427,8 @@ podría desincronizarla, y se acepta por §4.8 (mismo nivel de confianza que sob
 
 - Un **normalizador escrito a mano por paso** en `lib/a3/` (como `normalizarProceso` de Captura),
   aplicado **en el servidor** antes de llamar a `a3_guardar_paso`: descarta claves desconocidas, fuerza
-  tipos y enumerados, recorta longitudes (§3.2), aplica los topes, parsea decimales en formato es-CO
+  tipos y enumerados, recorta longitudes (§3.2) por puntos de código y sin dejar sustitutos UTF-16
+  sueltos (Postgres rechaza uno suelto al convertir a `jsonb`), aplica los topes, parsea decimales en formato es-CO
   (`'6,5'` → 6.5) donde el campo es numérico, y devuelve además `tieneContenido`.
 - Nada que venga del navegador llega al `jsonb` sin pasar por él.
 - Las server actions de tablas validan igual sus campos (fechas `YYYY-MM-DD`, pesos 0–100, textos

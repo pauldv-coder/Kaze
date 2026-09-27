@@ -360,7 +360,7 @@ create sequence kaze.actions_code_seq;
 -- Numeración monótona en producción: arranca tras el mayor AC-n existente (en local la tabla está vacía
 -- al migrar y el seed inserta códigos fijos después; el bucle de a3_guardar_paso salta los ocupados).
 select setval('kaze.actions_code_seq',
-  coalesce((select max(substring(code from 4)::int) from kaze.actions where code ~ '^AC-[0-9]+$'), 0) + 1,
+  coalesce((select max(substring(code from 4)::bigint) from kaze.actions where code ~ '^AC-[0-9]{1,18}$'), 0) + 1,
   false);
 
 -- Estado y revisión de cada paso. Fila ausente = 'todo' con rev 0 (§3.3).
@@ -978,12 +978,15 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
       const k = Number((await accionesPlan(p.id))[0].code.slice(3))
-      const { error } = await admin.from('actions').insert([
+      // upsert que ignora duplicados: la secuencia es global, así que k+1 o k+2 pueden ser AC-n fijos del
+      // seed (AC-39, AC-41…). Ocupados igual cumplen la precondición; los propios caen con la cascada.
+      const { error } = await admin.from('actions').upsert([
         { code: `AC-${k + 1}`, project_id: p.id, titulo: 'Ocupa k+1', estado: 'todo' },
         { code: `AC-${k + 2}`, project_id: p.id, titulo: 'Ocupa k+2', estado: 'todo' },
-      ])
+      ], { onConflict: 'code', ignoreDuplicates: true })
       if (error) throw error
-      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 1)
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 1)
+      expect(data).toMatchObject({ resultado: 'ok' })
       const c2 = (await accionesPlan(p.id)).find(a => a.contramedida === 'C2')!
       expect(Number(c2.code.slice(3))).toBeGreaterThanOrEqual(k + 3)
     } finally { await p.borrar() }
@@ -1121,9 +1124,13 @@ begin
 
   if p_paso = 5 then
     foreach v_cm in array v_deseadas loop
-      -- El título manda desde el paso 5 (§4.3).
-      -- Mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP.
-      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm, E' \t\n\r '), ''), 'Contramedida ' || v_cm);
+      -- El título manda desde el paso 5 (§4.3). Solo cuenta si es texto (como normalizarContramedidas), con
+      -- el mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP
+      -- (escrito \u00A0 para que se vea: la base es UTF8, en local y en la alojada).
+      v_titulo := coalesce(
+        nullif(btrim(case when jsonb_typeof(p_contenido -> 'titulos' -> v_cm) = 'string'
+                          then p_contenido -> 'titulos' ->> v_cm end, E' \t\n\r\u00A0'), ''),
+        'Contramedida ' || v_cm);
       if exists (select 1 from kaze.actions where project_id = p_project_id and contramedida = v_cm) then
         update kaze.actions set titulo = v_titulo
           where project_id = p_project_id and contramedida = v_cm and titulo is distinct from v_titulo;
@@ -1716,6 +1723,12 @@ describe('texto', () => {
     expect(largo('x'.repeat(5000))).toHaveLength(4000)
     expect(corto(' con espacios ')).toBe(' con espacios ')
   })
+  it('corta por puntos de código y nunca deja un sustituto suelto', () => {
+    const e = '😀' // dos unidades UTF-16
+    expect(corto('a'.repeat(199) + e + 'b')).toBe('a'.repeat(199) + e)
+    expect(corto(e.repeat(150))).toBe(e.repeat(150))
+    expect(corto('x\ud83d')).toBe('x\ufffd')
+  })
   it('decimal: coma o punto', () => {
     expect(decimal('6,5')).toBe(6.5)
     expect(decimal('6.5')).toBe(6.5)
@@ -1784,8 +1797,13 @@ describe('listas (inmutables)', () => {
 export const MAX_CORTO = 200
 export const MAX_LARGO = 4000
 
+/** Solo strings, bien formados y cortados en `max` puntos de código. No por unidades UTF-16: cortar a
+ *  mitad de un emoji deja un sustituto suelto, que Postgres rechaza al convertir a jsonb (el guardado
+ *  fallaría en cada reintento). toWellFormed cubre el que ya llegue suelto del navegador. */
 export function texto(v: unknown, max: number): string {
-  return typeof v === 'string' ? v.slice(0, max) : ''
+  if (typeof v !== 'string') return ''
+  const s = v.toWellFormed()
+  return s.length <= max ? s : Array.from(s).slice(0, max).join('')
 }
 export const corto = (v: unknown) => texto(v, MAX_CORTO)
 export const largo = (v: unknown) => texto(v, MAX_LARGO)
@@ -2340,8 +2358,11 @@ describe('PICK (proto:1473)', () => {
   })
   it('título por defecto (mismo recorte que el SQL) y agrupado por contramedida', () => {
     expect(tituloContramedida({ C1: '  ' }, 'C1')).toBe('Contramedida C1')
-    expect(tituloContramedida({ C1: ' \t' }, 'C1')).toBe('Contramedida C1')
+    expect(tituloContramedida({ C1: '\u00a0\t' }, 'C1')).toBe('Contramedida C1')
     expect(tituloContramedida({ C2: '  Poka-yoke\n' }, 'C2')).toBe('Poka-yoke')
+    expect(tituloContramedida({ C1: '\u00a0' }, 'C1')).toBe('Contramedida C1')
+    expect(tituloContramedida({ C3: '\u00a0Kanban\u00a0' }, 'C3')).toBe('Kanban')
+    expect(tituloContramedida({ C4: '\u2003Andon' }, 'C4')).toBe('\u2003Andon') // como btrim: solo esos cinco
     const g = agruparPorContramedida({ titulos: { C1: 'Estandarizar' }, propuestas: [p('P1', 'C1', true), p('T1', 'C3', false), p('M1', 'C1', true)], flujoFuturo: [] })
     expect(g.map(x => [x.cm, x.titulo, x.propuestas.map(y => y.indice)])).toEqual([['C1', 'Estandarizar', [0, 2]], ['C3', 'Contramedida C3', [1]]])
   })
@@ -2411,8 +2432,8 @@ export function contramedidasRetiradas(antes: readonly Propuesta[], despues: rea
   return contramedidasAlPlan(antes).filter(cm => !quedan.has(cm))
 }
 
-/** MISMO recorte que a3_guardar_paso en SQL: btrim(x, E' \t\n\r '). No usar .trim() (quita más). */
-const RECORTE = /^[ \t\n\r ]+|[ \t\n\r ]+$/g
+/** MISMO recorte que a3_guardar_paso en SQL: btrim(x, E' \t\n\r\u00A0'). No usar .trim() (quita más). */
+const RECORTE = /^[ \t\n\r\u00a0]+|[ \t\n\r\u00a0]+$/g
 
 export function tituloContramedida(titulos: Contramedidas['titulos'], cm: Cm): string {
   return (titulos[cm] ?? '').replace(RECORTE, '') || `Contramedida ${cm}`
