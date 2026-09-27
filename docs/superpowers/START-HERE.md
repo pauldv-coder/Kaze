@@ -59,13 +59,35 @@ El usuario lo priorizó el 2026-09-25.
 |---|---|
 | 0.1 Tablas, RLS, permisos, relleno | ✅ `6e0c25b` + arreglos de revisión `bbc51d9` + pruebas `68acb6c` |
 | 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | ✅ `c57e3e9` + arreglos `ccd8875` (aprobada en re-revisión). Dos menores pasan como paso previo de la 0.3: renombrar el test de `anon` de `marcar` en `a3-funciones.test.ts` («…anon no llega al esquema (42501)») y probar `p_completo` nulo → 22004 |
-| 0.3 Sincronización del paso 5 · 0.4 `plan_cambiar_cierre` · 0.5 cierre de F0 | ⬜ |
+| 0.3 Sincronización del paso 5 | 🔄 `f2cf083` (menores de la 0.2) + `8687ce2` (la tarea): ✅ de spec; la revisión de calidad **pidió arreglos y aún NO se han aplicado** (el subagente se cortó por el límite semanal antes de empezar; árbol limpio) |
+| 0.4 `plan_cambiar_cierre` · 0.5 cierre de F0 | ⬜ |
 
-**Siguiente:** Tarea 0.3 (sincronización del paso 5; plan `### Task 0.3`). Su cuerpo de
-`a3_guardar_paso` ya lleva en el plan todo lo corregido en la 0.2 (`for no key update` en el proyecto,
-`is distinct from`, nulos) y además `bloqueado` devuelve `rev` y `contenido` leídos bajo el bloqueo. Si
-al retomar hay cambios del Editor A3 sin commitear (`git status`), son de una tarea cortada: revisarlos
-contra el plan y terminarla antes de seguir.
+**Siguiente: ronda de arreglos de la 0.3** (un implementador nuevo; el plan y el spec ya están al día
+en `e7a9ef2`). Luego re-revisión de calidad de la 0.3 (dar al revisor `8687ce2` + el commit de
+arreglos), y seguir con la 0.4. Lo que hay que aplicar:
+- **A) `20260926000002_…funciones.sql`:** volver a sustituir el cuerpo de `a3_guardar_paso` por el del
+  plan (Task 0.3, Step 3). Cambios respecto a `8687ce2`:
+  - `v_deseadas` con `case when jsonb_typeof(p_contenido -> 'propuestas') = 'array' …`,
+    `(x -> 'alPlan') = 'true'::jsonb` y `x ->> 'cm' in ('C1'…'C5')`, más el comentario del RLS por cliente;
+  - el `for update` bloquea **solo** las acciones que se retiran (`and not (contramedida = any (v_deseadas)) order by id`);
+  - **nuevo, decisión del usuario:** con el paso 6 `done` (línea base) no se retira ninguna acción →
+    `bloqueado` con «El plan está completo (línea base): reabre el Paso 6 para retirar Cn.», con `rev` y
+    `contenido`, **antes** de la guardia de trabajo y de cualquier escritura;
+  - recorte del título con `btrim(…, E' \t\n\r ')`.
+- **B) `20260926000001_kaze_editor_a3.sql`:** tras `create sequence kaze.actions_code_seq;`, el
+  `select setval(…)` del plan (Task 0.1) para numerar tras el mayor `AC-n` existente.
+- **C) `tests/data/a3-sincronizar.test.ts`, pruebas nuevas:**
+  - atomicidad con varias contramedidas: C1 intacta + C2 con trabajo → `bloqueado` C2 y C1 sigue viva;
+    C1 y C3 con trabajo → nombra C1;
+  - línea base: paso 6 `done` → `bloqueado` con ese motivo y la acción sigue; con el paso 6 en `wip`, se retira;
+  - renombrar a título vacío o solo espacios o tabuladores → `Contramedida Cn`;
+  - `rev` atrasado + cambio que se bloquearía → `conflicto`, no `bloqueado`;
+  - reintento con el mismo `guardado_id` no vuelve a sincronizar (borrar la acción creada y reintentar:
+    no se recrea);
+  - acción sin contramedida junto a una cm deseada: no se renombra ni se reclama;
+  - entrada mala por RPC directo: `propuestas` objeto o `null` → sin error ni acciones; `alPlan: "true"`
+    o `1` no cuenta; `cm: 'C9'` se ignora.
+- Commit sugerido: `fix(editor-a3): línea base bloquea el retiro, bloqueo acotado y entrada robusta`.
 
 **Cómo se está ejecutando (repetir igual):** por tarea, implementador (sonnet) → revisión de spec
 (sonnet) → revisión de calidad (opus) → arreglos por el mismo implementador → re-revisión. Al
@@ -81,17 +103,27 @@ plan y spec en un commit `docs(editor-a3)` antes de que el implementador los apl
   función: el `alter default privileges … revoke execute from public` por esquema **no** hace nada
   (nota para `AGENTS.md` en la Tarea 9.5). El `insert` de `cambios_plan` exige `autor_id = auth.uid()`.
 - `for no key update` sobre el proyecto (con `for update` había interbloqueo con `a3_tocar_paso`).
+- **Línea base bloquea el retiro** (decisión del usuario, 2026-09-26): con el paso 6 completo no se
+  retira ninguna acción desde el paso 5; antes de la línea base se retira aunque tenga responsable,
+  fechas o peso, y la UI del paso 5 pide confirmación si se pierde esa planificación.
+- Misma regla en SQL y en `lib/a3/pick.ts` para contramedidas al plan y recorte de títulos
+  (`contramedidasRetiradas` alimenta la confirmación). Acción o actividad inexistente en
+  `plan_cambiar_cierre` → código propio `KZ001`; `mensajeDeError` traduce `KZ001`/`23503`/`PGRST116` a
+  «Ese elemento ya no existe (otra persona lo quitó): recarga la página.»
 - `getContenidoPaso` (F2) lee contenido y `rev` en **una** consulta; `bloqueado` devuelve `rev` y
   `contenido` leídos bajo el bloqueo; `guardarPaso` relanza los errores de transporte (sin `code`)
   para que la cola reintente con el mismo id.
 
 **Ojo con el entorno:** la sesión de Captura deja a veces tests **sin commitear** en el árbol
-(`tests/data/*.test.ts`) que fallan en `npm test`: no bloquean, se reportan. Un subagente se cortó una
-vez por límite de uso: se reanuda con `SendMessage` a su id o se relanza tras mirar `git status`.
+(`tests/data/*.test.ts`, `tests/captura/*.test.ts`) que pueden fallar en `npm test` (p. ej. las de
+tiempos de `aprobaciones-sql.test.ts`): no bloquean, se reportan aparte. **Límites de uso:** tres
+subagentes se cortaron (dos por límite de sesión, uno por el semanal). Antes de relanzar, mirar
+`git log` y `git status`: a veces alcanzan a commitear antes de cortarse. Los ids de subagente de una
+sesión no sirven en otra: en una sesión nueva, relanzar la tarea con un implementador nuevo.
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 en curso) |
+| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 pendiente de arreglos) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
