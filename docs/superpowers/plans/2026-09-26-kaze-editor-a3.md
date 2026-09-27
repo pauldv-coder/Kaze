@@ -1194,10 +1194,11 @@ beforeAll(async () => {
 })
 
 let k = 0
-async function accion(projectId: string, vence: string | null) {
+// Una acción por contramedida y proyecto (unique): para una segunda acción, otra cm o null.
+async function accion(projectId: string, vence: string | null, contramedida: string | null = 'C1') {
   const { data, error } = await admin.from('actions').insert({
     code: `T-AC-${Date.now()}-${++k}`, project_id: projectId, titulo: 'Acción', estado: 'todo',
-    contramedida: 'C1', vence,
+    contramedida, vence,
   }).select('id').single()
   if (error) throw error
   return data.id
@@ -1207,12 +1208,21 @@ async function lineaBase(projectId: string) {
   if (error) throw error
 }
 async function venceDe(actionId: string) {
-  const { data } = await admin.from('actions').select('vence').eq('id', actionId).single()
-  return data?.vence
+  const { data, error } = await admin.from('actions').select('vence').eq('id', actionId).single()
+  if (error) throw error
+  return data.vence
 }
+async function finDe(actividadId: string) {
+  const { data, error } = await admin.from('actividades').select('fin').eq('id', actividadId).single()
+  if (error) throw error
+  return data.fin
+}
+// Los helpers lanzan si la lectura falla: un error no puede pasar por «no hay cambios».
 async function cambios(actionId: string) {
-  const { data } = await admin.from('cambios_plan').select('*').eq('action_id', actionId)
-  return data ?? []
+  const { data, error } = await admin.from('cambios_plan').select('*').eq('action_id', actionId)
+    .order('created_at').order('id')
+  if (error) throw error
+  return data
 }
 const cerrar = (db: DB, args: { p_action_id: string; p_fin?: string; p_actividad_id?: string; p_motivo?: string; p_autorizo?: string }) =>
   db.rpc('plan_cambiar_cierre', args)
@@ -1287,9 +1297,47 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       if (error) throw error
       const { data } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18', p_motivo: 'Vacaciones', p_autorizo: 'C. Vidal' })
       expect(data).toMatchObject({ resultado: 'ok', registrado: true })
-      const { data: fila } = await admin.from('actividades').select('fin').eq('id', act.id).single()
-      expect(fila?.fin).toBe('2026-06-18')
+      expect(await finDe(act.id)).toBe('2026-06-18')
+      expect(await venceDe(a)).toBe('2026-07-01')
       expect((await cambios(a))[0]).toMatchObject({ actividad_id: act.id, fin_anterior: '2026-06-16' })
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, la misma fecha no es un cambio: ok sin registro', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await lineaBase(p.id)
+      const a = await accion(p.id, '2026-06-20')
+      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-20' })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-20', registrado: false })
+      expect(await cambios(a)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('sin línea base, vaciar la fecha la deja en null', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const a = await accion(p.id, '2026-06-20')
+      const { data } = await cerrar(carmen, { p_action_id: a })
+      expect(data).toEqual({ resultado: 'ok', fin: null, registrado: false })
+      expect(await venceDe(a)).toBeNull()
+    } finally { await p.borrar() }
+  })
+
+  it('acción inexistente, o actividad de otra acción: KZ001 y nada cambia', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { error: e1 } = await cerrar(carmen, { p_action_id: crypto.randomUUID(), p_fin: '2026-06-30' })
+      expect(e1?.code).toBe('KZ001')
+      const a = await accion(p.id, '2026-06-20')
+      const b = await accion(p.id, '2026-06-25', 'C2')
+      const { data: act, error } = await admin.from('actividades')
+        .insert({ action_id: b, orden: 1, nombre: 'De otra acción', fin: '2026-06-16' }).select('id').single()
+      if (error) throw error
+      const { error: e2 } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18' })
+      expect(e2?.code).toBe('KZ001')
+      expect(await finDe(act.id)).toBe('2026-06-16')
+      expect(await venceDe(a)).toBe('2026-06-20')
     } finally { await p.borrar() }
   })
 
@@ -1328,12 +1376,16 @@ declare
   v_base boolean;
   v_registrado boolean := false;
 begin
-  select project_id, vence into v_project, v_anterior from kaze.actions where id = p_action_id for update;
+  -- for no key update (como el proyecto en a3_guardar_paso): aquí no cambia ninguna clave, y así no se
+  -- frenan los insert de actividades, notas o cambios de la acción (su FK toma key share). El retiro
+  -- desde el paso 5 (for update) y el borrado de una actividad sí esperan a este commit, y viceversa.
+  -- Orden fijo acción → actividad, el mismo del borrado en cascada: sin interbloqueos.
+  select project_id, vence into v_project, v_anterior from kaze.actions where id = p_action_id for no key update;
   if not found then raise exception 'acción no encontrada' using errcode = 'KZ001'; end if;
 
   if p_actividad_id is not null then
     select fin into v_anterior from kaze.actividades
-      where id = p_actividad_id and action_id = p_action_id for update;
+      where id = p_actividad_id and action_id = p_action_id for no key update;
     if not found then raise exception 'actividad no encontrada' using errcode = 'KZ001'; end if;
   end if;
 

@@ -395,7 +395,8 @@ kaze.plan_cambiar_cierre(p_action_id uuid, p_actividad_id uuid, p_fin date,
 
 Cambia `actions.vence` (si `p_actividad_id` es nulo) o `actividades.fin`. En una transacción:
 
-1. Bloquea la fila y lee la fecha anterior. Si la acción o la actividad no existe (o el RLS la oculta)
+1. Bloquea la fila (`for no key update`, acción y luego actividad: no frena los `insert` de sus hijas,
+   y sí espera al retiro desde el paso 5) y lee la fecha anterior. Si la acción o la actividad no existe (o el RLS la oculta)
    → error con código propio `KZ001`, que la capa de datos traduce a «Ese elemento ya no existe (otra
    persona lo quitó): recarga la página.» (lo mismo para un `23503` o un `PGRST116`: pasa cuando otra
    persona retiró o borró la fila mientras tanto).
