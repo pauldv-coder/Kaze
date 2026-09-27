@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { admin, sesion, proyectoDePrueba, filaPaso, contenidoA3, accionesPlan, guardar, type DB } from './_a3'
+import { admin, sesion, proyectoDePrueba, filaPaso, contenidoA3, accionesPlan, guardar, marcar, type DB } from './_a3'
+import type { Json } from '@/lib/database.types'
 
 let carmen: DB
 beforeAll(async () => { carmen = await sesion('carmen@cota.test') })
@@ -118,6 +119,161 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 1)
       const c2 = (await accionesPlan(p.id)).find(a => a.contramedida === 'C2')!
       expect(Number(c2.code.slice(3))).toBeGreaterThanOrEqual(k + 3)
+    } finally { await p.borrar() }
+  })
+
+  it('bloqueo por C2 con trabajo no retira C1 intacta (atomicidad)', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 0)
+      const antes = await accionesPlan(p.id)
+      const c2 = antes.find(a => a.contramedida === 'C2')!
+      await admin.from('actions').update({ estado: 'doing' }).eq('id', c2.id)
+
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P2', 'C2', false)]), 1)
+      expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C2', rev: 1 })
+
+      // Nada se retiró: mismos ids que antes del intento (ni C1 ni C2 se tocaron).
+      const despues = await accionesPlan(p.id)
+      expect(despues.map(a => a.id).sort()).toEqual(antes.map(a => a.id).sort())
+      expect((await filaPaso(p.id, 5))?.rev).toBe(1)
+    } finally { await p.borrar() }
+  })
+
+  it('con dos contramedidas bloqueadas, nombra la primera en orden', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P3', 'C3', true)]), 0)
+      for (const a of await accionesPlan(p.id)) {
+        await admin.from('actions').update({ estado: 'doing' }).eq('id', a.id)
+      }
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P3', 'C3', false)]), 1)
+      expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C1', rev: 1 })
+    } finally { await p.borrar() }
+  })
+
+  it('con el paso 6 done (línea base) bloquea el retiro aunque la acción esté intacta, y lo permite al reabrirlo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
+      await marcar(carmen, p.id, 6, true)
+
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
+      expect(data).toMatchObject({
+        resultado: 'bloqueado', contramedida: 'C1',
+        motivo: 'El plan está completo (línea base): reabre el Paso 6 para retirar C1.',
+        rev: 1,
+      })
+      // El contenido que devuelve es el guardado (la propuesta sigue al plan), no el rechazado.
+      const devuelto = (data as { contenido: { propuestas: { alPlan: boolean }[] } }).contenido
+      expect(devuelto.propuestas[0].alPlan).toBe(true)
+      expect(await accionesPlan(p.id)).toHaveLength(1)
+      expect((await filaPaso(p.id, 5))?.rev).toBe(1)
+
+      // Al reabrir el paso 6, el mismo guardado sí retira la acción.
+      await marcar(carmen, p.id, 6, false)
+      const { data: data2 } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
+      expect(data2).toMatchObject({ resultado: 'ok', rev: 2 })
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it.each([
+    ['vacío', ''],
+    ['solo espacios', '   '],
+    ['solo tabuladores y saltos', '\t\n\r'],
+    ['solo NBSP', '  '],
+  ])('título %s cae al valor por defecto', async (_nombre, titulo) => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: titulo }), 0)
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Contramedida C1')
+    } finally { await p.borrar() }
+  })
+
+  it('recorta NBSP en los bordes del título', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: ' Poka-yoke ' }), 0)
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Poka-yoke')
+    } finally { await p.borrar() }
+  })
+
+  it('con rev atrasado devuelve conflicto aunque el cambio se bloquearía', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
+      const [accion] = await accionesPlan(p.id)
+      await admin.from('actions').update({ estado: 'doing' }).eq('id', accion.id)
+      // Otro guardado (guardado_id distinto) avanza rev a 2 mientras tanto.
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: 'Renombrada' }), 1)
+
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 0)
+      expect(data).toMatchObject({ resultado: 'conflicto', rev: 2 })
+    } finally { await p.borrar() }
+  })
+
+  it('reintento con el mismo guardado_id no vuelve a sincronizar tras borrar la acción a mano', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const id = crypto.randomUUID()
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0, id)
+      const [accion] = await accionesPlan(p.id)
+      const { error } = await admin.from('actions').delete().eq('id', accion.id)
+      if (error) throw error
+
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0, id)
+      expect(data).toMatchObject({ resultado: 'ok', rev: 1 })
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('una acción sin contramedida no se toca ni se reclama al sincronizar C1', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { data: kanban, error } = await admin.from('actions')
+        .insert({ code: `T-AC-${Date.now()}`, project_id: p.id, titulo: 'Acción del Kanban', estado: 'todo' })
+        .select('id, titulo, contramedida').single()
+      if (error) throw error
+
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
+      expect((await accionesPlan(p.id)).map(a => a.contramedida)).toEqual(['C1'])
+
+      const { data: kanbanDespues, error: e2 } = await admin.from('actions')
+        .select('id, titulo, contramedida').eq('id', kanban.id).single()
+      if (e2) throw e2
+      expect(kanbanDespues).toMatchObject({ titulo: 'Acción del Kanban', contramedida: null })
+    } finally { await p.borrar() }
+  })
+
+  it.each([
+    ['objeto vacío', {}],
+    ['objeto con clave', { a: 1 }],
+    ['null', null],
+  ])('propuestas como %s no crea acciones ni falla', async (_nombre, propuestas) => {
+    const p = await proyectoDePrueba()
+    try {
+      const contenido: Json = { titulos: {}, propuestas, flujoFuturo: [] }
+      const { data, error } = await guardar(carmen, p.id, 5, contenido, 0)
+      expect(error).toBeNull()
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('alPlan como string o number, y una cm desconocida, se ignoran sin error', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const propuestas = [
+        { id: 'P1', nombre: 'Propuesta P1', resultado: '', dificultad: 'Baja', impacto: 'Alto', cm: 'C1', alPlan: 'true' },
+        { id: 'P2', nombre: 'Propuesta P2', resultado: '', dificultad: 'Baja', impacto: 'Alto', cm: 'C2', alPlan: 1 },
+        { id: 'P3', nombre: 'Propuesta P3', resultado: '', dificultad: 'Baja', impacto: 'Alto', cm: 'C9', alPlan: true },
+      ]
+      const contenido: Json = { titulos: {}, propuestas, flujoFuturo: [] }
+      const { data, error } = await guardar(carmen, p.id, 5, contenido, 0)
+      expect(error).toBeNull()
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect(await accionesPlan(p.id)).toEqual([])
     } finally { await p.borrar() }
   })
 })

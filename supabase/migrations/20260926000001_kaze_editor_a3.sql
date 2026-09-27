@@ -16,6 +16,11 @@ alter table kaze.projects
 -- Códigos AC-n de las acciones que crea la sincronización del paso 5. El seed local inserta códigos
 -- fijos DESPUÉS de esta migración, así que quien la use salta los que ya existan (§3.3).
 create sequence kaze.actions_code_seq;
+-- Numeración monótona en producción: arranca tras el mayor AC-n existente (en local la tabla está vacía
+-- al migrar y el seed inserta códigos fijos después; el bucle de a3_guardar_paso salta los ocupados).
+select setval('kaze.actions_code_seq',
+  coalesce((select max(substring(code from 4)::int) from kaze.actions where code ~ '^AC-[0-9]+$'), 0) + 1,
+  false);
 
 -- Estado y revisión de cada paso. Fila ausente = 'todo' con rev 0 (§3.3).
 create table kaze.a3_pasos (

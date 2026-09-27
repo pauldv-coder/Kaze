@@ -54,16 +54,44 @@ begin
   end if;
 
   if p_paso = 5 then
-    -- Contramedidas con al menos una propuesta al plan (misma regla que contramedidasAlPlan en lib/a3/pick.ts).
+    -- Contramedidas con al menos una propuesta al plan. MISMA regla que contramedidasAlPlan en
+    -- lib/a3/pick.ts: alPlan solo si es exactamente true, cm solo C1–C5, propuestas no-arreglo = vacío.
+    -- Nota para cuando el RLS sea por cliente: estos exists corren con el RLS del invocador, mientras que
+    -- la cascada y el unique(code) corren como dueño de la tabla.
     select coalesce(array_agg(distinct x ->> 'cm'), '{}') into v_deseadas
-      from jsonb_array_elements(coalesce(p_contenido -> 'propuestas', '[]'::jsonb)) as x
-      where coalesce((x ->> 'alPlan')::boolean, false) and x ->> 'cm' is not null;
+      from jsonb_array_elements(case when jsonb_typeof(p_contenido -> 'propuestas') = 'array'
+                                     then p_contenido -> 'propuestas' else '[]'::jsonb end) as x
+      where (x -> 'alPlan') = 'true'::jsonb
+        and x ->> 'cm' in ('C1', 'C2', 'C3', 'C4', 'C5');
 
-    -- Bloquea las acciones del plan: una actividad o nota que llegue a la vez espera a este commit.
+    -- Bloquea SOLO las acciones que se van a retirar (una actividad o nota que llegue a la vez espera a
+    -- este commit y luego falla limpia); las que se quedan no frenan a nadie en cada autoguardado.
     perform 1 from kaze.actions
-      where project_id = p_project_id and contramedida is not null for update;
+      where project_id = p_project_id and contramedida is not null
+        and not (contramedida = any (v_deseadas))
+      order by id
+      for update;
+
+    -- Con el plan completo (línea base, paso 6 done) no se retira ninguna acción (decisión del usuario,
+    -- 2026-09-26): hay que reabrir el paso 6.
+    if exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done') then
+      select a.contramedida into v_bloqueo
+        from kaze.actions a
+        where a.project_id = p_project_id and a.contramedida is not null
+          and not (a.contramedida = any (v_deseadas))
+        order by a.contramedida
+        limit 1;
+      if v_bloqueo is not null then
+        return jsonb_build_object('resultado', 'bloqueado', 'contramedida', v_bloqueo,
+          'motivo', 'El plan está completo (línea base): reabre el Paso 6 para retirar ' || v_bloqueo || '.',
+          'rev', v_rev,
+          'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
+      end if;
+    end if;
 
     -- Guardia: solo se retira una acción intacta (estado todo, sin notas, actividades ni cambios).
+    -- Responsable, fechas y peso NO cuentan: antes de la línea base esa planificación se puede
+    -- descartar (la UI del paso 5 pide confirmación).
     select a.contramedida into v_bloqueo
       from kaze.actions a
       where a.project_id = p_project_id and a.contramedida is not null
@@ -101,7 +129,8 @@ begin
   if p_paso = 5 then
     foreach v_cm in array v_deseadas loop
       -- El título manda desde el paso 5 (§4.3).
-      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm), ''), 'Contramedida ' || v_cm);
+      -- Mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP.
+      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm, E' \t\n\r '), ''), 'Contramedida ' || v_cm);
       if exists (select 1 from kaze.actions where project_id = p_project_id and contramedida = v_cm) then
         update kaze.actions set titulo = v_titulo
           where project_id = p_project_id and contramedida = v_cm and titulo is distinct from v_titulo;
