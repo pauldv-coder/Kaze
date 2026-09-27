@@ -111,32 +111,42 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
       const k = Number((await accionesPlan(p.id))[0].code.slice(3))
-      const { error } = await admin.from('actions').insert([
+      // upsert que ignora duplicados: la secuencia es global, así que k+1 o k+2 pueden ser AC-n fijos del
+      // seed (AC-39, AC-41…). Ocupados igual cumplen la precondición; los propios caen con la cascada.
+      const { error } = await admin.from('actions').upsert([
         { code: `AC-${k + 1}`, project_id: p.id, titulo: 'Ocupa k+1', estado: 'todo' },
         { code: `AC-${k + 2}`, project_id: p.id, titulo: 'Ocupa k+2', estado: 'todo' },
-      ])
+      ], { onConflict: 'code', ignoreDuplicates: true })
       if (error) throw error
-      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 1)
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 1)
+      expect(data).toMatchObject({ resultado: 'ok' })
       const c2 = (await accionesPlan(p.id)).find(a => a.contramedida === 'C2')!
       expect(Number(c2.code.slice(3))).toBeGreaterThanOrEqual(k + 3)
     } finally { await p.borrar() }
   })
 
-  it('bloqueo por C2 con trabajo no retira C1 intacta (atomicidad)', async () => {
+  it('bloqueo por C2 con trabajo no retira C1 intacta, y tampoco aplica renombres ni altas nuevas (atomicidad)', async () => {
     const p = await proyectoDePrueba()
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P2', 'C2', true)]), 0)
       const antes = await accionesPlan(p.id)
       const c2 = antes.find(a => a.contramedida === 'C2')!
-      await admin.from('actions').update({ estado: 'doing' }).eq('id', c2.id)
+      await TRABAJO.estado(c2.id)
+      const contenidoAntes = await contenidoA3(p.id)
 
-      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P2', 'C2', false)]), 1)
+      // El guardado bloqueado intenta retirar C1 y C2, renombrar C1 y además dar de alta C3: nada de eso
+      // debe aplicarse (todo o nada).
+      const { data } = await guardar(carmen, p.id, 5,
+        paso5([prop('P1', 'C1', false), prop('P2', 'C2', false), prop('P3', 'C3', true)], { C1: 'Renombrada' }), 1)
       expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C2', rev: 1 })
 
-      // Nada se retiró: mismos ids que antes del intento (ni C1 ni C2 se tocaron).
+      // Nada se retiró, nada se renombró y no apareció C3: mismos ids y mismos títulos que antes del intento.
       const despues = await accionesPlan(p.id)
       expect(despues.map(a => a.id).sort()).toEqual(antes.map(a => a.id).sort())
+      expect(despues.find(a => a.contramedida === 'C1')?.titulo).toBe('Contramedida C1')
+      expect(despues.some(a => a.contramedida === 'C3')).toBe(false)
       expect((await filaPaso(p.id, 5))?.rev).toBe(1)
+      expect(await contenidoA3(p.id)).toEqual(contenidoAntes)
     } finally { await p.borrar() }
   })
 
@@ -145,7 +155,7 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true), prop('P3', 'C3', true)]), 0)
       for (const a of await accionesPlan(p.id)) {
-        await admin.from('actions').update({ estado: 'doing' }).eq('id', a.id)
+        await TRABAJO.estado(a.id)
       }
       const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P3', 'C3', false)]), 1)
       expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C1', rev: 1 })
@@ -156,7 +166,7 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     const p = await proyectoDePrueba()
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
-      await marcar(carmen, p.id, 6, true)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
 
       const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
       expect(data).toMatchObject({
@@ -171,10 +181,39 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
       expect((await filaPaso(p.id, 5))?.rev).toBe(1)
 
       // Al reabrir el paso 6, el mismo guardado sí retira la acción.
-      await marcar(carmen, p.id, 6, false)
+      expect((await marcar(carmen, p.id, 6, false)).error).toBeNull()
       const { data: data2 } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
       expect(data2).toMatchObject({ resultado: 'ok', rev: 2 })
       expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con el paso 6 done, el motivo es el de línea base aunque la acción también tenga trabajo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
+      const [accion] = await accionesPlan(p.id)
+      await TRABAJO.estado(accion.id)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      // Si el bloqueo de "línea base" y el de "ya tiene trabajo" se intercambiaran, este motivo cambiaría.
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false)]), 1)
+      expect(data).toMatchObject({
+        resultado: 'bloqueado', contramedida: 'C1',
+        motivo: 'El plan está completo (línea base): reabre el Paso 6 para retirar C1.',
+      })
+    } finally { await p.borrar() }
+  })
+
+  it('con el paso 6 done, un guardado que solo renombra una contramedida que se queda funciona normal', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: 'Nuevo título' }), 1)
+      expect(data).toMatchObject({ resultado: 'ok', rev: 2 })
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Nuevo título')
     } finally { await p.borrar() }
   })
 
@@ -182,7 +221,7 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     ['vacío', ''],
     ['solo espacios', '   '],
     ['solo tabuladores y saltos', '\t\n\r'],
-    ['solo NBSP', '  '],
+    ['solo NBSP', '\u00a0\u00a0'],
   ])('título %s cae al valor por defecto', async (_nombre, titulo) => {
     const p = await proyectoDePrueba()
     try {
@@ -194,8 +233,22 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
   it('recorta NBSP en los bordes del título', async () => {
     const p = await proyectoDePrueba()
     try {
-      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: ' Poka-yoke ' }), 0)
+      await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: '\u00a0Poka-yoke\u00a0' }), 0)
       expect((await accionesPlan(p.id))[0].titulo).toBe('Poka-yoke')
+    } finally { await p.borrar() }
+  })
+
+  it.each([
+    ['un número', { C1: 5 }],
+    ['un objeto', { C1: { a: 1 } }],
+  ])('un título que no sea texto (%s) cae al valor por defecto', async (_nombre, titulos) => {
+    const p = await proyectoDePrueba()
+    try {
+      const contenido: Json = { titulos, propuestas: [prop('P1', 'C1', true)], flujoFuturo: [] }
+      const { data, error } = await guardar(carmen, p.id, 5, contenido, 0)
+      expect(error).toBeNull()
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Contramedida C1')
     } finally { await p.borrar() }
   })
 
@@ -204,7 +257,7 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
     try {
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)]), 0)
       const [accion] = await accionesPlan(p.id)
-      await admin.from('actions').update({ estado: 'doing' }).eq('id', accion.id)
+      await TRABAJO.estado(accion.id)
       // Otro guardado (guardado_id distinto) avanza rev a 2 mientras tanto.
       await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: 'Renombrada' }), 1)
 

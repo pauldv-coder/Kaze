@@ -128,9 +128,13 @@ begin
 
   if p_paso = 5 then
     foreach v_cm in array v_deseadas loop
-      -- El título manda desde el paso 5 (§4.3).
-      -- Mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP.
-      v_titulo := coalesce(nullif(btrim(p_contenido -> 'titulos' ->> v_cm, E' \t\n\r '), ''), 'Contramedida ' || v_cm);
+      -- El título manda desde el paso 5 (§4.3). Solo cuenta si es texto (como normalizarContramedidas), con
+      -- el mismo recorte que tituloContramedida en lib/a3/pick.ts: espacios, tabuladores, saltos y NBSP
+      -- (escrito \u00A0 para que se vea: la base es UTF8, en local y en la alojada).
+      v_titulo := coalesce(
+        nullif(btrim(case when jsonb_typeof(p_contenido -> 'titulos' -> v_cm) = 'string'
+                          then p_contenido -> 'titulos' ->> v_cm end, E' \t\n\r\u00A0'), ''),
+        'Contramedida ' || v_cm);
       if exists (select 1 from kaze.actions where project_id = p_project_id and contramedida = v_cm) then
         update kaze.actions set titulo = v_titulo
           where project_id = p_project_id and contramedida = v_cm and titulo is distinct from v_titulo;
