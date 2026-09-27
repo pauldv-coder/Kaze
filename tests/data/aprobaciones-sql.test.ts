@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
-import { spawn } from 'node:child_process'
 import type { PostgrestError } from '@supabase/supabase-js'
-import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, type DB } from './_captura'
+import {
+  adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, cronometrar, limpiarProcesos, retenerSolicitud, type DB,
+} from './_captura'
 import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { Database } from '@/lib/database.types'
@@ -84,23 +85,6 @@ async function dosAbiertas() {
   const b = await enviar(p.id, a.r.rev as number, PERSONAS, true, 'tobe')
   expect(b.r).toMatchObject({ numero: 1, ronda: 1 })
   return { procesoId: p.id, tokAsis: a.token, tokTobe: b.token, solAsis: a.r.solicitud as string, solTobe: b.r.solicitud as string }
-}
-/** Retiene la fila de la solicitud (`for update`) desde OTRA conexión —psql dentro del contenedor del
- *  stack local— durante `segundos`: PostgREST abre y cierra una transacción por llamada, así que es la
- *  única forma de sostener un bloqueo entre peticiones. `listo` resuelve con el bloqueo ya tomado. */
-function retenerSolicitud(id: string, segundos: number) {
-  const psql = spawn('docker', ['exec', 'supabase_db_cota', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
-    '-c', 'begin', '-c', `select 'retenida' from kaze.aprobacion_solicitudes where id = '${id}' for update`,
-    '-c', `select pg_sleep(${segundos})`, '-c', 'commit'])
-  const fin = new Promise<void>((ok, mal) => {
-    psql.on('error', mal)
-    psql.on('close', c => (c === 0 ? ok() : mal(new Error('psql salió con ' + c))))
-  })
-  const listo = new Promise<void>((ok, mal) => {
-    psql.stdout.on('data', (b: Buffer) => { if (b.toString().includes('retenida')) ok() })
-    fin.then(() => mal(new Error('psql terminó sin retener la fila')), mal)
-  })
-  return { listo, fin }
 }
 
 let carmenId: string
@@ -456,24 +440,46 @@ describe('aprobacion_registrar', () => {
   })
 })
 
-describe('lock_timeout de 2 s en identificar y registrar', () => {
-  it('con la solicitud retenida por otra conexión, fallan con 55P03 en ~2 s en vez de esperar', async () => {
+describe('bloqueos: identificar no bloquea la solicitud; lock_timeout de 2 s', () => {
+  const rpcIdentificar = (c: DB, token: string, codigo: string) =>
+    c.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: hashIp('1.1.1.1', SAL) })
+
+  it('con la solicitud retenida (for update) por otra conexión: identificar con el código correcto responde sin esperar; registrar falla con 55P03 en ~2 s', async () => {
     const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
     const s = r.solicitud as string, marta = await personaPorCodigo(s, 'CBM-01-P3GM')
     const retenida = retenerSolicitud(s, 5)
     await retenida.listo
-    const t0 = Date.now()
     const [ide, reg] = await Promise.all([
-      db.rpc('aprobacion_identificar', { p_token: token, p_codigo_hash: hashCodigo('CBM-01-P3GM'), p_ip_hash: hashIp('1.1.1.1', SAL) }),
-      adminDb().rpc('aprobacion_registrar', { p_solicitud: s, p_persona: marta, p_decision: 'aprobado', p_comentario: null as never,
-        p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never }),
+      cronometrar(rpcIdentificar(db, token, 'CBM-01-P3GM')),
+      cronometrar(adminDb().rpc('aprobacion_registrar', { p_solicitud: s, p_persona: marta, p_decision: 'aprobado', p_comentario: null as never,
+        p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })),
     ])
-    const ms = Date.now() - t0
     await retenida.fin
-    expect(ide.error?.code).toBe('55P03')
-    expect(reg.error?.code).toBe('55P03')
-    expect(ms).toBeLessThan(4000)
+    // identificar solo LEE la solicitud: un for update ajeno no lo detiene.
+    expect(ide.r.error).toBeNull()
+    expect(ide.r.data).toEqual({ solicitud: s, persona: marta })
+    expect(ide.ms).toBeLessThan(1000)
+    // registrar sí la bloquea: espera el lock_timeout y falla, en vez de colgar la petición.
+    expect(reg.r.error?.code).toBe('55P03')
+    expect(reg.ms).toBeGreaterThanOrEqual(1900)
+    expect(reg.ms).toBeLessThan(4000)
     expect((await db.from('aprobacion_personas').select('decision').eq('id', marta).single()).data!.decision).toBe('pendiente')
+  }, 15_000)
+
+  it('con un código MALO sí espera: grabar el intento valida su FK (FOR KEY SHARE sobre la solicitud), que choca con el for update ajeno → 55P03 en ~2 s y el intento no queda', async () => {
+    const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
+    const s = r.solicitud as string
+    const retenida = retenerSolicitud(s, 5)
+    await retenida.listo
+    const mal = await cronometrar(rpcIdentificar(db, token, 'MAL-00-0000'))
+    await retenida.fin
+    expect(mal.r.error?.code).toBe('55P03')
+    expect(mal.ms).toBeGreaterThanOrEqual(1900)
+    expect(mal.ms).toBeLessThan(4000)
+    expect(await intentosDe(s)).toBe(0)
+    // Sin el bloqueo ajeno, el mismo intento se graba y responde codigo.
+    expect(await identificar(token, 'MAL-00-0000')).toEqual({ error: 'codigo' })
+    expect(await intentosDe(s)).toBe(1)
   }, 15_000)
 })
 

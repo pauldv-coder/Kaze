@@ -3,6 +3,7 @@ config({ path: '.env.local' })
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -66,4 +67,28 @@ export async function crearSolicitudPrueba(procesoId: string, db = adminDb()) {
   })
   if (persona.error) throw persona.error
   return data.id
+}
+/** Retiene la fila de la solicitud (`for update`) desde OTRA conexión —psql dentro del contenedor del
+ *  stack local— durante `segundos`: PostgREST abre y cierra una transacción por llamada, así que es la
+ *  única forma de sostener un bloqueo entre peticiones. `listo` resuelve con el bloqueo ya tomado. */
+export function retenerSolicitud(id: string, segundos: number) {
+  const psql = spawn('docker', ['exec', 'supabase_db_cota', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+    '-c', 'begin', '-c', `select 'retenida' from kaze.aprobacion_solicitudes where id = '${id}' for update`,
+    '-c', `select pg_sleep(${segundos})`, '-c', 'commit'])
+  const fin = new Promise<void>((ok, mal) => {
+    psql.on('error', mal)
+    psql.on('close', c => (c === 0 ? ok() : mal(new Error('psql salió con ' + c))))
+  })
+  const listo = new Promise<void>((ok, mal) => {
+    psql.stdout.on('data', (b: Buffer) => { if (b.toString().includes('retenida')) ok() })
+    fin.then(() => mal(new Error('psql terminó sin retener la fila')), mal)
+  })
+  return { listo, fin }
+}
+/** Espera `p` y mide cuánto tardó ELLA (varias en paralelo: cada una con su tiempo). Los builders de
+ *  supabase-js son perezosos: la petición sale al esperarlos, así que el reloj empieza justo antes. */
+export async function cronometrar<T>(p: PromiseLike<T>): Promise<{ r: T; ms: number }> {
+  const t0 = Date.now()
+  const r = await p
+  return { r, ms: Date.now() - t0 }
 }

@@ -1,8 +1,9 @@
 -- 20260924000002_kaze_captura_funciones.sql — Escrituras de la aprobación y del número de versión (§4.2).
--- Todas: security invoker, search_path fijo, bloqueo (for update) de la fila que protegen y validación
--- BAJO ese bloqueo. Solo service_role las ejecuta; los alter default privileges de 20260920000002 dan
--- EXECUTE a authenticated y el esquema kaze está expuesto: sin el revoke, cualquier autenticado del
--- ecosistema (CMS, HUB) podría llamarlas por RPC.
+-- Todas: security invoker y search_path fijo. Las que cambian la solicitud o el proceso los bloquean
+-- (for update) y validan BAJO ese bloqueo; aprobacion_identificar solo lee la solicitud y serializa sus
+-- intentos con un advisory lock por proceso. Solo service_role las ejecuta; los alter default
+-- privileges de 20260920000002 dan EXECUTE a authenticated y el esquema kaze está expuesto: sin el
+-- revoke, cualquier autenticado del ecosistema (CMS, HUB) podría llamarlas por RPC.
 --
 -- Argumentos: un null no se cuela por un `if x <> y` / `if x not in (...)` (la condición da null y
 -- plpgsql no entra al if). Por eso cada argumento se valida con su `is null` explícito ANTES de
@@ -123,15 +124,20 @@ declare v_sol uuid; v_estado text; v_proceso uuid; v_ip int; v_total int; v_per 
 begin
   -- Sin ip_hash no hay intento que registrar (la columna es not null).
   if p_codigo_hash is null or coalesce(p_ip_hash, '') = '' then return jsonb_build_object('error', 'invalido'); end if;
+  -- Sin `for update`: identificar no cambia la solicitud. Bloquearla hacía esperar (hasta el lock_timeout)
+  -- a quien escribe su código mientras otro responde o el analista retira, sin proteger nada: el conteo y
+  -- el insert de intentos los serializa el advisory lock de abajo, y aprobacion_registrar revalida estado,
+  -- etapa y persona bajo su propio bloqueo. Un estado leído justo antes de un retiro solo deja entrar a
+  -- una página que, al releer, ya no muestra nada.
   select id, estado, proceso_id into v_sol, v_estado, v_proceso
-    from kaze.aprobacion_solicitudes where enlace_token = p_token for update;
+    from kaze.aprobacion_solicitudes where enlace_token = p_token;
   if v_sol is null then return jsonb_build_object('error', 'enlace'); end if;
   if v_estado <> 'revision' then return jsonb_build_object('error', 'cerrada', 'estado', v_estado); end if;
 
   -- Ventanas deslizantes de 15 min POR PROCESO: 10 fallidos por IP, 50 en total (§6.5). Las solicitudes
   -- abiertas de un proceso (As-Is y To-Be) comparten personas y códigos: repartir los intentos entre
-  -- ellas no debe duplicar el cupo. El `for update` de arriba bloquea una fila por solicitud, así que
-  -- no basta para dos solicitudes distintas: un advisory lock por proceso serializa conteo e insert.
+  -- ellas no debe duplicar el cupo. Un advisory lock por proceso serializa conteo e insert: sin él, dos
+  -- intentos a la vez contarían lo mismo y pasarían los dos del tope.
   perform pg_advisory_xact_lock(hashtextextended(v_proceso::text, 0));
   select count(*) filter (where i.ip_hash = p_ip_hash), count(*) into v_ip, v_total
     from kaze.aprobacion_intentos i join kaze.aprobacion_solicitudes s on s.id = i.solicitud_id
@@ -142,6 +148,9 @@ begin
   select id into v_per from kaze.aprobacion_personas where solicitud_id = v_sol and codigo_hash = p_codigo_hash;
   if v_per is null then
     -- Solo los fallidos se graban: son los que cuentan, y un acierto no necesita dejar ip_hash.
+    -- Este insert sí puede esperar: su FK lee la solicitud con FOR KEY SHARE, que choca con el for update
+    -- de registrar, retirar o crear_version_siguiente (lo acota el lock_timeout). Mientras espera retiene
+    -- el advisory lock, así que los demás intentos del proceso, también los aciertos, esperan detrás.
     insert into kaze.aprobacion_intentos (solicitud_id, ip_hash, ok) values (v_sol, p_ip_hash, false);
     return jsonb_build_object('error', 'codigo');
   end if;
@@ -275,7 +284,8 @@ begin
 end $$;
 
 -- La página pública y el registro no esperan un bloqueo más de 2 s: mejor un error (55P03) que una
--- petición colgada (el authenticator de PostgREST trae lock_timeout = 8s).
+-- petición colgada (el authenticator de PostgREST trae lock_timeout = 8s). identificar no bloquea la
+-- solicitud, pero puede esperar el advisory lock de su proceso y, al grabar un fallido, la FK.
 alter function kaze.aprobacion_identificar(text, text, text) set lock_timeout = '2s';
 alter function kaze.aprobacion_registrar(uuid, uuid, text, text, text, uuid, timestamptz) set lock_timeout = '2s';
 
