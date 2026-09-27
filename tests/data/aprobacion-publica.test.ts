@@ -22,9 +22,10 @@ const sinBase = new Proxy({}, {
 
 /** Una consulta que hizo la capa: tabla, columnas del select y el resto de la cadena (`eq:col=valor`…). */
 type Consulta = { tabla: string; columnas: string[]; filtros: string[] }
-/** El cliente real, anotando cada consulta: prueba QUÉ se leyó, no solo qué salió. */
+/** El cliente real, anotando cada consulta y cada rpc: prueba QUÉ se leyó o llamó, no solo qué salió. */
 function espiar(db: DB) {
   const consultas: Consulta[] = []
+  const rpcs: string[] = []
   const anotar = <T extends object>(obj: T, c: Consulta): T => new Proxy(obj, {
     get(o, prop) {
       const v: unknown = Reflect.get(o, prop)
@@ -42,6 +43,7 @@ function espiar(db: DB) {
     get(o, prop) {
       const v: unknown = Reflect.get(o, prop)
       if (typeof v !== 'function') return v
+      if (prop === 'rpc') return (...args: unknown[]) => { rpcs.push(String(args[0])); return Reflect.apply(v, o, args) }
       if (prop !== 'from') return v.bind(o)
       return (tabla: string) => {
         const c: Consulta = { tabla, columnas: [], filtros: [] }
@@ -52,8 +54,25 @@ function espiar(db: DB) {
       }
     },
   })
-  return { cliente, consultas, columnas: () => consultas.flatMap(c => c.columnas) }
+  return { cliente, consultas, rpcs, columnas: () => consultas.flatMap(c => c.columnas) }
 }
+/** El cliente real, con aprobacion_registrar apuntando a la solicitud `solicitud` en vez de la que pide
+ *  la capa: reproduce la carrera en que la solicitud del token desaparece entre la lectura y el registro. */
+function registrarEn(db: DB, solicitud: string): DB {
+  return new Proxy(db, {
+    get(o, prop) {
+      const v: unknown = Reflect.get(o, prop)
+      if (typeof v !== 'function') return v
+      if (prop !== 'rpc') return v.bind(o)
+      return (fn: unknown, args: unknown, ...resto: unknown[]) => Reflect.apply(v, o,
+        [fn, fn === 'aprobacion_registrar' && args !== null && typeof args === 'object' ? { ...args, p_solicitud: solicitud } : args, ...resto])
+    },
+  })
+}
+/** Ids de 36 caracteres que la regex de leerAcceso (`[0-9a-f-]{36}`) acepta y que no son un uuid
+ *  canónico: los dos primeros harían fallar el cast de Postgres (22P02); el tercero, Postgres lo acepta
+ *  (aaaaaaaa-aaaa-…), así que solo el espía prueba que la guarda lo paró. */
+const IDS_LAXOS = ['-'.repeat(36), '0'.repeat(36), 'aaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaaaaaa']
 
 const P = (etapa: string, orden: number, num: number, codigo: string) => ({
   etapa, orden, contacto_num: num, nombre: 'N' + num, cargo: 'Cargo ' + num, area: 'Área ' + num,
@@ -170,6 +189,15 @@ describe('paginaAprobar', () => {
     const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
     expect((await pagina(a.token, await galleta(a.solicitud, 'CBM-01-P3GM'))).tipo).toBe('abierta')   // la buena sí abre
     for (const [caso, cookie] of await cookiesMalas(a, b)) expect(await pagina(a.token, cookie), caso).toStrictEqual({ tipo: 'pideCodigo' })
+  })
+  it('una cookie bien firmada cuyo id de persona no es un uuid → pideCodigo, sin consultar las personas', async () => {
+    const { token, solicitud } = await enviar()
+    for (const persona of IDS_LAXOS) {
+      const e = espiar(admin)
+      expect(await pagina(token, firmarAcceso(SECRETO, { solicitud, persona }), undefined, e.cliente), persona).toStrictEqual({ tipo: 'pideCodigo' })
+      expect(e.consultas.map(c => c.tabla), persona).toEqual(['aprobacion_solicitudes'])   // solo la del token
+      expect(e.rpcs, persona).toEqual([])
+    }
   })
   it('ahora: la cookie vale hasta su vencimiento inclusive, y un milisegundo después ya no', async () => {
     const { token, solicitud } = await enviar()
@@ -437,6 +465,28 @@ describe('responderConAcceso', () => {
     expect(await decisiones(a.solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
     expect(await decisiones(b.solicitud)).toEqual(['pendiente'])
     expect((await pagina(a.token, await galleta(a.solicitud, 'CBM-01-P3GM'))).tipo).toBe('abierta')   // la ronda sigue abierta
+  })
+  it('una cookie bien firmada cuyo id de persona no es un uuid → sesion, sin llamar a aprobacion_registrar', async () => {
+    const { token, solicitud } = await enviar()
+    for (const persona of IDS_LAXOS) {
+      const e = espiar(admin)
+      const r = await responderConAcceso(e.cliente, {
+        token, cookie: firmarAcceso(SECRETO, { solicitud, persona }), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+      })
+      expect(r, persona).toBe('sesion')
+      expect(e.rpcs, persona).toEqual([])
+      expect(e.consultas.map(c => c.tabla), persona).toEqual(['aprobacion_solicitudes'])   // solo la del token
+    }
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+  })
+  it('la solicitud desaparece entre la lectura por token y el registro (no_existe) → enlace, y no se registra nada', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const r = await responderConAcceso(registrarEn(admin, NINGUNO), { token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo' })
+    expect(r).toBe('enlace')
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+    // Con el cliente sin tocar, la misma respuesta sí entra: lo único distinto era la solicitud del registro.
+    expect(await responder(token, cookie, 'aprobado', 'De acuerdo')).toBe('ok')
   })
   it('ahora: con la cookie vencida → sesion; en el instante del vencimiento, todavía entra', async () => {
     const { token, solicitud } = await enviar()
