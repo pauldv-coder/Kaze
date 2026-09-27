@@ -1008,6 +1008,16 @@ export type Database = {
         Returns: Json
       }
       es_miembro: { Args: never; Returns: boolean }
+      plan_cambiar_cierre: {
+        Args: {
+          p_action_id: string
+          p_actividad_id?: string
+          p_autorizo?: string
+          p_fin?: string
+          p_motivo?: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

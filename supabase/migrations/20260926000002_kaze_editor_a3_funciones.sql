@@ -213,3 +213,57 @@ revoke execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) from pub
 grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) to authenticated, service_role;
 grant execute on function kaze.a3_tocar_paso(uuid, smallint) to authenticated, service_role;
 grant execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) to authenticated, service_role;
+
+-- Paso 6: cambia la fecha de cierre de una acción (vence) o de una actividad (fin). Con el paso 6 done
+-- (plan = línea base), cambiar una fecha existente exige motivo y quién autorizó, y queda en
+-- cambios_plan en la misma transacción (§4.5). Poner la primera fecha nunca cuenta como cambio.
+create or replace function kaze.plan_cambiar_cierre(
+  p_action_id uuid, p_fin date default null, p_actividad_id uuid default null,
+  p_motivo text default null, p_autorizo text default null
+) returns jsonb
+  language plpgsql security invoker set search_path = kaze, pg_temp
+as $$
+declare
+  v_project uuid;
+  v_anterior date;
+  v_base boolean;
+  v_registrado boolean := false;
+begin
+  -- for no key update (como el proyecto en a3_guardar_paso): aquí no cambia ninguna clave, y así no se
+  -- frenan los insert de actividades, notas o cambios de la acción (su FK toma key share). El retiro
+  -- desde el paso 5 (for update) y el borrado de una actividad sí esperan a este commit, y viceversa.
+  -- Orden fijo acción → actividad, el mismo del borrado en cascada: sin interbloqueos.
+  select project_id, vence into v_project, v_anterior from kaze.actions where id = p_action_id for no key update;
+  if not found then raise exception 'acción no encontrada' using errcode = 'KZ001'; end if;
+
+  if p_actividad_id is not null then
+    select fin into v_anterior from kaze.actividades
+      where id = p_actividad_id and action_id = p_action_id for no key update;
+    if not found then raise exception 'actividad no encontrada' using errcode = 'KZ001'; end if;
+  end if;
+
+  v_base := exists (select 1 from kaze.a3_pasos where project_id = v_project and paso = 6 and estado = 'done');
+
+  if v_base and v_anterior is not null and p_fin is distinct from v_anterior then
+    if p_fin is null then
+      return jsonb_build_object('resultado', 'fecha_requerida', 'fin', v_anterior);
+    end if;
+    if coalesce(btrim(p_motivo), '') = '' or coalesce(btrim(p_autorizo), '') = '' then
+      return jsonb_build_object('resultado', 'falta_motivo', 'fin', v_anterior);
+    end if;
+    insert into kaze.cambios_plan (action_id, actividad_id, fin_anterior, fin_nuevo, motivo, autorizo, autor_id)
+      values (p_action_id, p_actividad_id, v_anterior, p_fin, btrim(p_motivo), btrim(p_autorizo), auth.uid());
+    v_registrado := true;
+  end if;
+
+  if p_actividad_id is null then
+    update kaze.actions set vence = p_fin where id = p_action_id;
+  else
+    update kaze.actividades set fin = p_fin where id = p_actividad_id;
+  end if;
+
+  return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado);
+end $$;
+
+revoke execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) from public, anon;
+grant execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) to authenticated, service_role;
