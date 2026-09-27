@@ -12,22 +12,32 @@ const VERCEL = { vercel: true }
 const LOCAL = { vercel: false }
 
 describe('ipDelCliente: de qué cabecera sale', () => {
-  it('en Vercel: x-vercel-forwarded-for, nunca x-forwarded-for (el cliente escribe su primer valor)', () => {
+  it('en Vercel: x-vercel-forwarded-for, nunca x-forwarded-for (un proxy delante de Vercel puede reescribirla)', () => {
     expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '203.0.113.7', 'x-forwarded-for': '1.1.1.1', 'x-real-ip': '198.51.100.2' }), VERCEL)).toBe('203.0.113.7')
     expect(ipDelCliente(cab({ 'x-forwarded-for': '1.1.1.1, 203.0.113.7' }), VERCEL)).toBe('desconocida')
   })
-  it('en Vercel sin x-vercel-forwarded-for (o vacía): x-real-ip, su primer valor', () => {
+  it('en Vercel sin x-vercel-forwarded-for (o vacía): x-real-ip, su último valor', () => {
     expect(ipDelCliente(cab({ 'x-real-ip': '198.51.100.2' }), VERCEL)).toBe('198.51.100.2')
-    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '  ', 'x-real-ip': '198.51.100.2, 10.0.0.1' }), VERCEL)).toBe('198.51.100.2')
+    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '  ', 'x-real-ip': '10.0.0.1, 198.51.100.2' }), VERCEL)).toBe('198.51.100.2')
+    // Una lista que termina en coma tiene su último valor vacío: cuenta como ausente.
+    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '203.0.113.7, ', 'x-real-ip': '198.51.100.2' }), VERCEL)).toBe('198.51.100.2')
   })
   it('en Vercel sin ninguna → desconocida', () => {
     expect(ipDelCliente(cab({}), VERCEL)).toBe('desconocida')
   })
-  it('primer valor de una lista', () => {
-    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': ' 203.0.113.7 , 10.0.0.1' }), VERCEL)).toBe('203.0.113.7')
+  it('de una lista, el ÚLTIMO valor: el de la izquierda lo puede escribir el cliente; el de la derecha lo añadió el proxy más cercano', () => {
+    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': ' 1.1.1.1 , 203.0.113.7 ' }), VERCEL)).toBe('203.0.113.7')
+    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '6.6.6.6, 7.7.7.7, 203.0.113.7' }), VERCEL)).toBe('203.0.113.7')
   })
-  it('fuera de Vercel: primer valor de x-forwarded-for, luego x-real-ip, luego local', () => {
-    expect(ipDelCliente(cab({ 'x-forwarded-for': '1.2.3.4, 10.0.0.1', 'x-real-ip': '5.6.7.8' }), LOCAL)).toBe('1.2.3.4')
+  it('Headers une las cabeceras repetidas con ", ": también cuenta la última', () => {
+    const h = new Headers([['x-vercel-forwarded-for', '1.1.1.1'], ['x-vercel-forwarded-for', '203.0.113.7']])
+    expect(h.get('x-vercel-forwarded-for')).toBe('1.1.1.1, 203.0.113.7')
+    expect(ipDelCliente(h, VERCEL)).toBe('203.0.113.7')
+    expect(ipDelCliente(new Headers([['x-real-ip', '1.1.1.1'], ['x-real-ip', '198.51.100.2']]), VERCEL)).toBe('198.51.100.2')
+    expect(ipDelCliente(new Headers([['x-forwarded-for', '1.1.1.1'], ['x-forwarded-for', '5.6.7.8']]), LOCAL)).toBe('5.6.7.8')
+  })
+  it('fuera de Vercel: último valor de x-forwarded-for, luego x-real-ip, luego local', () => {
+    expect(ipDelCliente(cab({ 'x-forwarded-for': '10.0.0.1, 1.2.3.4', 'x-real-ip': '5.6.7.8' }), LOCAL)).toBe('1.2.3.4')
     expect(ipDelCliente(cab({ 'x-real-ip': '5.6.7.8' }), LOCAL)).toBe('5.6.7.8')
     expect(ipDelCliente(cab({ 'x-forwarded-for': '', 'x-real-ip': '5.6.7.8' }), LOCAL)).toBe('5.6.7.8')
     expect(ipDelCliente(cab({}), LOCAL)).toBe('local')
@@ -37,8 +47,8 @@ describe('ipDelCliente: de qué cabecera sale', () => {
     expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': 'basura', 'x-real-ip': '198.51.100.2' }), VERCEL)).toBe('desconocida')
     expect(ipDelCliente(cab({ 'x-forwarded-for': 'basura', 'x-real-ip': '5.6.7.8' }), LOCAL)).toBe('desconocida')
   })
-  it('solo cuenta el primer valor: lo que sigue a la primera coma no se mira', () => {
-    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': '203.0.113.7,' + 'x'.repeat(100_000) }), VERCEL)).toBe('203.0.113.7')
+  it('solo cuenta el último valor: lo que precede a la última coma no se mira', () => {
+    expect(ipDelCliente(cab({ 'x-vercel-forwarded-for': 'x'.repeat(100_000) + ',203.0.113.7' }), VERCEL)).toBe('203.0.113.7')
   })
 })
 

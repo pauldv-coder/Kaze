@@ -1,9 +1,11 @@
 /* La IP de quien intenta un código en /aprobar/[token] (§6.5: 10 fallidos por IP en 15 min).
 
-   El límite solo sirve si la IP no la elige el atacante. En Vercel, el primer valor de
-   `x-forwarded-for` puede ser el que mandó el cliente: no se usa nunca. `x-vercel-forwarded-for` (y
-   `x-real-ip`) las escribe el borde de Vercel. Fuera de Vercel (local) no hay cabecera confiable y se
-   toma la que haya.
+   El límite solo sirve si la IP no la elige el atacante. En Vercel se usa `x-vercel-forwarded-for` (o
+   `x-real-ip`), que escribe su borde, y nunca `x-forwarded-for`: Vercel documenta que la sobrescribe,
+   pero un proxy puesto delante de Vercel puede reescribirla. De una lista se toma el ÚLTIMO valor: el
+   de la izquierda lo puede escribir el cliente (el error clásico con `x-forwarded-for`); el de la
+   derecha lo añadió el proxy de confianza más cercano. Fuera de Vercel (local) no hay cabecera
+   confiable y se toma la que haya, con la misma regla.
 
    Se normaliza para que una misma dirección no cuente como varias:
    - IPv4 sin ceros a la izquierda ni puerto;
@@ -29,18 +31,18 @@ export function ipDelCliente(h: Cabeceras, { vercel }: { vercel: boolean }): str
   // `??` es presencia, no validez: una cabecera con algo que no es una IP no cede el paso a la
   // siguiente (daría 'desconocida').
   const valor = vercel
-    ? primerValor(h, 'x-vercel-forwarded-for') ?? primerValor(h, 'x-real-ip')
-    : primerValor(h, 'x-forwarded-for') ?? primerValor(h, 'x-real-ip')
+    ? ultimoValor(h, 'x-vercel-forwarded-for') ?? ultimoValor(h, 'x-real-ip')
+    : ultimoValor(h, 'x-forwarded-for') ?? ultimoValor(h, 'x-real-ip')
   if (valor === null) return vercel ? DESCONOCIDA : 'local'
   return normalizar(valor)
 }
 
-/** El primer valor de la lista de la cabecera, recortado; null si falta o queda vacío. */
-function primerValor(h: Cabeceras, nombre: string): string | null {
+/** El último valor de la lista de la cabecera (`Headers` une las repetidas con ", "), recortado; null
+ *  si falta o queda vacío. */
+function ultimoValor(h: Cabeceras, nombre: string): string | null {
   const v = h.get(nombre)
   if (typeof v !== 'string') return null
-  const coma = v.indexOf(',')
-  const s = (coma < 0 ? v : v.slice(0, coma)).trim()
+  const s = v.slice(v.lastIndexOf(',') + 1).trim()
   return s === '' ? null : s
 }
 
