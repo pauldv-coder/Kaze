@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation'
 
 const ITEMS = [
   { label: 'Proyectos', href: '/proyectos' },
+  { label: 'Captura de procesos', href: '/procesos' },
   { label: 'Mapas de valor · VSM', href: null },
   { label: 'Acciones', href: null },
   { label: 'Indicadores', href: null },
