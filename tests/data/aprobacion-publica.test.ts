@@ -201,9 +201,11 @@ describe('paginaAprobar', () => {
     // Con y sin cookie: en los dos casos debe cortarse en el mismo punto.
     for (const c of [cookie, undefined]) {
       const espias = await Promise.all([token, inexistente].map(async t => {
+        // El token es el único dato distinto: se normaliza su VALOR (no el nombre de la columna ni el
+        // método) para comparar el resto. Mismas consultas es lo que está en nuestra mano: que una
+        // acierte en el índice y la otra no es una diferencia de microsegundos, dentro del motor.
         const e = espiar(admin)
         expect(await pagina(t, c, undefined, e.cliente)).toStrictEqual({ tipo: 'enlace' })
-        // El token es el único dato distinto: se normaliza para comparar el resto.
         return { consultas: e.consultas.map(q => ({ ...q, filtros: q.filtros.map(f => f.replace(t, '<token>')) })), rpcs: e.rpcs }
       }))
       expect(espias[0]).toEqual(espias[1])

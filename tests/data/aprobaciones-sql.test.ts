@@ -6,6 +6,8 @@ import {
 import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { Database } from '@/lib/database.types'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 type Fn = Database['kaze']['Functions']
 type ArgsEnviar = Fn['aprobacion_enviar']['Args']
@@ -659,5 +661,30 @@ describe('nadie más que service_role ejecuta las funciones', () => {
   })
   it('anon tampoco (ni siquiera tiene usage sobre kaze)', async () => {
     for (const r of await llamarTodas(anonDb())) expect(r.error?.code).toBe('42501')
+  })
+})
+
+/* Esta invariante no se prueba llamando a nada: se lee la migración. Es la que sostiene que el código
+   `ocupado` de la capa pública (lib/data/aprobacion-publica.ts) no sea un oráculo. Razón: en
+   aprobacion_identificar el 55P03 puede venir del advisory lock (antes de mirar el código: no dice nada)
+   o del insert del intento, cuya FK lee la solicitud con FOR KEY SHARE (después de saber que el código
+   estaba mal: un fallido que no cuenta contra el cupo de 10 por IP). Lo segundo solo puede pasar si
+   alguien toma un bloqueo de CLAVE sobre la solicitud, y hoy ninguna función lo hace: bloquean con
+   `for no key update`, que no choca. Si un día entra un job de retención, un borrado o un `for update`,
+   este test lo dice en voz alta en vez de dejar que el oráculo vuelva en silencio. */
+describe('invariante: nada toma un bloqueo de clave sobre aprobacion_solicitudes', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../../supabase/migrations/20260924000002_kaze_captura_funciones.sql'), 'utf8')
+  /** Sin comentarios de línea: los que explican esta misma regla nombran `for update` y `delete`. */
+  const codigo = sql.split('\n').map(l => l.replace(/--.*$/, '')).join('\n').toLowerCase()
+
+  it('las que bloquean la solicitud usan for no key update, y ninguna la bloquea con for update', () => {
+    // Cada `from kaze.aprobacion_solicitudes … for <algo>` del archivo, con su modo.
+    const bloqueos = [...codigo.matchAll(/kaze\.aprobacion_solicitudes\b[^;]*?\bfor\s+(no\s+key\s+update|update|share|key\s+share)/g)]
+      .map(m => m[1].replace(/\s+/g, ' '))
+    expect(bloqueos.length).toBeGreaterThanOrEqual(3)          // registrar, retirar, crear_version_siguiente
+    expect([...new Set(bloqueos)]).toEqual(['no key update'])
+  })
+  it('ninguna función borra solicitudes (un delete también toma el bloqueo de clave)', () => {
+    expect(codigo).not.toMatch(/delete\s+from\s+kaze\.aprobacion_solicitudes/)
   })
 })

@@ -30,6 +30,9 @@ const MAX_LARGO = 100
 export function ipDelCliente(h: Cabeceras, { vercel }: { vercel: boolean }): string {
   // `??` es presencia, no validez: una cabecera con algo que no es una IP no cede el paso a la
   // siguiente (daría 'desconocida').
+  // La rama `!vercel` es para desarrollo: tomar el último valor de `x-forwarded-for` da la dirección del
+  // proxy anterior, no la del cliente, así que NO sirve para un despliegue detrás de otro proxy (juntaría
+  // a todos en un solo cupo de intentos). Un despliegue así tendría que decir de qué cabecera fiarse.
   const valor = vercel
     ? ultimoValor(h, 'x-vercel-forwarded-for') ?? ultimoValor(h, 'x-real-ip')
     : ultimoValor(h, 'x-forwarded-for') ?? ultimoValor(h, 'x-real-ip')
