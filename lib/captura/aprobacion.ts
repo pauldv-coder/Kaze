@@ -25,6 +25,13 @@ export const ETAPAS = {
   final: { titulo: 'Aprobación final', corto: 'Aprobación', verbo: 'aprueba', si: 'aprobado' },
 } as const
 
+/* ---------- topes (§6.5) ---------- */
+/** Largo máximo de un código de identificación (el tope de aprobacion_enviar). */
+export const MAX_CODIGO = 40
+/** Largo máximo del comentario de una respuesta (el `check` de aprobacion_personas y el tope de
+ *  aprobacion_registrar). Cuidado al compararlo: Postgres cuenta CARACTERES, no unidades UTF-16. */
+export const MAX_COMENTARIO = 4000
+
 /* ---------- códigos ---------- */
 const PALABRAS_VACIAS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'a', 'al', 'en', 'para', 'por', 'con', 'un', 'una', 'o', 'u'])
 export function prefijoProceso(nombre: string | null | undefined): string {

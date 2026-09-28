@@ -3,8 +3,9 @@ import { adminDb, crearProcesoPrueba, cronometrar, docSemilla, limpiarProcesos, 
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 import { DURACION_ACCESO_MS, firmarAcceso } from '@/lib/aprobar/firma'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
+import { MAX_COMENTARIO } from '@/lib/captura/aprobacion'
 import {
-  identificar, MAX_COMENTARIO, paginaAprobar, responderConAcceso, type DatosRespuesta, type PaginaAprobar,
+  identificar, paginaAprobar, responderConAcceso, type DatosRespuesta, type PaginaAprobar,
 } from '@/lib/data/aprobacion-publica'
 
 const admin = adminDb()

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import * as A from '@/lib/captura/aprobacion'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import { semillaPrototipo } from './_fixtures'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 const VERIF = { u_marta: 'P3GM', u_diego: 'D7KX', u_rosa: 'R4TN', u_carlos: 'C8WQ', u_laura: 'L5HZ' }
 const doc = () => documentoDesdePrototipo(semillaPrototipo(), VERIF)
@@ -124,5 +126,23 @@ describe('correos (§6.8)', () => {
     expect(c.asunto).toBe('Proceso aprobado: Proceso (To-Be v3)')
     expect(c.cuerpo).toContain('El proceso «Proceso» (To-Be v3) quedó aprobado.')
     expect(c.cuerpo.endsWith('Gracias.')).toBe(true)
+  })
+})
+
+describe('topes del código y del comentario (§6.5)', () => {
+  const migracion = () => readFileSync(path.resolve(__dirname, '../../supabase/migrations/20260924000002_kaze_captura_funciones.sql'), 'utf8')
+  const tablas = () => readFileSync(path.resolve(__dirname, '../../supabase/migrations/20260924000001_kaze_captura.sql'), 'utf8')
+
+  it('viven en este módulo puro, para que los use también la página sin arrastrar node:crypto', () => {
+    expect(A.MAX_CODIGO).toBe(40)
+    expect(A.MAX_COMENTARIO).toBe(4000)
+    // Puro: ni node: ni server-only (lo importan componentes de cliente).
+    const fuente = readFileSync(path.resolve(__dirname, '../../lib/captura/aprobacion.ts'), 'utf8')
+    expect(fuente).not.toMatch(/from ['"](node:|server-only)/)
+  })
+  it('coinciden con lo que exige la base: el check de la tabla y los topes de las funciones', () => {
+    expect(tablas()).toContain(`length(comentario) <= ${A.MAX_COMENTARIO}`)
+    expect(migracion()).toContain(`length(coalesce(p_comentario, '')) > ${A.MAX_COMENTARIO}`)
+    expect(migracion()).toContain(`length(x->>'codigo') <= ${A.MAX_CODIGO}`)
   })
 })

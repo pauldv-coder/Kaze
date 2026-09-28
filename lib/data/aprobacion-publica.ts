@@ -20,14 +20,15 @@
 
    identificar devuelve la solicitud y la persona para que el servidor firme la cookie; la acción no
    debe mandarlas al navegador. Sin `server-only`: la importan la página y sus acciones (que sí lo son)
-   y los tests. */
+   y los tests. Los topes (MAX_CODIGO, MAX_COMENTARIO) viven en lib/captura/aprobacion.ts, que es lógica
+   pura: así los comparten los componentes de cliente sin arrastrar node:crypto. */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '@/lib/database.types'
 import type { VersionId } from '@/lib/captura/tipos'
 import { TOKEN_RE, hashCodigo, hashIp } from '@/lib/aprobar/hash'
 import { exigirSecreto, leerAcceso } from '@/lib/aprobar/firma'
 import {
-  etapaAbierta, normalizarCodigo, type Decision, type Etapa, type EstadoSolicitud,
+  etapaAbierta, normalizarCodigo, MAX_CODIGO, MAX_COMENTARIO, type Decision, type Etapa, type EstadoSolicitud,
 } from '@/lib/captura/aprobacion'
 import { contenidoPublico, leerFotografia, type ContenidoPublico } from '@/lib/captura/fotografia'
 import { selectAllRows } from '@/lib/data/query'
@@ -41,10 +42,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const esUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 const esToken = (v: unknown): v is string => typeof v === 'string' && TOKEN_RE.test(v)
 
-/** Largo máximo de un código (el tope de aprobacion_enviar). */
-export const MAX_CODIGO = 40
-/** Largo máximo del comentario (el `check` de aprobacion_personas y aprobacion_registrar). */
-export const MAX_COMENTARIO = 4000
 /** `length` de Postgres cuenta caracteres (puntos de código), no unidades UTF-16: aquí se cuentan
  *  igual (un emoji es 1, no 2). La primera comparación evita recorrer el texto en el caso común. */
 const largoMayorQue = (s: string, max: number): boolean => s.length > max && [...s].length > max
