@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-09-27**.
+> Léeme primero al retomar. Última actualización: **2026-09-28**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -18,14 +18,14 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-09-27:**
+**Estado de las fases (§3 del plan), a 2026-09-28:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
 | F0 Preparación | 0.1–0.3 | ✅ `f334328`, `7770156`, `2eac14f` |
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
-| F2 Datos y seguridad | 2.1–2.7 | 🔄 ver tabla de abajo |
-| F3 Lista | 3.1–3.2 | ⬜ |
+| F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
+| F3 Lista | 3.1–3.2 | 🔄 **siguiente: 3.1** |
 | F4 Editor | 4.1–4.13 | ⬜ |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
@@ -41,33 +41,31 @@
 | 2.3 `requireMiembro()` | ✅ `b872ae4` |
 | 2.4 `lib/data/procesos.ts` (+ vista `procesos_lista`) | ✅ `439cac8` + `ec5dbbd` |
 | 2.5 `lib/data/aprobaciones.ts` | ✅ `f4d5dc0` + `42aafe9` |
-| 2.6 `lib/data/aprobacion-publica.ts` | 🔄 `efadbd1` hecho y ✅ de spec; la **revisión de seguridad pidió arreglos que NO se han aplicado** (el subagente se cortó por el límite semanal nada más empezar). Dejó **sin commitear** `tests/captura/ip.test.ts` (test de `ipDelCliente`, en rojo porque `lib/aprobar/ip.ts` no existe): úsalo como punto de partida del M1 o bórralo |
-| 2.7 Cierre de F2 | ⬜ |
+| 2.6 `lib/data/aprobacion-publica.ts` | ✅ `efadbd1` + **dos rondas de arreglos de seguridad**: `9962370`…`9a25091` (la capa exige el acceso; `ipDelCliente`; identificar sin `for update`) y `5f1c4f1`…`8099d52` (`for no key update`; reloj y uuid canónico en la cookie; `ocupado`; retiro en carrera = enlace; topes al módulo puro; tests con lista permitida) + `0d44f1a` |
+| 2.7 Cierre de F2 | ✅ `npm test` 854/854, `tsc` y `build` limpios |
 
-**Siguiente: ronda de arreglos de la 2.6** (un implementador nuevo, opus; TDD; solo local):
-- **I1 (Important)** — la capa pública exige el acceso y devuelve solo lo que se pinta:
-  - `paginaAprobar(admin, { token, cookie, secreto, ahora? })` → unión: `{tipo:'enlace'}` (token
-    inválido, inexistente o solicitud retirada: mismo resultado a propósito) | `{tipo:'cerrada', estado:
-    'cambios'|'aprobada'}` | `{tipo:'pideCodigo'}` (sin cookie válida para ESA solicitud o persona ajena) |
-    `{tipo:'abierta', persona, version, numero, contenido: contenidoPublico(leerFotografia(…)), svgDataUrl,
-    remitente, enviadaAt}`. Usa `leerAcceso(exigirSecreto(secreto), cookie, { solicitud: sol.id }, ahora)`.
-  - `responderConAcceso(admin, { token, cookie, secreto, decision, comentario, ahora? })`: relee por
-    token, exige `revision` (si no → `cerrada`), cookie de esa solicitud (si no → `sesion`), persona de esa
-    solicitud; luego `responder`.
-  - `identificar` deja de exponer `estado` en `cerrada` (no distinguir retirada de inexistente).
-  - `contenidoDeSolicitud`, `personaPublica`, `leerSolicitudPublica` pasan a internas (no exportadas).
-- **M1** `lib/aprobar/ip.ts`: `ipDelCliente(h, { vercel })` — en Vercel `x-vercel-forwarded-for` ??
-  `x-real-ip`; fuera, `x-forwarded-for` ?? `x-real-ip` ?? 'local'; `::ffff:a.b.c.d` → IPv4; IPv6 → su /64.
-- **M3** `responder`: `\u0000` o `!comentario.isWellFormed()` → `invalido` sin tocar la base.
-- **M4** la consulta de personas trae solo `id, etapa, decision` de todas.
-- **M5** test con una fotografía SUCIA guardada (participantes, correos, sesiones, preguntas, evidencia,
-  archivos, `P3GM`): nada de eso sale en `paginaAprobar`.
-- **M6** en `20260924000002`, `aprobacion_identificar` sin `for update` sobre la solicitud (el advisory lock
-  por proceso ya serializa el conteo) + test de que no espera un bloqueo ajeno.
-- Commit sugerido: `fix(aprobar): la capa pública exige el acceso y devuelve solo lo que se pinta`.
-- **Después, el controlador** reescribe en el plan la Task 7.6 (`page.tsx` y `actions.ts` de `/aprobar`)
-  sobre `paginaAprobar`/`responderConAcceso`/`ipDelCliente`, y en la acción `identificarAction` devuelve
-  solo `{ ok:false, error }` (M2). Luego **2.7** (npm test, tsc, build, START-HERE) y **F3**.
+**Cómo quedó la capa pública de `/aprobar`** (la Task 7.6 del plan ya está reescrita sobre esto, `06161de`):
+- `lib/data/aprobacion-publica.ts` exporta **solo** `paginaAprobar`, `identificar` y `responderConAcceso`:
+  reciben el token, el **valor** de la cookie de acceso y `KAZE_APROBAR_SECRETO`, verifican la cookie ellas
+  mismas y devuelven solo lo que se pinta. La página y las acciones no leen filas, no verifican nada y no
+  reciben ids. Una solicitud **retirada se ve igual que un enlace inexistente** en los tres caminos.
+- Un `lock_timeout` (55P03) sale como `ocupado` (reintentable), no como excepción.
+- `MAX_CODIGO` y `MAX_COMENTARIO` viven en `lib/captura/aprobacion.ts` (puro: los usa el cliente sin
+  arrastrar `node:crypto`). `COOKIE_ACCESO` lo crea la 7.6 en `firma.ts` (un `use server` solo exporta
+  funciones async).
+- SQL: `aprobacion_identificar` **no** bloquea la solicitud; `registrar`, `retirar` y
+  `crear_version_siguiente` la bloquean con **`for no key update`**, que no choca con el `FOR KEY SHARE`
+  de la FK de `aprobacion_intentos` (antes, un intento fallido esperaba hasta el `lock_timeout` y
+  arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
+  update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
+
+**Siguiente: F3** (3.1 ítem de la sidebar, 3.2 lista y «Nuevo proceso»). Antes de la 3.2, ojo: sus e2e
+necesitan el stack levantado y seedeado.
+
+**Pendiente anotado de esta fase** (no bloquea, decidir en F7/F8): el tope por IP se evade con 5 IPs o 5
+bloques /64, así que la cota real es el total de 50 fallidos / 15 min por proceso; con un `verif` de 20
+bits eso da ~3 % de acierto por semana a quien tenga el enlace. Si preocupa: tope de ventana larga o
+aviso al analista.
 
 **Cómo se está ejecutando (repetir igual):** por tarea, implementador → revisión (spec + calidad; opus y
 con mentalidad adversarial en lo de seguridad) → arreglos por el mismo implementador → verificación del
@@ -546,17 +544,16 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0 y F1 están cerradas; en F2 van
-2.1–2.5. Sigue exactamente donde dice START-HERE: primero la ronda de arreglos de la 2.6
-(I1, M1, M3–M6; hay un tests/captura/ip.test.ts sin commitear que dejó el subagente
-cortado), luego reescribe la Task 7.6 del plan sobre las funciones nuevas, cierra F2
-(2.7) y sigue con F3 sin pararte a preguntarme entre tareas. Por tarea: implementador →
-revisión (spec + calidad; opus y adversarial en lo de seguridad) → arreglos del mismo
-implementador → verificación tuya (tests + diff). A cada subagente pásale el rango de
-líneas de su tarea (grep -n "^### Task" <plan>) y las reglas (líneas 40–66), no el plan
-entero. Si una revisión encuentra un defecto del propio plan, corrige plan y spec (commit
-docs(plan)) antes de aplicarlo en código; desde ahí manda el código. Al cerrar cada fase,
-actualiza la tabla de START-HERE (solo la sección de Captura).
+ejecución con superpowers:subagent-driven-development. F0, F1 y F2 están CERRADAS (854
+tests en verde, tsc y build limpios). Sigue exactamente donde dice START-HERE: empieza
+por F3 (3.1 ítem de la sidebar, 3.2 lista y «Nuevo proceso») y sigue con F4 sin pararte
+a preguntarme entre tareas. Por tarea: implementador → revisión (spec + calidad; opus y
+adversarial en lo de seguridad) → arreglos del mismo implementador → verificación tuya
+(tests + diff). A cada subagente pásale el rango de líneas de su tarea
+(grep -n "^### Task" <plan>) y las reglas (líneas 40–66), no el plan entero. Si una
+revisión encuentra un defecto del propio plan, corrige plan y spec (commit docs(plan))
+antes de aplicarlo en código; desde ahí manda el código. Al cerrar cada fase, actualiza
+la tabla de START-HERE (solo la sección de Captura).
 
 OJO: el Editor A3 lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
 lib/a3, app/(app)/proyectos/[code], tests/data/a3-*, las migraciones 20260926*, ni su
