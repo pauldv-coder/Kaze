@@ -117,6 +117,7 @@ app/(app)/proyectos/[code]/
   actions.ts                     server actions (delgadas: sesión + lib/data/a3 + tocar paso)
   _datos.ts                      getCabeceraA3 con cache() de React (layout y página comparten la consulta)
   _components/                   proveedor-a3, cabecera-a3, pestanas-a3, campos, indicador-guardado,
+                                 dialogo-cambio (línea base: fecha de cierre y alta de contramedida),
                                  boton-completo, use-autoguardado, use-guardado-filas, paso-pendiente
   _components/paso-1/ … paso-7/  un componente por paso (+ piezas propias)
 scripts/a3-semilla.ts            sembrarA3 (lo usan seed.ts y seed-a3.ts)
@@ -2660,7 +2661,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ```ts
 import { describe, it, expect } from 'vitest'
-import { agruparPorContramedida, categoriaPick, contramedidasAlPlan, contramedidasRetiradas, posicionPick, tituloContramedida } from '@/lib/a3/pick'
+import { agruparPorContramedida, categoriaPick, contramedidasAgregadas, contramedidasAlPlan, contramedidasRetiradas, posicionPick, tituloContramedida } from '@/lib/a3/pick'
 import { calcularPareto } from '@/lib/a3/pareto'
 import type { Propuesta } from '@/lib/a3/tipos'
 
@@ -2684,6 +2685,12 @@ describe('PICK (proto:1473)', () => {
     expect(contramedidasRetiradas([p('P1', 'C1', true), p('T1', 'C2', true)], [p('P1', 'C1', false), p('T1', 'C2', true)])).toEqual(['C1'])
     expect(contramedidasRetiradas([p('P1', 'C1', true), p('M1', 'C1', true)], [p('P1', 'C1', false), p('M1', 'C1', true)])).toEqual([])
     expect(contramedidasRetiradas([p('P1', 'C1', true)], [p('P1', 'C4', true)])).toEqual(['C1'])
+  })
+  it('contramedidas que un cambio mete al plan', () => {
+    expect(contramedidasAgregadas([p('P1', 'C1', false)], [p('P1', 'C1', true)])).toEqual(['C1'])
+    expect(contramedidasAgregadas([p('P1', 'C1', true)], [p('P1', 'C1', true), p('T1', 'C2', true)])).toEqual(['C2'])
+    expect(contramedidasAgregadas([p('P1', 'C1', true)], [p('P1', 'C4', true)])).toEqual(['C4'])
+    expect(contramedidasAgregadas([p('P1', 'C1', true), p('M1', 'C1', true)], [p('P1', 'C1', false), p('M1', 'C1', true)])).toEqual([])
   })
   it('título por defecto (mismo recorte que el SQL) y agrupado por contramedida', () => {
     expect(tituloContramedida({ C1: '  ' }, 'C1')).toBe('Contramedida C1')
@@ -2759,6 +2766,12 @@ export function contramedidasAlPlan(propuestas: readonly Propuesta[]): Cm[] {
 export function contramedidasRetiradas(antes: readonly Propuesta[], despues: readonly Propuesta[]): Cm[] {
   const quedan = new Set(contramedidasAlPlan(despues))
   return contramedidasAlPlan(antes).filter(cm => !quedan.has(cm))
+}
+
+/** Las que ENTRARÍAN al plan: con línea base hay que justificarlas (§4.3). */
+export function contramedidasAgregadas(antes: readonly Propuesta[], despues: readonly Propuesta[]): Cm[] {
+  const habia = new Set(contramedidasAlPlan(antes))
+  return contramedidasAlPlan(despues).filter(cm => !habia.has(cm))
 }
 
 /** MISMO recorte que a3_guardar_paso en SQL: btrim(x, E' \t\n\r\u00A0'). No usar .trim() (quita más). */
@@ -4128,11 +4141,13 @@ export type AccionA3 = {
 }
 export type CambioA3 = {
   id: string
+  /** 'fecha': cambio de cierre (§4.5). 'alta': contramedida que entró al plan con línea base (§4.3). */
+  tipo: 'fecha' | 'alta'
   accion: string
   contramedida: string | null
   actividad: string | null
-  finAnterior: string
-  finNuevo: string
+  finAnterior: string | null
+  finNuevo: string | null
   motivo: string
   autorizo: string
   autor: string | null
@@ -4151,7 +4166,7 @@ export async function getPlanA3(db: DB, projectId: string): Promise<PlanA3> {
     .in('action_id', ids).order('orden').order('id'))
   const cambios = await selectAllRows('cambios_plan', db
     .from('cambios_plan')
-    .select('id, action_id, actividad_id, fin_anterior, fin_nuevo, motivo, autorizo, created_at, autor:profiles(nombre)', { count: 'exact' })
+    .select('id, action_id, actividad_id, tipo, fin_anterior, fin_nuevo, motivo, autorizo, created_at, autor:profiles(nombre)', { count: 'exact' })
     .in('action_id', ids).order('created_at', { ascending: false }).order('id'))
 
   const porAccion = new Map<string, ActividadA3[]>()
@@ -4182,6 +4197,7 @@ export async function getPlanA3(db: DB, projectId: string): Promise<PlanA3> {
       accion: accionPorId.get(c.action_id)?.titulo ?? '—',
       contramedida: accionPorId.get(c.action_id)?.contramedida ?? null,
       actividad: c.actividad_id ? nombreActividad.get(c.actividad_id) ?? null : null,
+      tipo: c.tipo === 'alta' ? 'alta' : 'fecha',
       finAnterior: c.fin_anterior,
       finNuevo: c.fin_nuevo,
       motivo: c.motivo,
@@ -4314,17 +4330,24 @@ describe('marcarPaso y tocarPaso', () => {
 import type { Json } from '@/lib/database.types'
 import type { ResultadoEnvio } from '@/lib/a3/cola-guardado'
 import { normalizarPaso, tieneContenido } from '@/lib/a3/normalizar'
+import { corto, largo } from '@/lib/a3/texto'
 import { esEstadoPaso, type EstadoPaso, type NumeroPaso, type PasoContenido } from '@/lib/a3/pasos'
 import type { ContenidoPorPaso } from '@/lib/a3/tipos'
 import { mensajeDeError, type DB } from './comun'
 
 export const MENSAJE_CONFLICTO = 'Alguien más actualizó este paso: ves la versión más reciente.'
 
-type RespuestaGuardar = { resultado: 'ok' | 'conflicto' | 'bloqueado'; rev: number; estado?: string; contenido?: unknown; motivo?: string }
+type RespuestaGuardar = {
+  resultado: 'ok' | 'conflicto' | 'bloqueado' | 'falta_motivo'
+  rev: number; estado?: string; contenido?: unknown; motivo?: string; contramedidas?: string[]
+}
+
+/** Justificación de un alta con línea base (§4.3): viaja con el guardado que la provoca. */
+export type Justificacion = { motivo: string; autorizo: string }
 
 export async function guardarPaso<P extends PasoContenido>(
   db: DB,
-  a: { projectId: string; paso: P; contenido: unknown; revEsperado: number; guardadoId: string },
+  a: { projectId: string; paso: P; contenido: unknown; revEsperado: number; guardadoId: string; justificacion?: Justificacion },
 ): Promise<ResultadoEnvio<ContenidoPorPaso[P]>> {
   // Nada del navegador llega al jsonb sin pasar por el normalizador (§4.7).
   const limpio = normalizarPaso(a.paso, a.contenido)
@@ -4335,6 +4358,9 @@ export async function guardarPaso<P extends PasoContenido>(
     p_rev_esperado: a.revEsperado,
     p_guardado_id: a.guardadoId,
     p_tiene_contenido: tieneContenido(a.paso, limpio),
+    // Acotados y recortados aquí (§4.7); la función recorta además con su conjunto.
+    p_motivo: a.justificacion && largo(a.justificacion.motivo).trim(),
+    p_autorizo: a.justificacion && corto(a.justificacion.autorizo).trim(),
   })
   if (error) {
     // Sin código = fallo de transporte (Next ↔ PostgREST): se lanza para que la cola del editor reintente
@@ -4348,6 +4374,12 @@ export async function guardarPaso<P extends PasoContenido>(
   // Conflicto y bloqueo traen el contenido y el rev leídos bajo el bloqueo del proyecto (§4.2).
   const documento = normalizarPaso(a.paso, r.contenido ?? null)
   if (r.resultado === 'conflicto') return { ok: false, motivo: 'conflicto', rev: r.rev, documento, mensaje: MENSAJE_CONFLICTO }
+  if (r.resultado === 'falta_motivo') {
+    // El editor pide motivo y quién autorizó y reenvía; para la cola es un guardado que no entró.
+    const cms = (r.contramedidas ?? []).join(', ')
+    return { ok: false, motivo: 'bloqueado', rev: r.rev, documento,
+      mensaje: `El plan está completo (línea base): para meter ${cms} hay que decir por qué. Vuelve a marcarla.` }
+  }
   return { ok: false, motivo: 'bloqueado', rev: r.rev, documento, mensaje: r.motivo ?? 'No se pudo retirar del plan.' }
 }
 
@@ -4938,6 +4970,7 @@ async function desdePaso<T>(projectId: string, paso: NumeroPaso, f: (db: DB, use
 
 export async function guardarPasoAction<P extends PasoContenido>(
   projectId: string, paso: P, contenido: unknown, revEsperado: number, guardadoId: string,
+  justificacion?: Justificacion,
 ): Promise<ResultadoEnvio<ContenidoPorPaso[P]>> {
   exigirIds(projectId, guardadoId)
   if (!esPasoContenido(paso)) throw new Error('Paso inválido.')
@@ -5370,9 +5403,12 @@ export function useAutoguardado<P extends PasoContenido>(paso: P, inicial: Conte
   const [aviso, setAviso] = useState<string | null>(null)
   // Sube cada vez que el servidor impone su versión (conflicto o bloqueo).
   const reemplazos = useRef(0)
+  // Justificación del alta de una contramedida con línea base (§4.3): solo viaja con el guardado que
+  // la provoca, nunca con los de texto que puedan quedar pendientes.
+  const justificacion = useRef<Justificacion | null>(null)
 
   const [cola] = useState(() => new ColaGuardado<ContenidoPorPaso[P]>(revInicial, {
-    enviar: (doc, rev, id) => guardarPasoAction(projectId, paso, doc, rev, id),
+    enviar: (doc, rev, id) => guardarPasoAction(projectId, paso, doc, rev, id, justificacion.current ?? undefined),
     alCambiarEstado: setEstado,
     alReemplazar: (doc, _rev, mensaje) => {
       reemplazos.current++
@@ -5398,14 +5434,16 @@ export function useAutoguardado<P extends PasoContenido>(paso: P, inicial: Conte
     cola.programar(nuevo)
   }, [cola])
 
-  /** Cambio estructural: primero sale el texto pendiente en su propio guardado, luego el cambio (§4.1). */
-  const cambiarYa = useCallback(async (nuevo: ContenidoPorPaso[P]) => {
+  /** Cambio estructural: primero sale el texto pendiente en su propio guardado, luego el cambio (§4.1).
+   *  `con` es la justificación del alta con línea base y solo acompaña a ese segundo guardado. */
+  const cambiarYa = useCallback(async (nuevo: ContenidoPorPaso[P], con?: Justificacion) => {
     setValor(nuevo)
     setAviso(null)
     const antes = reemplazos.current
     await cola.ahoraMismo()
     if (reemplazos.current !== antes) return // el servidor impuso otra versión: este cambio se descarta
-    await cola.ahoraMismo(nuevo)
+    justificacion.current = con ?? null
+    try { await cola.ahoraMismo(nuevo) } finally { justificacion.current = null }
   }, [cola])
 
   const reintentar = useCallback(() => { void cola.reintentar() }, [cola])
@@ -6946,14 +6984,16 @@ export function MatrizPick({ propuestas }: { propuestas: Propuesta[] }) {
 ```tsx
 'use client'
 import Link from 'next/link'
+import { useState } from 'react'
 import { actualizar, agregar, mover, quitar } from '@/lib/a3/listas'
 import { TOPES } from '@/lib/a3/normalizar'
-import { agruparPorContramedida, categoriaPick, COLOR_PICK, contramedidasRetiradas } from '@/lib/a3/pick'
+import { agruparPorContramedida, categoriaPick, COLOR_PICK, contramedidasAgregadas, contramedidasRetiradas } from '@/lib/a3/pick'
 import { CMS, DIFICULTADES, IMPACTOS, type Cm, type Contramedidas, type Propuesta, type TipoCambio } from '@/lib/a3/tipos'
 import { useA3 } from '../proveedor-a3'
 import { BotonAgregar, BotonIcono, CampoTexto, Casilla, Selector, Tarjeta } from '../campos'
 import { DiagramaFlujo } from '../diagrama-flujo'
 import { MarcoPaso } from '../marco-paso'
+import { DialogoCambio, type CambioPendiente } from '../dialogo-cambio'
 import { useAutoguardado } from '../use-autoguardado'
 import { MatrizPick } from './matriz-pick'
 
@@ -6967,9 +7007,11 @@ export function PasoContramedidas({ contenido, rev, planificadas }: {
   /** Contramedidas cuya acción ya tiene responsable, inicio, cierre o peso (spec §5.5). */
   planificadas: Cm[]
 }) {
-  const { code } = useA3()
+  const { code, pasos } = useA3()
   const a = useAutoguardado(5, contenido, rev)
   const c = a.valor
+  const lineaBase = pasos[6] === 'done'
+  const [alta, setAlta] = useState<{ nuevo: Contramedidas; contramedidas: string[] } | null>(null)
   const set = (cambio: Partial<Contramedidas>) => a.cambiar({ ...c, ...cambio })
   // Cambio estructural: si retira una contramedida ya planificada en el paso 6, se confirma antes.
   // (Con el paso 6 completo el servidor lo impide igualmente: línea base, §4.3.)
@@ -6978,6 +7020,10 @@ export function PasoContramedidas({ contenido, rev, planificadas }: {
     const perdidas = contramedidasRetiradas(c.propuestas, nuevo.propuestas).filter(cm => planificadas.includes(cm))
     if (perdidas.length > 0 && !window.confirm(
       `Se retirará ${perdidas.join(', ')} del plan y se perderán su responsable, fechas y peso. ¿Continuar?`)) return
+    // Con línea base, meter una contramedida al plan se permite pero se registra (§4.3): se pide antes
+    // el motivo, y el servidor lo exige igualmente (falta_motivo) si alguien se lo salta.
+    const agregadas = lineaBase ? contramedidasAgregadas(c.propuestas, nuevo.propuestas) : []
+    if (agregadas.length > 0) { setAlta({ nuevo, contramedidas: agregadas }); return }
     void a.cambiarYa(nuevo)
   }
   const setProp = (i: number, cambio: Partial<Propuesta>, ya = false) =>
@@ -7085,6 +7131,12 @@ export function PasoContramedidas({ contenido, rev, planificadas }: {
           </BotonAgregar>
         </div>
       </Tarjeta>
+
+      {alta && (
+        <DialogoCambio cambio={{ clase: 'alta', contramedidas: alta.contramedidas }}
+          onDescartar={() => setAlta(null)}
+          onRegistrar={(motivo, autorizo) => { const x = alta; setAlta(null); void a.cambiarYa(x.nuevo, { motivo, autorizo }) }} />
+      )}
     </MarcoPaso>
   )
 }
@@ -7176,10 +7228,12 @@ con `contramedida` no nula (las crea el paso 5).
 ### Task 7.1: Acciones, actividades, cambio de fecha de cierre y control de cambios
 
 **Files** (en `app/(app)/proyectos/[code]/_components/paso-6/`):
-- Create: `paso-plan.tsx`, `accion-plan.tsx`, `dialogo-cambio.tsx`, `control-cambios.tsx`
+- Create: `paso-plan.tsx`, `accion-plan.tsx`, `control-cambios.tsx` (en `_components/paso-6/`) y
+  `_components/dialogo-cambio.tsx` (compartido: lo usa también el paso 5, §4.3)
 - Modify: `app/(app)/proyectos/[code]/[paso]/page.tsx` (case 6)
 
-- [ ] **Step 1:** `dialogo-cambio.tsx` (modal del prototipo: «Cambio de fecha de cierre»):
+- [ ] **Step 1:** `_components/dialogo-cambio.tsx` (modal del prototipo, con las dos clases de cambio
+que la línea base exige justificar: la fecha de cierre y el alta de una contramedida):
 
 ```tsx
 'use client'
@@ -7187,7 +7241,11 @@ import { useState } from 'react'
 import { etiquetaDia } from '@/lib/a3/plan'
 import { AreaTexto, CampoTexto } from '../campos'
 
-export type CambioPendiente = { etiqueta: string; nivel: 'Acción' | 'Actividad'; anterior: string; nuevo: string }
+/** Las dos clases de cambio a un plan en línea base (§4.3, §4.5): mover una fecha de cierre o meter
+ *  una contramedida nueva. Las dos piden motivo y quién autorizó, y quedan en el Control de cambios. */
+export type CambioPendiente =
+  | { clase: 'fecha'; etiqueta: string; nivel: 'Acción' | 'Actividad'; anterior: string; nuevo: string }
+  | { clase: 'alta'; contramedidas: string[] }
 
 const larga = (f: string) => `${etiquetaDia(f)} ${f.slice(0, 4)}`
 
@@ -7201,9 +7259,19 @@ export function DialogoCambio({ cambio, onDescartar, onRegistrar }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-tinta/40 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="titulo-cambio" className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl"
         onKeyDown={e => { if (e.key === 'Escape') onDescartar() }}>
-        <h3 id="titulo-cambio" className="font-display text-base font-bold">Cambio de fecha de cierre</h3>
-        <p className="mt-1 text-[12.5px] text-apagado">{cambio.nivel} · {cambio.etiqueta}</p>
-        <p className="mt-2 text-[13px] font-semibold tabular-nums">{larga(cambio.anterior)} → {larga(cambio.nuevo)}</p>
+        {cambio.clase === 'fecha' ? (
+          <>
+            <h3 id="titulo-cambio" className="font-display text-base font-bold">Cambio de fecha de cierre</h3>
+            <p className="mt-1 text-[12.5px] text-apagado">{cambio.nivel} · {cambio.etiqueta}</p>
+            <p className="mt-2 text-[13px] font-semibold tabular-nums">{larga(cambio.anterior)} → {larga(cambio.nuevo)}</p>
+          </>
+        ) : (
+          <>
+            <h3 id="titulo-cambio" className="font-display text-base font-bold">Contramedida nueva en el plan</h3>
+            <p className="mt-1 text-[12.5px] text-apagado">El plan está completo (línea base): el alta queda registrada.</p>
+            <p className="mt-2 text-[13px] font-semibold">{cambio.contramedidas.join(', ')}</p>
+          </>
+        )}
         <div className="mt-4 flex flex-col gap-3">
           <AreaTexto etiqueta="Motivo del cambio" filas={2} valor={motivo} onCambio={setMotivo} />
           <CampoTexto etiqueta="Autorizado por" valor={autorizo} onCambio={setAutorizo} />
@@ -7359,7 +7427,7 @@ export function ControlCambios({ cambios }: { cambios: CambioA3[] }) {
         <span className="text-[10.5px] font-semibold uppercase tracking-wider text-apagado">Control de cambios</span>
         <span className="rounded bg-panel px-1.5 text-[10.5px] font-bold text-tinta">{cambios.length}</span>
       </div>
-      <p className="mb-3 text-[12px] text-apagado">Registro de modificaciones a las fechas de cierre del plan, con su justificación y autorización.</p>
+      <p className="mb-3 text-[12px] text-apagado">Registro de modificaciones al plan en línea base —fechas de cierre y contramedidas que entran—, con su justificación y autorización.</p>
       {cambios.length === 0 ? (
         <p className="text-[12.5px] text-apagado">Sin cambios registrados.</p>
       ) : (
@@ -7367,14 +7435,18 @@ export function ControlCambios({ cambios }: { cambios: CambioA3[] }) {
           <table className="w-full min-w-[720px] text-[12px]">
             <thead>
               <tr className="text-left text-[10.5px] uppercase tracking-wider text-apagado">
-                {['Tarea', 'Cambio de cierre', 'Motivo', 'Autorizó', 'Registro'].map(h => <th key={h} className="pb-1 pr-3 font-semibold">{h}</th>)}
+                {['Tarea', 'Cambio', 'Motivo', 'Autorizó', 'Registro'].map(h => <th key={h} className="pb-1 pr-3 font-semibold">{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {cambios.map(c => (
                 <tr key={c.id} className="border-t border-panel align-top">
                   <td className="py-1.5 pr-3"><span className="font-display font-bold">{c.contramedida}</span> {c.actividad ?? c.accion}</td>
-                  <td className="py-1.5 pr-3 tabular-nums">{larga(c.finAnterior)} → {larga(c.finNuevo)}</td>
+                  <td className="py-1.5 pr-3 tabular-nums">
+                    {c.tipo === 'alta' || !c.finAnterior || !c.finNuevo
+                      ? <span className="not-tabular-nums">Entró al plan</span>
+                      : `${larga(c.finAnterior)} → ${larga(c.finNuevo)}`}
+                  </td>
                   <td className="py-1.5 pr-3">{c.motivo}</td>
                   <td className="py-1.5 pr-3">{c.autorizo}</td>
                   <td className="py-1.5 text-apagado">{c.autor ?? '—'} · {registro(c.cuando)}</td>
@@ -7403,7 +7475,7 @@ import { MarcoPaso } from '../marco-paso'
 import { useGuardadoFilas } from '../use-guardado-filas'
 import { AccionPlan, type PedirCierre } from './accion-plan'
 import { ControlCambios } from './control-cambios'
-import { DialogoCambio, type CambioPendiente } from './dialogo-cambio'
+import { DialogoCambio, type CambioPendiente } from '../dialogo-cambio'
 
 type Pendiente = { accion: AccionA3; actividad: ActividadA3 | null; anterior: string; nuevo: string }
 
@@ -7459,6 +7531,7 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
   }
 
   const dialogo: CambioPendiente | null = pendiente && {
+    clase: 'fecha',
     etiqueta: pendiente.actividad?.nombre ?? pendiente.accion.titulo,
     nivel: pendiente.actividad ? 'Actividad' : 'Acción',
     anterior: pendiente.anterior,
@@ -7525,7 +7598,7 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
 - [ ] **Step 7:** `npx tsc --noEmit` → OK. **Commit:**
 
 ```bash
-git add "app/(app)/proyectos/[code]/_components/paso-6/paso-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/accion-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/dialogo-cambio.tsx" "app/(app)/proyectos/[code]/_components/paso-6/control-cambios.tsx" "app/(app)/proyectos/[code]/[paso]/page.tsx"
+git add "app/(app)/proyectos/[code]/_components/paso-6/paso-plan.tsx" "app/(app)/proyectos/[code]/_components/paso-6/accion-plan.tsx" "app/(app)/proyectos/[code]/_components/dialogo-cambio.tsx" "app/(app)/proyectos/[code]/_components/paso-6/control-cambios.tsx" "app/(app)/proyectos/[code]/[paso]/page.tsx"
 git commit -m "feat(editor-a3): paso 6 · acciones, actividades, cierre y control de cambios
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
