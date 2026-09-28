@@ -2,7 +2,7 @@
 -- Todas: plpgsql, security invoker (el RLS de es_miembro() decide, como en todo lo demás) y search_path
 -- fijo. Se llaman con .rpc() desde el cliente de SESIÓN: a propósito distinto de las funciones de
 -- aprobación de Captura, que solo ejecuta service_role. Un autenticado sin fila en kaze.profiles (CMS,
--- HUB) no ve el proyecto y recibe P0002.
+-- HUB) no ve el proyecto: recibe P0002 (KZ001 en plan_cambiar_cierre, que no ve la acción).
 
 -- Pasos 1–5: escribe SOLO la clave de su paso en projects.a3_content, con control optimista por rev.
 -- En el paso 5, además, sincroniza actions (§4.3). La guardia de retiro se evalúa ANTES de escribir:
@@ -217,6 +217,9 @@ grant execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) to authen
 -- Paso 6: cambia la fecha de cierre de una acción (vence) o de una actividad (fin). Con el paso 6 done
 -- (plan = línea base), cambiar una fecha existente exige motivo y quién autorizó, y queda en
 -- cambios_plan en la misma transacción (§4.5). Poner la primera fecha nunca cuenta como cambio.
+-- Motivo y autorizo, con el mismo recorte que los títulos del paso 5 (§4.3): espacios, tabuladores,
+-- saltos y NBSP. El ok devuelve 'anterior', la fecha leída bajo el bloqueo: con él arma la UI la fila
+-- del Control de cambios, aunque otra persona haya movido la fecha mientras tanto.
 create or replace function kaze.plan_cambiar_cierre(
   p_action_id uuid, p_fin date default null, p_actividad_id uuid default null,
   p_motivo text default null, p_autorizo text default null
@@ -228,6 +231,8 @@ declare
   v_anterior date;
   v_base boolean;
   v_registrado boolean := false;
+  v_motivo text := btrim(p_motivo, E' \t\n\r\u00A0');
+  v_autorizo text := btrim(p_autorizo, E' \t\n\r\u00A0');
 begin
   -- for no key update (como el proyecto en a3_guardar_paso): aquí no cambia ninguna clave, y así no se
   -- frenan los insert de actividades, notas o cambios de la acción (su FK toma key share). El retiro
@@ -248,11 +253,11 @@ begin
     if p_fin is null then
       return jsonb_build_object('resultado', 'fecha_requerida', 'fin', v_anterior);
     end if;
-    if coalesce(btrim(p_motivo), '') = '' or coalesce(btrim(p_autorizo), '') = '' then
+    if coalesce(v_motivo, '') = '' or coalesce(v_autorizo, '') = '' then
       return jsonb_build_object('resultado', 'falta_motivo', 'fin', v_anterior);
     end if;
     insert into kaze.cambios_plan (action_id, actividad_id, fin_anterior, fin_nuevo, motivo, autorizo, autor_id)
-      values (p_action_id, p_actividad_id, v_anterior, p_fin, btrim(p_motivo), btrim(p_autorizo), auth.uid());
+      values (p_action_id, p_actividad_id, v_anterior, p_fin, v_motivo, v_autorizo, auth.uid());
     v_registrado := true;
   end if;
 
@@ -262,7 +267,7 @@ begin
     update kaze.actividades set fin = p_fin where id = p_actividad_id;
   end if;
 
-  return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado);
+  return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado, 'anterior', v_anterior);
 end $$;
 
 revoke execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) from public, anon;

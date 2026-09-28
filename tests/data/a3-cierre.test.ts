@@ -48,7 +48,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
     try {
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false, anterior: '2026-06-20' })
       expect(await venceDe(a)).toBe('2026-06-30')
       expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
@@ -60,28 +60,55 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       await lineaBase(p.id)
       const a = await accion(p.id, null)
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30' })
-      expect(data).toMatchObject({ resultado: 'ok', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false, anterior: null })
+      expect(await venceDe(a)).toBe('2026-06-30')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
-  it('con línea base y sin motivo: falta_motivo y no cambia nada', async () => {
+  it('la primera fecha de una actividad tampoco, aunque su acción ya tenga cierre', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await lineaBase(p.id)
+      const a = await accion(p.id, '2026-07-01')
+      const { data: act, error } = await admin.from('actividades')
+        .insert({ action_id: a, orden: 1, nombre: 'Sin fecha aún' }).select('id').single()
+      if (error) throw error
+      const { data } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18' })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-18', registrado: false, anterior: null })
+      expect(await finDe(act.id)).toBe('2026-06-18')
+      expect(await venceDe(a)).toBe('2026-07-01')
+      expect(await cambios(a)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, sin motivo o sin quién autorizó (tras el recorte): falta_motivo y no cambia nada', async () => {
     const p = await proyectoDePrueba()
     try {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
-      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: 'Proveedor', p_autorizo: '  ' })
-      expect(data).toEqual({ resultado: 'falta_motivo', fin: '2026-06-20' })
+      const faltan: { p_motivo?: string; p_autorizo?: string }[] = [
+        { p_motivo: 'Proveedor', p_autorizo: '  ' },
+        { p_motivo: '\t \n', p_autorizo: 'R. Andrade' },
+        { p_motivo: 'Proveedor', p_autorizo: '\u00a0' },
+        {},
+      ]
+      for (const f of faltan) {
+        const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', ...f })
+        expect(data).toEqual({ resultado: 'falta_motivo', fin: '2026-06-20' })
+      }
       expect(await venceDe(a)).toBe('2026-06-20')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
-  it('con línea base y motivo: cambia y registra, con el autor', async () => {
+  it('con línea base y motivo: cambia y registra recortado, con el autor', async () => {
     const p = await proyectoDePrueba()
     try {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
-      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: ' Proveedor tarde ', p_autorizo: 'R. Andrade' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: true })
+      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: ' Proveedor tarde \n', p_autorizo: '\tR. Andrade\u00a0' })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: true, anterior: '2026-06-20' })
       const [c] = await cambios(a)
       const { data: yo } = await carmen.auth.getUser()
       expect(c).toMatchObject({
@@ -99,6 +126,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       const { data } = await cerrar(carmen, { p_action_id: a })
       expect(data).toEqual({ resultado: 'fecha_requerida', fin: '2026-06-20' })
       expect(await venceDe(a)).toBe('2026-06-20')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
@@ -111,7 +139,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
         .insert({ action_id: a, orden: 1, nombre: 'Redactar checklist', fin: '2026-06-16' }).select('id').single()
       if (error) throw error
       const { data } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18', p_motivo: 'Vacaciones', p_autorizo: 'C. Vidal' })
-      expect(data).toMatchObject({ resultado: 'ok', registrado: true })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-18', registrado: true, anterior: '2026-06-16' })
       expect(await finDe(act.id)).toBe('2026-06-18')
       expect(await venceDe(a)).toBe('2026-07-01')
       expect((await cambios(a))[0]).toMatchObject({ actividad_id: act.id, fin_anterior: '2026-06-16' })
@@ -124,7 +152,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-20' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-20', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-20', registrado: false, anterior: '2026-06-20' })
       expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
@@ -134,7 +162,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
     try {
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a })
-      expect(data).toEqual({ resultado: 'ok', fin: null, registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: null, registrado: false, anterior: '2026-06-20' })
       expect(await venceDe(a)).toBeNull()
     } finally { await p.borrar() }
   })
