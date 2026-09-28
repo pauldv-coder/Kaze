@@ -102,6 +102,16 @@ describe('firma de acceso', () => {
     const v2 = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
     expect(v1).toBe(v2)
   })
+  it('ahora que no es un instante (NaN, ±Infinity, null) lanza: con NaN o null la comparación de vencimiento daba false y una cookie vencida entraba', () => {
+    const vencida = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)   // venció en 1000 + DURACION_ACCESO_MS
+    for (const ahora of [NaN, Infinity, -Infinity, null]) {
+      expect(() => leerAcceso(S, vencida, { solicitud: SOL }, ahora as number), String(ahora)).toThrow(/ahora/)
+      expect(() => firmarAcceso(S, { solicitud: SOL, persona: PER }, ahora as number), String(ahora)).toThrow(/ahora/)
+    }
+    // Sin ahora, el de ahora mismo: la cookie de 1970 está vencida.
+    expect(leerAcceso(S, vencida, { solicitud: SOL })).toBeNull()
+    expect(leerAcceso(S, firmarAcceso(S, { solicitud: SOL, persona: PER }), { solicitud: SOL })).toEqual({ solicitud: SOL, persona: PER })
+  })
   it('en el instante exacto de vencimiento todavía vale (Number(vence) < ahora)', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
     expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER })
@@ -143,6 +153,13 @@ describe('firma de acceso', () => {
     })
     it('valor vacío', () => {
       expect(leerAcceso(S, '', { solicitud: SOL }, 2000)).toBeNull()
+    })
+    it('uuid que no es canónico (8-4-4-4-12 en minúsculas), aunque venga bien firmado → null', () => {
+      // La regex vieja ([0-9a-f-]{36}) los dejaba pasar; el tercero, Postgres hasta lo acepta como uuid.
+      for (const laxo of ['-'.repeat(36), '0'.repeat(36), 'aaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaaaaaa', '1111111-11111-4111-8111-111111111111']) {
+        expect(leerAcceso(S, firmarAcceso(S, { solicitud: SOL, persona: laxo }, 1000), { solicitud: SOL }, 2000), laxo).toBeNull()
+        expect(leerAcceso(S, firmarAcceso(S, { solicitud: laxo, persona: PER }, 1000), { solicitud: laxo }, 2000), laxo).toBeNull()
+      }
     })
     it('firmado con otro "persona" pero con el mac del original', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)

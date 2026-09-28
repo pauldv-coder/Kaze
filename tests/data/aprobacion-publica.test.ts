@@ -69,9 +69,11 @@ function registrarEn(db: DB, solicitud: string): DB {
     },
   })
 }
-/** Ids de 36 caracteres que la regex de leerAcceso (`[0-9a-f-]{36}`) acepta y que no son un uuid
- *  canónico: los dos primeros harían fallar el cast de Postgres (22P02); el tercero, Postgres lo acepta
- *  (aaaaaaaa-aaaa-…), así que solo el espía prueba que la guarda lo paró. */
+/** Ids de 36 caracteres que no son un uuid canónico: los dos primeros harían fallar el cast de Postgres
+ *  (22P02) y el tercero Postgres lo acepta como OTRO uuid (aaaaaaaa-aaaa-…). Desde que leerAcceso exige
+ *  la forma canónica, la cookie ya se cae ahí (lo prueba tests/captura/firma.test.ts); las guardas
+ *  `esUuid` de la capa quedan como segunda línea. Estos casos prueban el resultado de todo junto: con
+ *  una cookie así no se llega a las personas ni a ninguna función SQL. */
 const IDS_LAXOS = ['-'.repeat(36), '0'.repeat(36), 'aaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaaaaaa']
 
 const P = (etapa: string, orden: number, num: number, codigo: string) => ({

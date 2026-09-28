@@ -7,7 +7,18 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export const DURACION_ACCESO_MS = 8 * 3600_000
-const UUID = /^[0-9a-f-]{36}$/
+/** Un uuid canónico en minúsculas (8-4-4-4-12), como los escribe Postgres y los valida la capa de
+ *  datos. Una forma laxa ([0-9a-f-]{36}) dejaba pasar ids que no son un uuid: unos hacen fallar el
+ *  cast de Postgres y otros (aaaa-aaaa-…) los acepta como OTRO uuid distinto del firmado. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** Exige un instante en milisegundos. `Number(vence) < NaN` es false: con un `ahora` NaN (o null, que
+ *  el `= Date.now()` por defecto no sustituye) el vencimiento no se comprobaría y una cookie vencida
+ *  entraría. Se prefiere fallar ruidosamente a firmar o verificar sin reloj. */
+function exigirInstante(ahora: number): number {
+  if (!Number.isFinite(ahora)) throw new Error('ahora debe ser un instante en milisegundos')
+  return ahora
+}
 
 /** Exige un secreto de servidor de al menos 32 caracteres (256 bits en ASCII/utf8). Un
  *  `KAZE_APROBAR_SECRETO` ausente o corto volvería trivial de adivinar o de forjar cualquier
@@ -28,6 +39,7 @@ const mac = (secreto: string, datos: string) => createHmac('sha256', subclave(se
 /** Valor de la cookie de acceso a /aprobar/[token]: solicitud.persona.vence.mac */
 export function firmarAcceso(secreto: string, a: { solicitud: string; persona: string }, ahora = Date.now()) {
   exigirSecreto(secreto)
+  exigirInstante(ahora)
   const datos = `${a.solicitud}.${a.persona}.${ahora + DURACION_ACCESO_MS}`
   return `${datos}.${mac(secreto, datos)}`
 }
@@ -35,6 +47,7 @@ export function firmarAcceso(secreto: string, a: { solicitud: string; persona: s
  *  acceso válida para otra solicitud no debe servir aquí, aunque la persona coincida. */
 export function leerAcceso(secreto: string, valor: string | undefined, esperada: { solicitud: string }, ahora = Date.now()) {
   exigirSecreto(secreto)
+  exigirInstante(ahora)
   if (!valor) return null
   const partes = valor.split('.')
   if (partes.length !== 4) return null
