@@ -9,7 +9,8 @@
 -- en plpgsql devolver un valor no deshace lo ya escrito.
 create or replace function kaze.a3_guardar_paso(
   p_project_id uuid, p_paso smallint, p_contenido jsonb,
-  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean
+  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean,
+  p_motivo text default null, p_autorizo text default null
 ) returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
@@ -20,10 +21,16 @@ declare
   v_ultimo uuid;
   v_estado text;
   v_deseadas text[];
+  v_altas text[];
+  v_base boolean := false;
   v_bloqueo text;
   v_cm text;
   v_titulo text;
   v_code text;
+  v_action_id uuid;
+  -- Mismo recorte que plan_cambiar_cierre (§4.5).
+  v_motivo text := btrim(p_motivo, E' \t\n\r\u00A0');
+  v_autorizo text := btrim(p_autorizo, E' \t\n\r\u00A0');
 begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
@@ -43,9 +50,6 @@ begin
   v_estado := coalesce(v_estado, 'todo');
 
   if v_rev is distinct from p_rev_esperado then
-    -- Reintento de un guardado que ya había entrado (se perdió la respuesta): éxito sin reescribir.
-    -- Contrato: un mismo guardado_id lleva siempre el mismo contenido (lo garantiza la cola del editor,
-    -- que reintenta el MISMO documento con el MISMO id); aquí no se puede comprobar.
     if v_ultimo = p_guardado_id then
       return jsonb_build_object('resultado', 'ok', 'rev', v_rev, 'estado', v_estado);
     end if;
@@ -73,8 +77,9 @@ begin
       for update;
 
     -- Con el plan completo (línea base, paso 6 done) no se retira ninguna acción (decisión del usuario,
-    -- 2026-09-26): hay que reabrir el paso 6.
-    if exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done') then
+    -- 2026-09-26): hay que reabrir el paso 6. Agregar sí se puede, pero queda registrado (ver abajo).
+    v_base := exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done');
+    if v_base then
       select a.contramedida into v_bloqueo
         from kaze.actions a
         where a.project_id = p_project_id and a.contramedida is not null
@@ -110,6 +115,21 @@ begin
         'rev', v_rev,
         'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
     end if;
+
+    -- Con línea base, una contramedida que ENTRA al plan se permite pero se registra (decisión del
+    -- usuario, 2026-09-28): sin motivo ni quién autorizó no se escribe nada y el editor los pide.
+    if v_base then
+      select coalesce(array_agg(cm order by cm), '{}') into v_altas
+        from unnest(v_deseadas) as cm
+        where not exists (select 1 from kaze.actions a
+                          where a.project_id = p_project_id and a.contramedida = cm);
+      if array_length(v_altas, 1) is not null
+         and (coalesce(v_motivo, '') = '' or coalesce(v_autorizo, '') = '') then
+        return jsonb_build_object('resultado', 'falta_motivo', 'contramedidas', to_jsonb(v_altas),
+          'rev', v_rev,
+          'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
+      end if;
+    end if;
   end if;
 
   update kaze.projects set a3_content = jsonb_set(a3_content, array[v_clave], p_contenido, true)
@@ -144,7 +164,13 @@ begin
           exit when not exists (select 1 from kaze.actions where code = v_code);
         end loop;
         insert into kaze.actions (code, project_id, titulo, estado, contramedida)
-          values (v_code, p_project_id, v_titulo, 'todo', v_cm);
+          values (v_code, p_project_id, v_titulo, 'todo', v_cm)
+          returning id into v_action_id;
+        -- Con línea base, el alta va al control de cambios en la misma transacción (§4.3).
+        if v_base then
+          insert into kaze.cambios_plan (action_id, tipo, motivo, autorizo, autor_id)
+            values (v_action_id, 'alta', v_motivo, v_autorizo, auth.uid());
+        end if;
       end if;
     end loop;
 
@@ -207,10 +233,10 @@ begin
   return jsonb_build_object('estado', v_estado, 'avance_pasos', v_avance);
 end $$;
 
-revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) from public, anon;
+revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean, text, text) from public, anon;
 revoke execute on function kaze.a3_tocar_paso(uuid, smallint) from public, anon;
 revoke execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) from public, anon;
-grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) to authenticated, service_role;
+grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean, text, text) to authenticated, service_role;
 grant execute on function kaze.a3_tocar_paso(uuid, smallint) to authenticated, service_role;
 grant execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) to authenticated, service_role;
 

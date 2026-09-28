@@ -67,10 +67,12 @@ export async function accionesPlan(projectId: string) {
 }
 
 export function guardar(db: DB, projectId: string, paso: number, contenido: Json, rev: number,
-  guardadoId: string = crypto.randomUUID(), tieneContenido = true) {
+  guardadoId: string = crypto.randomUUID(), tieneContenido = true,
+  justificacion?: { motivo?: string; autorizo?: string }) {
   return db.rpc('a3_guardar_paso', {
     p_project_id: projectId, p_paso: paso, p_contenido: contenido,
     p_rev_esperado: rev, p_guardado_id: guardadoId, p_tiene_contenido: tieneContenido,
+    p_motivo: justificacion?.motivo, p_autorizo: justificacion?.autorizo,
   })
 }
 

@@ -341,4 +341,115 @@ describe('a3_guardar_paso(5) sincroniza actions (spec §4.3)', () => {
       expect(await accionesPlan(p.id)).toEqual([])
     } finally { await p.borrar() }
   })
+
+  const alPlan = (cm: string) => paso5([prop('P1', cm, true)])
+  const cambiosDe = async (projectId: string) => {
+    const { data, error } = await admin.from('cambios_plan')
+      .select('tipo, fin_anterior, fin_nuevo, motivo, autorizo, autor_id, action_id')
+      .in('action_id', (await accionesPlan(projectId)).map(a => a.id))
+    if (error) throw error
+    return data
+  }
+
+  it('con línea base, agregar una contramedida sin motivo: falta_motivo y no crea nada', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C2'), 1)
+      expect(data).toMatchObject({ resultado: 'falta_motivo', contramedidas: ['C2'], rev: 1 })
+      // Devuelve el contenido guardado (leído bajo el bloqueo), no el rechazado.
+      expect((data as { contenido: { propuestas: unknown[] } }).contenido.propuestas).toEqual([])
+      expect(await accionesPlan(p.id)).toEqual([])
+      expect((await filaPaso(p.id, 5))?.rev).toBe(1)
+
+      // Con un motivo pero sin quién autorizó (o al revés, o en blanco) sigue faltando.
+      for (const j of [{ motivo: 'Riesgo nuevo' }, { autorizo: 'R. Andrade' }, { motivo: ' ', autorizo: 'R. Andrade' }]) {
+        const r = await guardar(carmen, p.id, 5, alPlan('C2'), 1, crypto.randomUUID(), true, j)
+        expect(r.data).toMatchObject({ resultado: 'falta_motivo' })
+      }
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base y motivo: crea la acción y la registra como alta', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C2'), 1, crypto.randomUUID(), true,
+        { motivo: '  Riesgo nuevo\n', autorizo: '\tR. Andrade ' })
+      expect(data).toMatchObject({ resultado: 'ok', rev: 2 })
+      const [accion] = await accionesPlan(p.id)
+      expect(accion).toMatchObject({ contramedida: 'C2', titulo: 'Contramedida C2' })
+
+      const { data: yo } = await carmen.auth.getUser()
+      expect(await cambiosDe(p.id)).toEqual([{
+        tipo: 'alta', fin_anterior: null, fin_nuevo: null, motivo: 'Riesgo nuevo', autorizo: 'R. Andrade',
+        autor_id: yo.user?.id, action_id: accion.id,
+      }])
+    } finally { await p.borrar() }
+  })
+
+  it('sin línea base no se registra el alta, aunque venga con motivo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C1'), 0, crypto.randomUUID(), true,
+        { motivo: 'Riesgo nuevo', autorizo: 'R. Andrade' })
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect(await accionesPlan(p.id)).toHaveLength(1)
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, un guardado que no agrega contramedidas no pide motivo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      // Solo renombra la que ya está en el plan.
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: 'Otro título' }), 1)
+      expect(data).toMatchObject({ resultado: 'ok', rev: 2 })
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Otro título')
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, un retiro bloqueado gana sobre el alta: no se crea ni se registra nada', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      const [c1] = await accionesPlan(p.id)
+      await TRABAJO.estado(c1.id)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      // Quita C1 (con trabajo) y mete C3 a la vez, con justificación.
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P3', 'C3', true)]), 1,
+        crypto.randomUUID(), true, { motivo: 'Cambio de enfoque', autorizo: 'R. Andrade' })
+      expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C1' })
+      expect((await accionesPlan(p.id)).map(a => a.contramedida)).toEqual(['C1'])
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('la forma de cambios_plan: alta sin fechas, fecha con las dos', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      const [accion] = await accionesPlan(p.id)
+      const base = { action_id: accion.id, motivo: 'M', autorizo: 'A' }
+      const malas = [
+        { ...base, tipo: 'alta', fin_anterior: '2026-06-20', fin_nuevo: '2026-06-27' },
+        { ...base, tipo: 'fecha' },
+        { ...base, tipo: 'raro' },
+      ]
+      for (const fila of malas) {
+        const { error } = await admin.from('cambios_plan').insert(fila)
+        expect(error).not.toBeNull()
+      }
+    } finally { await p.borrar() }
+  })
 })

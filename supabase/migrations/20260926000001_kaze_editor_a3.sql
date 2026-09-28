@@ -50,12 +50,20 @@ create table kaze.cambios_plan (                 -- solo inserción (§3.4)
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
   actividad_id  uuid references kaze.actividades(id),   -- no action: no se borra una actividad con cambios (spec §3.3)
-  fin_anterior  date not null,
-  fin_nuevo     date not null,
+  tipo          text not null default 'fecha' check (tipo in ('fecha', 'alta')),
+  fin_anterior  date,
+  fin_nuevo     date,
   motivo        text not null check (length(trim(motivo)) > 0),
   autorizo      text not null check (length(trim(autorizo)) > 0),
   autor_id      uuid references kaze.profiles(id) on delete set null,
-  created_at    timestamptz not null default now()
+  created_at    timestamptz not null default now(),
+  -- 'fecha' lleva las dos fechas (§4.5); 'alta' es una contramedida que entra al plan con línea base
+  -- (§4.3): no tiene fechas y siempre es de la acción, nunca de una actividad.
+  constraint cambios_plan_forma check (
+    case tipo
+      when 'fecha' then fin_anterior is not null and fin_nuevo is not null
+      when 'alta' then fin_anterior is null and fin_nuevo is null and actividad_id is null
+    end)
 );
 
 create table kaze.reuniones (

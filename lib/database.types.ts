@@ -443,10 +443,11 @@ export type Database = {
           autor_id: string | null
           autorizo: string
           created_at: string
-          fin_anterior: string
-          fin_nuevo: string
+          fin_anterior: string | null
+          fin_nuevo: string | null
           id: string
           motivo: string
+          tipo: string
         }
         Insert: {
           action_id: string
@@ -454,10 +455,11 @@ export type Database = {
           autor_id?: string | null
           autorizo: string
           created_at?: string
-          fin_anterior: string
-          fin_nuevo: string
+          fin_anterior?: string | null
+          fin_nuevo?: string | null
           id?: string
           motivo: string
+          tipo?: string
         }
         Update: {
           action_id?: string
@@ -465,10 +467,11 @@ export type Database = {
           autor_id?: string | null
           autorizo?: string
           created_at?: string
-          fin_anterior?: string
-          fin_nuevo?: string
+          fin_anterior?: string | null
+          fin_nuevo?: string | null
           id?: string
           motivo?: string
+          tipo?: string
         }
         Relationships: [
           {
@@ -947,8 +950,10 @@ export type Database = {
     Functions: {
       a3_guardar_paso: {
         Args: {
+          p_autorizo?: string
           p_contenido: Json
           p_guardado_id: string
+          p_motivo?: string
           p_paso: number
           p_project_id: string
           p_rev_esperado: number
