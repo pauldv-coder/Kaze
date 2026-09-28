@@ -16,12 +16,17 @@ export type PasoContenido = 1 | 2 | 3 | 4 | 5
 export type EstadoPaso = 'todo' | 'wip' | 'done'
 export type EstadosPasos = Record<NumeroPaso, EstadoPaso>
 
+/** Guarda de entrada no confiable (URL, server actions, filas de la base): entero 1–7. */
+export function esNumeroPaso(v: unknown): v is NumeroPaso {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 7
+}
+
 export function parsearPaso(s: string): NumeroPaso | null {
   return /^[1-7]$/.test(s) ? (Number(s) as NumeroPaso) : null
 }
 
-export function esPasoContenido(n: number): n is PasoContenido {
-  return Number.isInteger(n) && n >= 1 && n <= 5
+export function esPasoContenido(n: unknown): n is PasoContenido {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 5
 }
 
 export function esEstadoPaso(v: unknown): v is EstadoPaso {
@@ -31,11 +36,7 @@ export function esEstadoPaso(v: unknown): v is EstadoPaso {
 /** Fila ausente = `todo` (spec §3.3). */
 export function estadosDesdeFilas(filas: readonly { paso: number; estado: string }[]): EstadosPasos {
   const e: EstadosPasos = { 1: 'todo', 2: 'todo', 3: 'todo', 4: 'todo', 5: 'todo', 6: 'todo', 7: 'todo' }
-  for (const f of filas) {
-    if (Number.isInteger(f.paso) && f.paso >= 1 && f.paso <= 7 && esEstadoPaso(f.estado)) {
-      e[f.paso as NumeroPaso] = f.estado
-    }
-  }
+  for (const f of filas) if (esNumeroPaso(f.paso) && esEstadoPaso(f.estado)) e[f.paso] = f.estado
   return e
 }
 
@@ -43,8 +44,4 @@ export function estadosDesdeFilas(filas: readonly { paso: number; estado: string
 export function primerPasoPendiente(e: EstadosPasos): NumeroPaso {
   for (const p of PASOS) if (e[p.n] !== 'done') return p.n
   return 1
-}
-
-export function avanceDe(e: EstadosPasos): number {
-  return PASOS.filter(p => e[p.n] === 'done').length
 }
