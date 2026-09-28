@@ -35,3 +35,33 @@ test('A2 · nuevo proceso con cliente obligatorio y A3 filtrado', async ({ page 
   await page.goto('/procesos')
   await expect(page.getByRole('row', { name: new RegExp(nombre) })).toContainText('Borrador')
 })
+
+/* Crea su propio proceso y lo borra: autocontenido, porque corre en los dos proyectos.
+   Un proceso recién creado no tiene solicitudes, así que su fila SÍ ofrece «Eliminar».
+   El caso contrario (con solicitudes no aparece el enlace) necesita una solicitud, que
+   hoy solo se puede fabricar escribiendo en la base a mano: queda para la 8.1 con el seed. */
+test('A3 · eliminar un proceso desde la lista', async ({ page }) => {
+  const nombre = `E2E · Proceso desechable ${Date.now()}`
+  await page.goto('/procesos')
+  await page.getByRole('button', { name: 'Nuevo proceso' }).click()
+  const nuevo = page.getByRole('dialog')
+  await nuevo.getByLabel('Nombre del proceso').fill(nombre)
+  await nuevo.getByLabel('Cliente').selectOption({ label: 'Despacho Andrade & Vega' })
+  await nuevo.getByRole('button', { name: 'Crear proceso' }).click()
+  await expect(page).toHaveURL(/\/procesos\/[0-9a-f-]{36}/)
+
+  await page.goto('/procesos')
+  const fila = page.getByRole('row', { name: new RegExp(nombre) })
+  await expect(fila).toBeVisible()
+  await fila.getByRole('button', { name: 'Eliminar' }).click()
+
+  // alertdialog, no dialog: es una confirmación destructiva y así no se confunde con el
+  // diálogo de «Nuevo proceso». El foco por defecto es «Cancelar», nunca el destructivo.
+  const confirmar = page.getByRole('alertdialog')
+  await expect(confirmar).toContainText(`¿Eliminar «${nombre}»? No se puede deshacer.`)
+  await expect(confirmar.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+  await confirmar.getByRole('button', { name: 'Eliminar' }).click()
+
+  // eliminarProcesoAction ya hace revalidatePath + redirect('/procesos'): la fila se va sola.
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0)
+})

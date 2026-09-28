@@ -2,6 +2,7 @@ import Link from 'next/link'
 import type { EstadoVersion } from '@/lib/captura/tipos'
 import type { ProcesoListaRow } from '@/lib/data/procesos'
 import { relativo } from '@/lib/captura/modelo'
+import { EliminarProceso } from './eliminar-proceso'
 
 // Rótulos del prototipo (EstadoProceso de reference/captura/sistema-de-diseno).
 // El estado pertenece a una VERSIÓN («As-Is v3 · Borrador»), no al proceso en abstracto.
@@ -32,13 +33,20 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
   return (
     // El scroll horizontal vive DENTRO de la tarjeta: a 400 px el documento no desborda
     // (lo comprueba A1 con documentElement.scrollWidth <= innerWidth).
-    <div className="overflow-x-auto rounded-lg border border-borde bg-white">
-      <table className="w-full min-w-[680px] text-left text-sm">
+    // `relative` NO es decorativo: `sr-only` es position:absolute, y sin un ancestro posicionado
+    // su bloque contenedor es el documento, así que el <th> de acciones se escapaba de este
+    // overflow-x-auto y estiraba documentElement.scrollWidth hasta 727 px. Con `relative` el
+    // bloque contenedor es esta tarjeta y el scroll horizontal se queda dentro.
+    <div className="relative overflow-x-auto rounded-lg border border-borde bg-white">
+      {/* min-w sube de 680 a 760 con la columna de acciones: «Eliminar» no debe partirse. */}
+      <table className="w-full min-w-[760px] text-left text-sm">
         <thead className="border-b border-borde">
           <tr>
             {['Proceso', 'Cliente', 'A3', 'Versiones', 'Actualizado'].map(h => (
               <th key={h} scope="col" className={TH}>{h}</th>
             ))}
+            {/* Columna de acciones: el rótulo es solo para lectores de pantalla (prototipo, app.jsx:263). */}
+            <th scope="col" className={TH}><span className="sr-only">Acciones</span></th>
           </tr>
         </thead>
         <tbody className="divide-y divide-borde">
@@ -61,6 +69,12 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
                 </div>
               </td>
               <td className={`${TD} whitespace-nowrap text-apagado`}>{relativo(p.updatedAt)}</td>
+              {/* Con alguna solicitud el proceso es evidencia de una aprobación y
+                  aprobacion_solicitudes.proceso_id es `on delete restrict`: la fila no ofrece
+                  el enlace en vez de ofrecerlo y fallar al pulsarlo (lib/data/procesos.ts:28). */}
+              <td className={`${TD} whitespace-nowrap text-right`}>
+                {!p.tieneSolicitudes && <EliminarProceso id={p.id} nombre={p.nombre} />}
+              </td>
             </tr>
           ))}
         </tbody>
