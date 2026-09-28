@@ -53,6 +53,11 @@ solicitud; y `aprobacion_registrar` revalida estado, etapa y `pendiente` bajo bl
 - Tailwind v4: tokens en `app/globals.css`; **no** crear `tailwind.config.ts`.
 - `proxy.ts`, no `middleware.ts`. Antes de escribir código de Next, leer la guía local citada en la tarea
   (`node_modules/next/dist/docs/...`). En Next 16, `params` y `searchParams` son **Promises**.
+- **Server actions: lo esperable se DEVUELVE (`{ ok: false, error }`), solo `redirect()` lanza** — y su
+  `NEXT_REDIRECT` tiene que propagarse. Un error lanzado por una acción llega al usuario en producción
+  como un genérico en inglés, y un `try/catch` alrededor de la llamada entera se traga la navegación.
+  El detalle, con el porqué, está en la Task 3.2 (Step 3): **ese es el patrón para todas las acciones**,
+  también las de F4–F7, aunque el boceto de su tarea todavía se escribiera con `throw`.
 - **No tocar `lib/supabase/cookie-options.ts`.** No correr `scripts/seed.ts` contra producción.
 - Archivos UTF-8 sin BOM (herramienta Write). En bash, rutas `/c/Users/...`.
 - `.gitattributes` no existe y `core.autocrlf` convierte a CRLF: **todo test que compare contra
@@ -2177,23 +2182,58 @@ import { revalidatePath } from 'next/cache'
 import { requireMiembro } from '@/lib/auth/guards'
 import { crearProceso, eliminarProceso } from '@/lib/data/procesos'
 
-const UUID = /^[0-9a-f-]{36}$/
-export async function crearProcesoAction(input: { clientId: string; projectId: string | null; nombre: string }) {
+// Un uuid canónico en minúsculas, como los escribe Postgres (la forma laxa [0-9a-f-]{36} deja
+// pasar '0'.repeat(36), que la base rechaza con 22P02 = un 500 en vez de un mensaje).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const esObjeto = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object'
+
+/** Lo esperable se DEVUELVE; solo redirect() lanza. Ver la nota de abajo. */
+export type ErrorAccion = { ok: false; error: string }
+
+export async function crearProcesoAction(input: unknown): Promise<ErrorAccion> {
   const { user, supabase } = await requireMiembro()
-  if (!UUID.test(input.clientId) || (input.projectId !== null && !UUID.test(input.projectId)) || typeof input.nombre !== 'string') throw new Error('Datos inválidos')
-  const id = await crearProceso(supabase, user.id, input)
+  if (!esObjeto(input) || !UUID.test(String(input.clientId)) || typeof input.nombre !== 'string'
+      || (input.projectId !== null && !UUID.test(String(input.projectId)))) return { ok: false, error: 'Datos inválidos' }
+  let id: string
+  try {
+    id = await crearProceso(supabase, user.id, { clientId: String(input.clientId), projectId: input.projectId as string | null, nombre: input.nombre })
+  } catch (e) {
+    // Mensajes del dominio («El proyecto A3 no es de ese cliente»): son para el usuario.
+    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo crear el proceso' }
+  }
   revalidatePath('/procesos')
-  redirect(`/procesos/${id}`)
+  redirect(`/procesos/${id}`)          // lanza NEXT_REDIRECT: va FUERA del try
 }
-export async function eliminarProcesoAction(id: string) {
+
+export async function eliminarProcesoAction(id: unknown): Promise<ErrorAccion> {
   const { supabase } = await requireMiembro()
-  if (!UUID.test(id)) throw new Error('Datos inválidos')
-  await eliminarProceso(supabase, id)
-  revalidatePath('/procesos')
+  if (typeof id !== 'string' || !UUID.test(id)) return { ok: false, error: 'Datos inválidos' }
+  try {
+    await eliminarProceso(supabase, id)
+  } catch (e) {
+    // 23503: le entró una solicitud entre el render y el clic. El mensaje ya viene en español.
+    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el proceso' }
+  }
+  revalidatePath('/procesos')          // evacúa el prefetch cache; el redirect solo no basta
   redirect('/procesos')
 }
 ```
   (Las acciones del editor de F4–F7 se agregan a este mismo archivo.)
+  **Por qué se devuelve el error en vez de lanzarlo** (lo aprendimos rompiéndolo, y lo dicen los docs
+  que trae el repo, `node_modules/next/dist/docs/01-app/01-getting-started/10-error-handling.md:25`):
+  - Un error **lanzado** por una server action viaja por Flight y **en producción React lo sustituye**
+    por «An error occurred in the Server Components render. The specific message is omitted…». Eso es
+    lo que vería el usuario en `kaze.ventosolutions.ca`: un párrafo en inglés sobre Server Components.
+  - `redirect()` **lanza** `NEXT_REDIRECT` y el reducer de Next **rechaza la promesa de la acción** antes
+    de navegar: en el camino de ÉXITO el `await` de quien la llama siempre rechaza. Un `try/catch` que
+    envuelva la llamada entera pinta `NEXT_REDIRECT` como si fuera un error del usuario (pasaba: se veía
+    ~130 ms en rojo dentro del diálogo en cada borrado correcto).
+  - Por eso: `try/catch` **solo alrededor de la llamada a la capa de datos**, nunca alrededor del
+    `redirect()`, y quien llama desde el cliente **no** envuelve la acción en `try/catch`: lee el
+    `{ ok: false, error }` que devuelve, y si la acción redirige, la promesa rechaza y esa excepción
+    debe **propagarse** (es la navegación).
+  - Quitar el `try/catch` del cliente sin más tampoco vale: con `app/(app)/error.tsx` en el árbol, un
+    fallo de validación tiraría la pantalla entera al boundary.
 - [ ] **Step 4: Página** — `page.tsx` (server component, patrón de `app/(app)/proyectos/page.tsx`): lee
   `listarProcesos`, `getClients` y los proyectos y pinta la cabecera
   «Captura de procesos» con el botón «Nuevo proceso» y `<ProcesosTabla>`. Columnas y copy del
@@ -2218,6 +2258,21 @@ export async function eliminarProcesoAction(id: string) {
   prototipo (`app.jsx:260`), adaptado porque ya no es «de este navegador»: «¿Eliminar «<nombre>»? No se
   puede deshacer.»— y no navega a ningún lado: la acción ya hace `revalidatePath` + `redirect('/procesos')`.
   Sin esto, `eliminarProcesoAction` queda sin quien la llame y `tieneSolicitudes` sin para qué.
+  Requisitos que salieron de la revisión de calidad (cuestan poco y evitan rehacerlo en F4):
+  - **Un solo `<dialog>` de confirmación, izado a `ProcesosTabla`** y parametrizado por la fila en curso,
+    no uno por fila: con uno por fila, 200 filas son ~150 KB de HTML y otros tantos componentes de
+    cliente, y con la confirmación abierta la fila tiene **dos** botones «Eliminar», lo que romperá por
+    modo estricto cualquier `fila.getByRole('button', {name:'Eliminar'})` que se escriba después.
+  - **Cada disparador con nombre accesible propio** (`aria-label={'Eliminar ' + nombre}`): si no, la lista
+    de elementos de un lector de pantalla muestra N botones «Eliminar» indistinguibles.
+  - **Mientras el borrado está en vuelo no se puede cancelar ni cerrar** (`disabled` en Cancelar y
+    `onCancel` que impide el cierre): si no, el diálogo se cierra, el borrado sigue, y si falla el error
+    se pinta dentro de un diálogo ya invisible — el usuario no ve nada.
+  - **Al terminar, anunciar y no perder el foco**: una región `role="status"` («Proceso eliminado») y el
+    foco devuelto a un ancla estable (el `<h1>` o «Nuevo proceso»), porque el disparador se desmonta con
+    la fila y el foco se va al `<body>`.
+  - `aria-labelledby` con un nombre **corto** y el mensaje por `aria-describedby` (si el nombre es la
+    frase entera, el lector la repite).
 - [ ] **Step 5:** `nuevo-proceso.tsx` ('use client'): diálogo (`<dialog>` o `role="dialog"` con foco
   atrapado y Esc) con «Nombre del proceso», «Cliente» (obligatorio), «Proyecto A3 (opcional)» (solo los
   del cliente elegido; se vacía al cambiar de cliente) y «Crear proceso» deshabilitado hasta tener nombre
