@@ -21,7 +21,9 @@ describe('texto', () => {
     expect(decimal('1.234,5')).toBe(1234.5)
     expect(decimal('12.500')).toBe(12500) // es-CO: doce mil quinientos
     expect(decimal('1.234.567')).toBe(1234567)
-    expect(decimal('1 234,5')).toBe(1234.5) // pegado desde Excel, con espacio fino
+    // Espacio fino y NBSP: lo que pega Excel como separador de miles (el escape, como texto).
+    expect(decimal('1\u202f234,5')).toBe(1234.5)
+    expect(decimal('1\u00a0234')).toBe(1234)
     expect(decimal(' 12 ')).toBe(12)
     expect(decimal(3)).toBe(3)
     for (const v of ['', 'abc', '1e999', Infinity, null, {}]) expect(decimal(v)).toBeNull()
