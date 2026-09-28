@@ -86,10 +86,12 @@ lib/captura/                     LÓGICA PURA (tests en tests/captura/, sin stac
   documento.ts                   Word (solo cliente; import('docx'))
 lib/aprobar/                     crypto de servidor, SIN 'server-only' para poder testearlo
   hash.ts                        hashCodigo, hashIp, nuevoToken
-  firma.ts                       firmarAcceso / leerAcceso (cookie HMAC)
+  firma.ts                       firmarAcceso / leerAcceso (cookie HMAC), COOKIE_ACCESO
+  ip.ts                          ipDelCliente (la IP del límite de intentos)
 lib/data/procesos.ts             lista, carga, crear, guardar (rev), vínculos, prefijo, borrar
 lib/data/aprobaciones.ts         lado del miembro: llama a las funciones SQL (cliente admin como parámetro)
-lib/data/aprobacion-publica.ts   lo que usa /aprobar (cliente admin como parámetro)
+lib/data/aprobacion-publica.ts   lo que usa /aprobar: paginaAprobar, identificar, responderConAcceso
+                                 (cliente admin como parámetro; la capa verifica la cookie de acceso)
 lib/data/procesos-archivos.ts    URLs firmadas de Storage
 lib/auth/guards.ts               + requireMiembro()
 components/kaze/                 DS en TSX + kaze.css
@@ -2019,6 +2021,31 @@ export type { Bloqueo }
 
 **Files:** Create `lib/data/aprobacion-publica.ts` · Test `tests/data/aprobacion-publica.test.ts`
 
+> **Revisión de seguridad (2026-09-27): manda el código** (`9962370`, `d15861f`, `ffee3c9`). Lo de abajo
+> es la versión original; la API quedó así:
+> - **La capa exige el acceso y devuelve solo lo que se pinta.** Exporta `paginaAprobar(admin, { token,
+>   cookie, secreto, ahora? })` → `{tipo:'enlace'}` (token sin forma, inexistente **o retirada**: iguales a
+>   propósito) · `{tipo:'cerrada', estado:'cambios'|'aprobada'}` · `{tipo:'pideCodigo'}` (sin cookie que
+>   valga para ESTA solicitud y una persona de ella) · `{tipo:'abierta', persona, version, numero,
+>   contenido: ContenidoPublico, svgDataUrl, remitente, enviadaAt}`; `identificar(admin, { token, codigo,
+>   ip, secreto })` (retirada → `enlace`; cambios/aprobada → `cerrada` sin `estado`); y
+>   `responderConAcceso(admin, { token, cookie, secreto, decision, comentario, ahora? })` → `'ok' | 'enlace'
+>   | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'invalido'`.
+>   `cookie` es el VALOR de la cookie y la verifica la capa (`leerAcceso` atado a la solicitud del token);
+>   `secreto` es `KAZE_APROBAR_SECRETO` tal cual (ausente o corto → las tres lanzan con cualquier entrada).
+> - `leerSolicitudPublica`, `personaPublica`, `contenidoDeSolicitud` y `responder` ya no se exportan.
+> - Comentario con U+0000 o surrogates sueltos → `invalido` sin tocar la base. De las otras personas solo
+>   se leen `etapa, decision`. Un `lock_timeout` (55P03) → `ocupado` (reintentable) en `identificar` y
+>   `responderConAcceso`.
+> - `MAX_CODIGO` y `MAX_COMENTARIO` viven en `lib/captura/aprobacion.ts` (puro: los importan los
+>   componentes cliente sin arrastrar `node:crypto`).
+> - `lib/aprobar/ip.ts`: `ipDelCliente(h, { vercel })` — la IP del límite de intentos (en Vercel
+>   `x-vercel-forwarded-for`, nunca `x-forwarded-for`; de una lista, el último valor; IPv6 por su /64).
+>   `leerAcceso` exige un uuid canónico y un `ahora` finito.
+> - `aprobacion_identificar` ya no bloquea la solicitud (el advisory lock por proceso basta), y las
+>   funciones que la escriben (`registrar`, `retirar`, `crear_version_siguiente`) la bloquean con
+>   `for no key update` (no chocan con la FK de los intentos).
+
 - [ ] **Step 1: Test que falla** — casos:
   1. `leerSolicitudPublica(admin, 'no-es-token')` → `null` sin tocar la base (token con formato inválido).
   2. `leerSolicitudPublica(admin, token)` → `{ id, estado: 'revision', version: 'asis', numero: 1, conVobo: true }`
@@ -2969,60 +2996,69 @@ export async function retirarAction(solicitudId: string) {
 
 ### Task 7.6: Página `/aprobar/[token]` y sus acciones
 
-**Files:** Create `app/aprobar/[token]/page.tsx`, `app/aprobar/[token]/actions.ts`, `app/aprobar/[token]/_components/{form-codigo,tu-respuesta,contenido}.tsx`
+> **Reescrita tras la revisión de seguridad de la 2.6 (2026-09-27).** La capa pública
+> (`lib/data/aprobacion-publica.ts`) exige el acceso y devuelve solo lo que se pinta: la página y las
+> acciones le pasan el token, el VALOR de la cookie y `KAZE_APROBAR_SECRETO`, y pintan lo que devuelve.
+> No leen filas, no verifican la cookie por su cuenta, no calculan el contenido y no mandan ids al
+> navegador. Firmas y códigos de retorno: los de la capa (manda el código).
 
-- [ ] **Step 1: Acciones** — `app/aprobar/[token]/actions.ts`:
+**Files:**
+- Create: `app/aprobar/[token]/page.tsx`, `app/aprobar/[token]/actions.ts`, `app/aprobar/[token]/_components/{form-codigo,tu-respuesta,contenido}.tsx`
+- Modify: `lib/aprobar/firma.ts` (+ `COOKIE_ACCESO`)
+
+- [ ] **Step 1: Nombre de la cookie** — en `lib/aprobar/firma.ts`: `export const COOKIE_ACCESO = 'kz_aprobar'`.
+  Lo comparten la página y las acciones, y un archivo `'use server'` solo puede exportar funciones
+  async: vive junto a la firma de la cookie.
+- [ ] **Step 2: Acciones** — `app/aprobar/[token]/actions.ts`:
 ```ts
 'use server'
 import 'server-only'
 import { cookies, headers } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { identificar, leerSolicitudPublica, personaPublica, responder } from '@/lib/data/aprobacion-publica'
-import { firmarAcceso, leerAcceso, exigirSecreto, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
+import {
+  identificar, responderConAcceso, type ErrorIdentificar, type ResultadoRespuesta,
+} from '@/lib/data/aprobacion-publica'
+import { COOKIE_ACCESO, DURACION_ACCESO_MS, exigirSecreto, firmarAcceso } from '@/lib/aprobar/firma'
 import { TOKEN_RE } from '@/lib/aprobar/hash'
+import { ipDelCliente } from '@/lib/aprobar/ip'
 
-const COOKIE = 'kz_aprobar'
-// exigirSecreto lanza si falta o mide < 32 (con un secreto vacío, cualquiera podría firmar la cookie).
-const secreto = () => exigirSecreto(process.env.KAZE_APROBAR_SECRETO)
-async function ipDe() {
-  const h = await headers()
-  return (h.get('x-forwarded-for') ?? '').split(',')[0].trim() || h.get('x-real-ip') || 'desconocida'
-}
+// La capa valida la forma de todo lo que llega (`unknown`) y lanza si el secreto falta o es corto:
+// aquí no se repite.
+const secreto = () => process.env.KAZE_APROBAR_SECRETO
 
-export async function identificarAction(token: unknown, codigo: unknown) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token) || typeof codigo !== 'string') return { ok: false as const, error: 'codigo' }
-  const r = await identificar(createAdminClient(), { token, codigo, ip: await ipDe(), sal: secreto() })
-  if (!r.ok) return r
+export async function identificarAction(token: unknown, codigo: unknown): Promise<{ ok: true } | { ok: false; error: ErrorIdentificar }> {
+  // En Vercel, x-vercel-forwarded-for (x-forwarded-for lo puede escribir el cliente); IPv6 cuenta por su /64.
+  const ip = ipDelCliente(await headers(), { vercel: process.env.VERCEL === '1' })
+  const r = await identificar(createAdminClient(), { token, codigo, ip, secreto: secreto() })
+  // Al navegador, solo el resultado: la solicitud y la persona viajan únicamente dentro de la cookie firmada.
+  if (!r.ok) return { ok: false, error: r.error }
+  // identificar ya exigió la forma del token; se repite porque va al `path` de la cookie (y estrecha el tipo).
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('identificarAction: token sin forma')
   // Cookie de host (sin Domain: no viaja al apex ni a las otras apps), solo para este enlace.
-  ;(await cookies()).set(COOKIE, firmarAcceso(secreto(), { solicitud: r.solicitud, persona: r.persona }), {
+  ;(await cookies()).set(COOKIE_ACCESO, firmarAcceso(exigirSecreto(secreto()), { solicitud: r.solicitud, persona: r.persona }), {
     httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
     path: `/aprobar/${token}`, maxAge: DURACION_ACCESO_MS / 1000,
   })
-  return { ok: true as const }
+  return { ok: true }
 }
 
-export async function responderAction(token: unknown, decision: unknown, comentario: unknown) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false as const, error: 'enlace' }
-  const admin = createAdminClient()
-  const sol = await leerSolicitudPublica(admin, token)
-  if (!sol) return { ok: false as const, error: 'enlace' }
-  // La identidad sale SOLO de la cookie firmada, y debe ser de la solicitud de ESTE token
-  // (leerAcceso devuelve null si la cookie es de otra solicitud).
-  const acceso = leerAcceso(secreto(), (await cookies()).get(COOKIE)?.value, { solicitud: sol.id })
-  if (!acceso) return { ok: false as const, error: 'sesion' }
-  if (!(await personaPublica(admin, sol.id, acceso.persona))) return { ok: false as const, error: 'sesion' }
-  const r = await responder(admin, { solicitud: sol.id, persona: acceso.persona, decision, comentario })
-  return r === 'ok' ? { ok: true as const } : { ok: false as const, error: r }
+export async function responderAction(token: unknown, decision: unknown, comentario: unknown): Promise<{ ok: true } | { ok: false; error: Exclude<ResultadoRespuesta, 'ok'> }> {
+  // La identidad sale SOLO de la cookie firmada; la capa exige que sea de la solicitud de ESTE token y
+  // de una persona de ella (si no, 'sesion').
+  const r = await responderConAcceso(createAdminClient(), {
+    token, decision, comentario, cookie: (await cookies()).get(COOKIE_ACCESO)?.value, secreto: secreto(),
+  })
+  return r === 'ok' ? { ok: true } : { ok: false, error: r }
 }
 ```
-- [ ] **Step 2: Página** — `app/aprobar/[token]/page.tsx`:
+- [ ] **Step 3: Página** — `app/aprobar/[token]/page.tsx`:
 ```tsx
 import type { Metadata } from 'next'
+import type { ReactNode } from 'react'
 import { cookies } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { leerSolicitudPublica, personaPublica, contenidoDeSolicitud } from '@/lib/data/aprobacion-publica'
-import { leerAcceso, exigirSecreto } from '@/lib/aprobar/firma'
-import { contenidoPublico } from '@/lib/captura/fotografia'
+import { paginaAprobar } from '@/lib/data/aprobacion-publica'
+import { COOKIE_ACCESO } from '@/lib/aprobar/firma'
 import { FormCodigo } from './_components/form-codigo'
 import { TuRespuesta } from './_components/tu-respuesta'
 import { Contenido } from './_components/contenido'
@@ -3039,44 +3075,56 @@ const MENSAJES = {
 
 export default async function AprobarPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const admin = createAdminClient()
-  const sol = await leerSolicitudPublica(admin, token)
-  const marco = (hijos: React.ReactNode) => <main className="captura aprobar">{/* cabecera «Kaze · Solicitud de aprobación» */}{hijos}</main>
-  if (!sol || sol.estado === 'retirada') return marco(<p role="status">{MENSAJES.enlace}</p>)
-  if (sol.estado === 'cambios') return marco(<p role="status">{MENSAJES.cambios}</p>)
-  if (sol.estado === 'aprobada') return marco(<p role="status">{MENSAJES.aprobada}</p>)
-
-  const acceso = leerAcceso(exigirSecreto(process.env.KAZE_APROBAR_SECRETO), (await cookies()).get('kz_aprobar')?.value, { solicitud: sol.id })
-  const persona = acceso ? await personaPublica(admin, sol.id, acceso.persona) : null
-  if (!persona) return marco(<FormCodigo token={token} />)       // sin código válido no se lee nada
-
-  const c = await contenidoDeSolicitud(admin, sol.id)
-  return marco(<>
-    <TuRespuesta token={token} persona={persona} version={sol.version} numero={sol.numero} />
-    <Contenido datos={contenidoPublico(c.fotografia as never)} svgDataUrl={c.svgDataUrl} remitente={c.remitente} enviadaAt={c.enviadaAt} version={sol.version} numero={sol.numero} />
-  </>)
+  const p = await paginaAprobar(createAdminClient(), {
+    token, cookie: (await cookies()).get(COOKIE_ACCESO)?.value, secreto: process.env.KAZE_APROBAR_SECRETO,
+  })
+  const marco = (hijos: ReactNode) => <main className="captura aprobar">{/* cabecera «Kaze · Solicitud de aprobación» */}{hijos}</main>
+  switch (p.tipo) {
+    case 'enlace': return marco(<p role="status">{MENSAJES.enlace}</p>)
+    case 'cerrada': return marco(<p role="status">{MENSAJES[p.estado]}</p>)
+    case 'pideCodigo': return marco(<FormCodigo token={token} />)       // sin código válido no se lee nada
+    case 'abierta': return marco(<>
+      <TuRespuesta token={token} persona={p.persona} version={p.version} numero={p.numero} />
+      <Contenido datos={p.contenido} svgDataUrl={p.svgDataUrl} remitente={p.remitente} enviadaAt={p.enviadaAt} version={p.version} numero={p.numero} />
+    </>)
+  }
 }
 ```
   Nota: la página importa `createAdminClient` (`server-only`), así que nunca puede terminar en el
-  navegador; lo que reciben los componentes cliente son solo props planas (persona pública y contenido
-  ya calculado).
-- [ ] **Step 3: Componentes cliente:**
-  - `form-codigo.tsx`: campo «Tu código» + «Continuar» → `identificarAction(token, codigo)`; con ok →
-    `router.refresh()`; errores: `codigo` → «Ese código no corresponde a esta solicitud.», `intentos` →
-    «Demasiados intentos; vuelve a intentarlo en unos minutos.», `cerrada`/`enlace` → `router.refresh()`.
+  navegador. Los componentes cliente reciben solo props planas: `PersonaPublica` y `ContenidoPublico` (ya
+  calculados por la capa). **Ningún componente cliente importa `lib/data/aprobacion-publica.ts` ni
+  `lib/aprobar/*` salvo con `import type`** (arrastrarían `node:crypto` al navegador); los topes
+  `MAX_CODIGO` y `MAX_COMENTARIO` se importan de `@/lib/captura/aprobacion` (puro).
+- [ ] **Step 4: Componentes cliente:**
+  - `form-codigo.tsx`: campo «Tu código» (`maxLength={MAX_CODIGO}`) + «Continuar» → `identificarAction(token,
+    codigo)`; con ok → `router.refresh()`; errores: `codigo` → «Ese código no corresponde a esta
+    solicitud.», `intentos` → «Demasiados intentos; vuelve a intentarlo en unos minutos.», `ocupado` →
+    «No se pudo comprobar el código ahora mismo; inténtalo de nuevo en unos segundos.»,
+    `cerrada`/`enlace` → `router.refresh()` (la página muestra su mensaje de estado), `invalido` → «No se
+    pudo comprobar el código. Inténtalo de nuevo.».
   - `tu-respuesta.tsx`: el panel de `fotografia.js` («Hola, Marta Ríos (Analista contable). Te piden tu
     visto bueno de As-Is v1.»), con los estados: ya respondiste (decisión, comentario y fecha en
     Bogotá), etapa no abierta («Tu etapa aún no está abierta: faltan vistos buenos.»), o los tres pasos
     (elegir «Estoy de acuerdo…» / «Pido cambios»; «¿Qué hay que cambiar?» obligatorio si pide cambios,
-    máx. 4.000; confirmar; «Enviar mi respuesta» con `color-marca-cta`). Tras enviar muestra el resumen
-    de lo enviado (estado local) y llama a `router.refresh()`. Arriba en móvil, fijo al costado en
-    escritorio (clases de `fotografia.js`/`captura.css`).
+    máx. `MAX_COMENTARIO`; confirmar; «Enviar mi respuesta» con `color-marca-cta`). Arriba en móvil, fijo
+    al costado en escritorio (clases de `fotografia.js`/`captura.css`). Resultado de `responderAction`:
+    - `ok` → muestra el resumen de lo enviado (estado local) y **no** refresca: si esa respuesta cerró la
+      ronda (pidió cambios, o era la última aprobación), un `router.refresh()` cambiaría el resumen por el
+      mensaje de estado. Al volver a la página se ve «ya respondiste» o el estado.
+    - `sesion` (la cookie venció: dura 8 h) → **no** refresca ni borra el comentario: «Tu acceso venció.
+      Copia tu comentario si lo necesitas y vuelve a escribir tu código.» con un botón «Escribir mi código»
+      → `router.refresh()`.
+    - `comentario` → «Escribe qué hay que cambiar.», `comentario_largo` → «Máximo 4.000 caracteres.»,
+      `ocupado` → «No se pudo enviar tu respuesta ahora mismo; inténtalo de nuevo en unos segundos.»,
+      `invalido` → «No se pudo enviar tu respuesta. Inténtalo de nuevo.».
+    - `enlace`, `cerrada`, `ya_respondio` y `etapa` → `router.refresh()` (la página muestra el estado que
+      corresponda).
   - `contenido.tsx` (puede ser server component): datos del proceso (código, versión, quién lo envía y
     cuándo), índice, «En pocas palabras» y alcance, SIPOC, diagrama como
     `<img src={svgDataUrl} alt="Diagrama del proceso">` con zoom (CSS `transform` + botones), paso a
     paso por fases y formatos — mismo orden y copy que `fotografia.js`. **Nunca**
     `dangerouslySetInnerHTML`.
-- [ ] **Step 4:** `npm run build`. **Step 5: Commit** `feat(aprobar): página pública con código para leer y responder`
+- [ ] **Step 5:** `npm run build`. **Step 6: Commit** `feat(aprobar): página pública con código para leer y responder`
 
 ### Task 7.7: E2E de aprobación (K y L)
 

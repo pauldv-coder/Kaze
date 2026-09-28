@@ -347,8 +347,10 @@ intentos sí caen en cascada con su solicitud.
 
 **Escrituras de la aprobación y del número de versión:** funciones `plpgsql` en `kaze` con
 `security invoker` y `set search_path = kaze, pg_temp`, que llama la clave de servicio desde server
-actions. Cada una toma `select … for update` sobre la fila que protege y valida el estado bajo ese
-bloqueo.
+actions. Las que escriben bloquean la fila que protegen y validan el estado bajo ese bloqueo: el proceso
+con `for update` y la solicitud con `for no key update`, que las serializa entre sí sin chocar con el
+`FOR KEY SHARE` de las FK que apuntan a ella (los intentos). `aprobacion_identificar` solo lee la
+solicitud y serializa sus intentos por proceso (§6.5).
 
 - `aprobacion_enviar(proceso, version, rev_esperado, …)`:
   - bloquea el proceso y exige `rev = rev_esperado`;
@@ -622,6 +624,9 @@ queda en `aprobacion_solicitudes.fotografia`.
 - **Datos:** `app/aprobar/[token]/page.tsx` y `actions.ts` (`server-only`) crean el cliente con
   `createAdminClient()` y llaman a `lib/data/aprobacion-publica.ts`, que recibe el cliente como
   parámetro. Nada más en la app usa la clave de servicio para esto.
+  - La capa **exige el acceso**: recibe el token, el valor de la cookie de acceso y el secreto, verifica
+    la cookie ella misma y devuelve solo lo que se pinta (`paginaAprobar`, `identificar`,
+    `responderConAcceso`). La página y las acciones no leen filas ni verifican nada por su cuenta.
 - **Contenido**, en el orden de `fotografia.js`:
   - cabecera «Kaze · Solicitud de aprobación»;
   - «Tu respuesta»: arriba en el celular, fijo al costado en escritorio;
@@ -668,22 +673,33 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
 
 - **Token del enlace:** ≥128 bits aleatorios. Se guarda en la fila, que solo leen los miembros, para
   poder rearmar los correos.
-- **`responder` vuelve a verificar token y código.** Nunca acepta un id de persona que venga del cliente,
-  ni confía en lo que devolvió `identificar`. Las server actions públicas son endpoints: validan tipos y
-  longitudes de todo lo que reciben.
+- **El código hace falta también para leer** (decisión del usuario, §0 del plan). Tras un código válido,
+  el servidor pone una cookie `httpOnly` firmada (HMAC) atada a la solicitud y a la persona, con
+  `path=/aprobar/<token>`. Leer y responder exigen esa cookie: la identidad sale **solo** de ella (firma,
+  vencimiento, solicitud del token y persona de esa solicitud), nunca de un id que mande el cliente, y
+  `identificar` no le devuelve al navegador la solicitud ni la persona. Las server actions públicas son
+  endpoints: validan tipos y longitudes de todo lo que reciben, y los caracteres que Postgres no admite.
+- **Una solicitud retirada se ve como un enlace que no existe** (mismo mensaje y mismo error), tanto en la
+  página como al identificarse.
 - **Intentos:** `aprobacion_identificar` evalúa el intento y, si falla, lo registra en la misma
   transacción. Los límites se cuentan **por proceso**: todas las solicitudes del proceso del token (las
   abiertas del As-Is y del To-Be comparten personas y códigos, así que repartir los intentos entre ellas
   no duplica el cupo).
-  - Por IP (hash con sal del servidor): 10 fallidos en 15 min bloquean esa IP.
+  - Por IP (hash con sal del servidor): 10 fallidos en 15 min bloquean esa IP. La IP no puede ser una
+    que elija el cliente: en Vercel sale de `x-vercel-forwarded-for` (nunca de `x-forwarded-for`), de una
+    lista se toma el último valor (el que añadió el proxy de confianza) y una IPv6 cuenta por su /64
+    (`lib/aprobar/ip.ts`).
+  - Un bloqueo que no se libera a tiempo (`lock_timeout`) no es un error de la página: se responde
+    «inténtalo de nuevo en unos segundos» (`ocupado`).
   - En total: 50 fallidos en 15 min bloquean el código para todos, para frenar ataques distribuidos.
   - Solo se graban los fallidos. Ni los aciertos ni los intentos rechazados por el límite se registran
     (un rechazado no alarga la ventana). La retención de `ip_hash` queda como tarea posterior.
-  - El conteo y el insert se serializan por proceso con `pg_advisory_xact_lock` (el `for update` de la
-    solicitud no alcanza a dos solicitudes distintas).
+  - El conteo y el insert se serializan por proceso con `pg_advisory_xact_lock`. `aprobacion_identificar`
+    no bloquea la solicitud (solo la lee): un bloqueo por fila no alcanzaría a dos solicitudes distintas,
+    y hacía esperar a quien escribe su código mientras otro responde o el analista retira.
   - Las ventanas se deslizan, así que no hay contador que resetear.
   - Mensaje: «Demasiados intentos; vuelve a intentarlo en unos minutos.».
-- **Carreras:** `aprobacion_registrar` bloquea la solicitud (`for update`) y bajo ese bloqueo valida
+- **Carreras:** `aprobacion_registrar` bloquea la solicitud (`for no key update`) y bajo ese bloqueo valida
   estado, etapa y `pendiente`, registra y recalcula. Dos aprobadores finales que responden a la vez dejan
   la solicitud `aprobada`, no atascada. El registro a mano y el retiro usan el mismo bloqueo.
 - **Una respuesta por persona y por ronda.** El enlace de una ronda vieja no sirve.
