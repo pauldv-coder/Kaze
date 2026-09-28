@@ -131,7 +131,7 @@ e2e/editor-a3.spec.ts            E2E
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | ✅ `f685fdd` — 0.1 (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 (`c57e3e9`, `ccd8875`, `f2cf083`) · 0.3 (`8687ce2`, `eee766b`, `11dde89`, `c30b2aa`) · 0.4 (`c948afe`, `f685fdd`) |
+| F0 Base de datos | 0.1–0.6 | 🔄 0.1–0.5 ✅ `f685fdd` — 0.1 (`6e0c25b`, `bbc51d9`, `68acb6c`) · 0.2 (`c57e3e9`, `ccd8875`, `f2cf083`) · 0.3 (`8687ce2`, `eee766b`, `11dde89`, `c30b2aa`) · 0.4 (`c948afe`, `f685fdd`) |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
@@ -232,10 +232,12 @@ export async function accionesPlan(projectId: string) {
 }
 
 export function guardar(db: DB, projectId: string, paso: number, contenido: Json, rev: number,
-  guardadoId: string = crypto.randomUUID(), tieneContenido = true) {
+  guardadoId: string = crypto.randomUUID(), tieneContenido = true,
+  justificacion: { motivo?: string; autorizo?: string } = {}) {
   return db.rpc('a3_guardar_paso', {
     p_project_id: projectId, p_paso: paso, p_contenido: contenido,
     p_rev_esperado: rev, p_guardado_id: guardadoId, p_tiene_contenido: tieneContenido,
+    p_motivo: justificacion.motivo, p_autorizo: justificacion.autorizo,
   })
 }
 
@@ -396,12 +398,20 @@ create table kaze.cambios_plan (                 -- solo inserción (§3.4)
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
   actividad_id  uuid references kaze.actividades(id),   -- no action: no se borra una actividad con cambios (spec §3.3)
-  fin_anterior  date not null,
-  fin_nuevo     date not null,
+  tipo          text not null default 'fecha' check (tipo in ('fecha', 'alta')),
+  fin_anterior  date,
+  fin_nuevo     date,
   motivo        text not null check (length(trim(motivo)) > 0),
   autorizo      text not null check (length(trim(autorizo)) > 0),
   autor_id      uuid references kaze.profiles(id) on delete set null,
-  created_at    timestamptz not null default now()
+  created_at    timestamptz not null default now(),
+  -- 'fecha' lleva las dos fechas (§4.5); 'alta' es una contramedida que entra al plan con línea base
+  -- (§4.3): no tiene fechas y siempre es de la acción, nunca de una actividad.
+  constraint cambios_plan_forma check (
+    case tipo
+      when 'fecha' then fin_anterior is not null and fin_nuevo is not null
+      when 'alta' then fin_anterior is null and fin_nuevo is null and actividad_id is null
+    end)
 );
 
 create table kaze.reuniones (
@@ -558,10 +568,12 @@ sustituyendo el comentario que dejó la 0.1:
 
 ```ts
 export function guardar(db: DB, projectId: string, paso: number, contenido: Json, rev: number,
-  guardadoId: string = crypto.randomUUID(), tieneContenido = true) {
+  guardadoId: string = crypto.randomUUID(), tieneContenido = true,
+  justificacion: { motivo?: string; autorizo?: string } = {}) {
   return db.rpc('a3_guardar_paso', {
     p_project_id: projectId, p_paso: paso, p_contenido: contenido,
     p_rev_esperado: rev, p_guardado_id: guardadoId, p_tiene_contenido: tieneContenido,
+    p_motivo: justificacion.motivo, p_autorizo: justificacion.autorizo,
   })
 }
 
@@ -726,9 +738,12 @@ Expected: FAIL (función `kaze.a3_guardar_paso` no encontrada).
 -- HUB) no ve el proyecto: recibe P0002 (KZ001 en plan_cambiar_cierre, que no ve la acción).
 
 -- Pasos 1–5: escribe SOLO la clave de su paso en projects.a3_content, con control optimista por rev.
+-- p_motivo y p_autorizo solo los usa la sincronización del paso 5 (§4.3, Task 0.3): con línea base, una
+-- contramedida que entra al plan se registra en cambios_plan.
 create or replace function kaze.a3_guardar_paso(
   p_project_id uuid, p_paso smallint, p_contenido jsonb,
-  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean
+  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean,
+  p_motivo text default null, p_autorizo text default null
 ) returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
@@ -834,10 +849,10 @@ begin
   return jsonb_build_object('estado', v_estado, 'avance_pasos', v_avance);
 end $$;
 
-revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) from public, anon;
+revoke execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean, text, text) from public, anon;
 revoke execute on function kaze.a3_tocar_paso(uuid, smallint) from public, anon;
 revoke execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) from public, anon;
-grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean) to authenticated, service_role;
+grant execute on function kaze.a3_guardar_paso(uuid, smallint, jsonb, integer, uuid, boolean, text, text) to authenticated, service_role;
 grant execute on function kaze.a3_tocar_paso(uuid, smallint) to authenticated, service_role;
 grant execute on function kaze.a3_marcar_paso(uuid, smallint, boolean) to authenticated, service_role;
 ```
@@ -1013,7 +1028,8 @@ esta definición completa (el resto del archivo no cambia):
 -- en plpgsql devolver un valor no deshace lo ya escrito.
 create or replace function kaze.a3_guardar_paso(
   p_project_id uuid, p_paso smallint, p_contenido jsonb,
-  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean
+  p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean,
+  p_motivo text default null, p_autorizo text default null
 ) returns jsonb
   language plpgsql security invoker set search_path = kaze, pg_temp
 as $$
@@ -1024,10 +1040,16 @@ declare
   v_ultimo uuid;
   v_estado text;
   v_deseadas text[];
+  v_altas text[];
+  v_base boolean := false;
   v_bloqueo text;
   v_cm text;
   v_titulo text;
   v_code text;
+  v_action_id uuid;
+  -- Mismo recorte que plan_cambiar_cierre (§4.5).
+  v_motivo text := btrim(p_motivo, E' \t\n\r\u00A0');
+  v_autorizo text := btrim(p_autorizo, E' \t\n\r\u00A0');
 begin
   if v_clave is null then
     raise exception 'el paso % no guarda en a3_content', p_paso using errcode = '22023';
@@ -1074,8 +1096,9 @@ begin
       for update;
 
     -- Con el plan completo (línea base, paso 6 done) no se retira ninguna acción (decisión del usuario,
-    -- 2026-09-26): hay que reabrir el paso 6.
-    if exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done') then
+    -- 2026-09-26): hay que reabrir el paso 6. Agregar sí se puede, pero queda registrado (ver abajo).
+    v_base := exists (select 1 from kaze.a3_pasos where project_id = p_project_id and paso = 6 and estado = 'done');
+    if v_base then
       select a.contramedida into v_bloqueo
         from kaze.actions a
         where a.project_id = p_project_id and a.contramedida is not null
@@ -1111,6 +1134,21 @@ begin
         'rev', v_rev,
         'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
     end if;
+
+    -- Con línea base, una contramedida que ENTRA al plan se permite pero se registra (decisión del
+    -- usuario, 2026-09-28): sin motivo ni quién autorizó no se escribe nada y el editor los pide.
+    if v_base then
+      select coalesce(array_agg(cm order by cm), '{}') into v_altas
+        from unnest(v_deseadas) as cm
+        where not exists (select 1 from kaze.actions a
+                          where a.project_id = p_project_id and a.contramedida = cm);
+      if array_length(v_altas, 1) is not null
+         and (coalesce(v_motivo, '') = '' or coalesce(v_autorizo, '') = '') then
+        return jsonb_build_object('resultado', 'falta_motivo', 'contramedidas', to_jsonb(v_altas),
+          'rev', v_rev,
+          'contenido', (select a3_content -> v_clave from kaze.projects where id = p_project_id));
+      end if;
+    end if;
   end if;
 
   update kaze.projects set a3_content = jsonb_set(a3_content, array[v_clave], p_contenido, true)
@@ -1145,7 +1183,13 @@ begin
           exit when not exists (select 1 from kaze.actions where code = v_code);
         end loop;
         insert into kaze.actions (code, project_id, titulo, estado, contramedida)
-          values (v_code, p_project_id, v_titulo, 'todo', v_cm);
+          values (v_code, p_project_id, v_titulo, 'todo', v_cm)
+          returning id into v_action_id;
+        -- Con línea base, el alta va al control de cambios en la misma transacción (§4.3).
+        if v_base then
+          insert into kaze.cambios_plan (action_id, tipo, motivo, autorizo, autor_id)
+            values (v_action_id, 'alta', v_motivo, v_autorizo, auth.uid());
+        end if;
       end if;
     end loop;
 
@@ -1499,6 +1543,165 @@ git add docs/superpowers/plans/2026-09-26-kaze-editor-a3.md docs/superpowers/STA
 git commit -m "docs(editor-a3): F0 cerrada
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+### Task 0.6: Alta de contramedida con línea base (registro en el control de cambios)
+
+> **Decisión del usuario (2026-09-28):** con el plan completo (línea base), **agregar** una contramedida
+> al plan desde el paso 5 **se permite**, pero queda registrada en el control de cambios con motivo y
+> quién autorizó. (Retirar sigue bloqueado.) Los bloques de las Tasks 0.1 y 0.3 de arriba ya están
+> actualizados: esta tarea los lleva a los archivos y añade las pruebas.
+
+**Files:**
+- Modify: `supabase/migrations/20260926000001_kaze_editor_a3.sql` (tabla `cambios_plan`: `tipo`, fechas
+  nulables y `cambios_plan_forma`), `supabase/migrations/20260926000002_kaze_editor_a3_funciones.sql`
+  (`a3_guardar_paso`: dos parámetros nuevos, `falta_motivo` y el registro del alta; y los
+  `revoke`/`grant` de esa función, que nombran los tipos de sus argumentos)
+- Modify: `tests/data/_a3.ts` (el helper `guardar` pasa la justificación), `tests/data/a3-sincronizar.test.ts`
+- Regenerate: `lib/database.types.ts` (cambia la firma de `a3_guardar_paso` y la tabla `cambios_plan`)
+
+- [ ] **Step 1: Pruebas que fallan** — ampliar `tests/data/_a3.ts` con el `guardar` de arriba y añadir a
+`tests/data/a3-sincronizar.test.ts`, dentro del `describe` existente:
+
+```ts
+  const alPlan = (cm: string) => paso5([prop('P1', cm, true)])
+  const cambiosDe = async (projectId: string) => {
+    const { data, error } = await admin.from('cambios_plan')
+      .select('tipo, fin_anterior, fin_nuevo, motivo, autorizo, autor_id, action_id')
+      .in('action_id', (await accionesPlan(projectId)).map(a => a.id))
+    if (error) throw error
+    return data
+  }
+
+  it('con línea base, agregar una contramedida sin motivo: falta_motivo y no crea nada', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C2'), 1)
+      expect(data).toMatchObject({ resultado: 'falta_motivo', contramedidas: ['C2'], rev: 1 })
+      // Devuelve el contenido guardado (leído bajo el bloqueo), no el rechazado.
+      expect((data as { contenido: { propuestas: unknown[] } }).contenido.propuestas).toEqual([])
+      expect(await accionesPlan(p.id)).toEqual([])
+      expect((await filaPaso(p.id, 5))?.rev).toBe(1)
+
+      // Con un motivo pero sin quién autorizó (o al revés, o en blanco) sigue faltando.
+      for (const j of [{ motivo: 'Riesgo nuevo' }, { autorizo: 'R. Andrade' }, { motivo: ' ', autorizo: 'R. Andrade' }]) {
+        const r = await guardar(carmen, p.id, 5, alPlan('C2'), 1, crypto.randomUUID(), true, j)
+        expect(r.data).toMatchObject({ resultado: 'falta_motivo' })
+      }
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base y motivo: crea la acción y la registra como alta', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C2'), 1, crypto.randomUUID(), true,
+        { motivo: '  Riesgo nuevo\n', autorizo: '\tR. Andrade ' })
+      expect(data).toMatchObject({ resultado: 'ok', rev: 2 })
+      const [accion] = await accionesPlan(p.id)
+      expect(accion).toMatchObject({ contramedida: 'C2', titulo: 'Contramedida C2' })
+
+      const { data: yo } = await carmen.auth.getUser()
+      expect(await cambiosDe(p.id)).toEqual([{
+        tipo: 'alta', fin_anterior: null, fin_nuevo: null, motivo: 'Riesgo nuevo', autorizo: 'R. Andrade',
+        autor_id: yo.user?.id, action_id: accion.id,
+      }])
+    } finally { await p.borrar() }
+  })
+
+  it('sin línea base no se registra el alta, aunque venga con motivo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      const { data } = await guardar(carmen, p.id, 5, alPlan('C1'), 0, crypto.randomUUID(), true,
+        { motivo: 'Riesgo nuevo', autorizo: 'R. Andrade' })
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect(await accionesPlan(p.id)).toHaveLength(1)
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, un guardado que no agrega contramedidas no pide motivo', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      // Solo renombra la que ya está en el plan.
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', true)], { C1: 'Otro título' }), 1)
+      expect(data).toMatchObject({ resultado: 'ok', rev: 2 })
+      expect((await accionesPlan(p.id))[0].titulo).toBe('Otro título')
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, un retiro bloqueado gana sobre el alta: no se crea ni se registra nada', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      const [c1] = await accionesPlan(p.id)
+      await TRABAJO.estado(c1.id)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+
+      // Quita C1 (con trabajo) y mete C3 a la vez, con justificación.
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P3', 'C3', true)]), 1,
+        crypto.randomUUID(), true, { motivo: 'Cambio de enfoque', autorizo: 'R. Andrade' })
+      expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C1' })
+      expect((await accionesPlan(p.id)).map(a => a.contramedida)).toEqual(['C1'])
+      expect(await cambiosDe(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('la forma de cambios_plan: alta sin fechas, fecha con las dos', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, alPlan('C1'), 0)
+      const [accion] = await accionesPlan(p.id)
+      const base = { action_id: accion.id, motivo: 'M', autorizo: 'A' }
+      const malas = [
+        { ...base, tipo: 'alta', fin_anterior: '2026-06-20', fin_nuevo: '2026-06-27' },
+        { ...base, tipo: 'fecha' },
+        { ...base, tipo: 'raro' },
+      ]
+      for (const fila of malas) {
+        const { error } = await admin.from('cambios_plan').insert(fila)
+        expect(error).not.toBeNull()
+      }
+    } finally { await p.borrar() }
+  })
+```
+
+- [ ] **Step 2: Verificar que fallan**
+
+Run: `npx vitest run tests/data/a3-sincronizar.test.ts`
+Expected: FAIL (la función no acepta `p_motivo`, la tabla no tiene `tipo`).
+
+- [ ] **Step 3: Aplicar** en los dos archivos de migración exactamente los bloques ya actualizados de la
+Task 0.1 (tabla `cambios_plan`) y de la Task 0.3 (`a3_guardar_paso` completa), más las dos líneas de
+`revoke`/`grant` de `a3_guardar_paso` del final del archivo de funciones, que ahora nombran
+`(uuid, smallint, jsonb, integer, uuid, boolean, text, text)`.
+
+- [ ] **Step 4: Aplicar**
+
+Run: `npm run db:reset && npm run seed && npm run db:types`
+Expected: sin errores; `a3_guardar_paso` aparece con `p_motivo?` y `p_autorizo?`, y `cambios_plan` con
+`tipo` y las fechas nulables.
+
+- [ ] **Step 5: Verificar que pasan**
+
+Run: `npx vitest run tests/data/a3-sincronizar.test.ts tests/data/a3-cierre.test.ts tests/data/a3-funciones.test.ts tests/data/a3-esquema.test.ts`
+Expected: PASS (la 0.4 no cambia: `plan_cambiar_cierre` inserta con el `tipo` por defecto).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add supabase/migrations/20260926000001_kaze_editor_a3.sql supabase/migrations/20260926000002_kaze_editor_a3_funciones.sql lib/database.types.ts tests/data/_a3.ts tests/data/a3-sincronizar.test.ts
+git commit -m "feat(editor-a3): con línea base, la contramedida que entra al plan queda registrada"
 ```
 
 ---

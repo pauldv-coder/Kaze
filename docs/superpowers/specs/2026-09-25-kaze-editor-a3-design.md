@@ -302,7 +302,8 @@ La lista de `/proyectos` no cambia en producción. Precio aceptado: A3-012 abre 
 
 ```
 kaze.a3_guardar_paso(p_project_id uuid, p_paso smallint, p_contenido jsonb,
-                     p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean)
+                     p_rev_esperado integer, p_guardado_id uuid, p_tiene_contenido boolean,
+                     p_motivo text default null, p_autorizo text default null)
   returns jsonb
 ```
 
@@ -330,6 +331,7 @@ Resultados:
 { "resultado": "ok",         "rev": 8, "estado": "wip" }
 { "resultado": "conflicto",  "rev": 9, "contenido": { … } }
 { "resultado": "bloqueado",  "contramedida": "C1", "motivo": "C1 ya tiene trabajo; no se puede retirar del plan", "rev": 8, "contenido": { … } }
+{ "resultado": "falta_motivo", "contramedidas": ["C3"], "rev": 8, "contenido": { … } }
 ```
 
 - **Conflicto:** mismo patrón y mismo texto que Captura. El editor reemplaza su copia por la del
@@ -339,6 +341,9 @@ Resultados:
   quedar marcada o la propuesta vuelve a su contramedida) y muestra el motivo. Como los cambios
   estructurales van en un guardado propio tras vaciar el texto pendiente (§4.1), no se pierde nada
   escrito.
+- **Falta_motivo:** solo en el paso 5 y solo con línea base, cuando el guardado metería contramedidas
+  nuevas al plan sin decir por qué (§4.3). No se escribe nada; el editor pide motivo y quién autorizó y
+  reenvía el mismo contenido con ellos.
 - `p_tiene_contenido` lo calcula el servidor con el normalizador (§4.6). Un cliente que llamara la RPC
   a mano y mintiera solo lograría que un paso vacío quede en `wip`: inocuo.
 
@@ -350,6 +355,11 @@ Dentro de `a3_guardar_paso(…, 5, …)`, a partir del contenido que se acaba de
 - **Crear:** por cada deseada sin acción (`actions.contramedida = cm` en el proyecto): `insert` con
   `code` nuevo (§3.3), `titulo` = `titulos[cm]` o `'Contramedida ' || cm`, `estado = 'todo'`, el resto
   nulo o por defecto.
+  - **Con el paso 6 `done` (línea base) se permite, pero queda registrado** (decisión del usuario,
+    2026-09-28): el guardado exige `motivo` y quién autorizó, y por cada acción creada inserta una fila
+    `tipo = 'alta'` en `cambios_plan` (§3.3), en la misma transacción. Sin ellos devuelve
+    `falta_motivo` con las contramedidas que entrarían, sin escribir nada; el editor pide los datos en
+    el mismo diálogo del paso 6 y reenvía. Es la contrapartida del retiro, que la línea base bloquea.
 - **Renombrar:** si la acción existe y `titulos[cm]` difiere de su `titulo`, se actualiza. **El título
   manda desde el paso 5**: un renombrado hecho en otro sitio (el futuro Kanban) se sobrescribe al
   siguiente guardado del paso 5.
@@ -515,6 +525,9 @@ Ver §6.
   cierre o peso, la UI pide confirmación antes («Se retirará C1 del plan y se perderán su responsable,
   fechas y peso»). Con el paso 6 completo, el servidor lo impide y la casilla vuelve a su sitio con el
   aviso de línea base.
+  Al revés —marcar «Al plan» una contramedida que aún no está en él— con el paso 6 completo **sí** se
+  puede, pero el editor pide motivo y quién autorizó antes de guardar, y el alta queda en el Control de
+  cambios (§4.3).
 
 ### 5.6 Paso 6 · Plan
 
@@ -529,8 +542,9 @@ Ver §6.
   100, y a nivel de plan si los pesos de las acciones no suman 100 (un peso nulo cuenta como 0).
 - **Gantt** (§7.4) con zoom mes / semana / día y marca de hoy.
 - **Semáforo** de las acciones no iniciadas (`estado` `todo`) cuyo inicio ya pasó (§7.5).
-- **Control de cambios:** tabla de `cambios_plan` del proyecto (tarea, cambio de cierre, motivo,
-  autorizó, quién y cuándo), más reciente primero.
+- **Control de cambios:** tabla de `cambios_plan` del proyecto (tarea, cambio, motivo, autorizó, quién
+  y cuándo), más reciente primero. Dos clases de fila: un cambio de fecha de cierre («27 jun → 4 jul») y
+  un alta con línea base («entró al plan», sin fechas).
 
 ### 5.7 Paso 7 · Seguimiento
 
