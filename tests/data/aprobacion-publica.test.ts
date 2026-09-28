@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll, afterEach } from 'vitest'
-import { adminDb, crearProcesoPrueba, cronometrar, docSemilla, limpiarProcesos, retenerSolicitud, type DB } from './_captura'
+import { adminDb, crearProcesoPrueba, cronometrar, docSemilla, limpiarProcesos, retener, retenerSolicitud, type DB } from './_captura'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 import { DURACION_ACCESO_MS, firmarAcceso } from '@/lib/aprobar/firma'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
@@ -66,6 +66,21 @@ function registrarEn(db: DB, solicitud: string): DB {
       if (prop !== 'rpc') return v.bind(o)
       return (fn: unknown, args: unknown, ...resto: unknown[]) => Reflect.apply(v, o,
         [fn, fn === 'aprobacion_registrar' && args !== null && typeof args === 'object' ? { ...args, p_solicitud: solicitud } : args, ...resto])
+    },
+  })
+}
+/** El cliente real, con un `antes` que corre justo antes de la rpc `fn`: reproduce lo que puede pasar
+ *  entre la lectura por token y el registro (que otro retire la solicitud). */
+function rpcCon(db: DB, fn: string, antes: () => Promise<unknown>): DB {
+  return new Proxy(db, {
+    get(o, prop) {
+      const v: unknown = Reflect.get(o, prop)
+      if (typeof v !== 'function') return v
+      if (prop !== 'rpc') return v.bind(o)
+      return async (nombre: unknown, ...resto: unknown[]) => {
+        if (nombre === fn) await antes()
+        return Reflect.apply(v, o, [nombre, ...resto])
+      }
     },
   })
 }
@@ -516,6 +531,89 @@ describe('responderConAcceso', () => {
     const cookie = await galleta(solicitud, 'CBM-01-P3GM')
     expect(await responder(token, cookie, 'aprobado', '😀'.repeat(MAX_COMENTARIO))).toBe('ok')
     expect(abierta(await pagina(token, cookie)).persona.comentario).toBe('😀'.repeat(MAX_COMENTARIO))
+  })
+})
+
+describe('un bloqueo que se agota (55P03) sale como ocupado, no como excepción', () => {
+  it('identificar: con la solicitud retenida por un bloqueo de clave, el intento fallido espera su FK y sale ocupado, reintentable', async () => {
+    const { token, solicitud } = await enviar()
+    const retenida = retenerSolicitud(solicitud, 5)
+    await retenida.listo
+    const { r, ms } = await cronometrar(ident(token, 'MAL-00-0000'))
+    await retenida.fin
+    expect(r).toStrictEqual({ ok: false, error: 'ocupado' })
+    expect(ms).toBeGreaterThanOrEqual(1900)
+    expect(ms).toBeLessThan(4000)
+    // Reintentable: liberado el bloqueo, el mismo intento responde como siempre.
+    expect(await ident(token, 'MAL-00-0000')).toStrictEqual({ ok: false, error: 'codigo' })
+    expect((await ident(token, 'CBM-01-P3GM')).ok).toBe(true)
+  }, 20_000)
+  it('responderConAcceso: con otro registrar a medio correr en otra transacción, sale ocupado y no registra nada', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const carlos = await personaDe(solicitud, 'CBM-04-C8WQ')
+    const retenida = retener(`do $$ begin if kaze.aprobacion_registrar('${solicitud}', '${carlos}', 'aprobado', null, 'enlace', null, null)`
+      + ` <> 'ok' then raise exception 'registrar no respondió ok'; end if; end $$`, 5)
+    await retenida.listo
+    const { r, ms } = await cronometrar(responder(token, cookie, 'aprobado', 'De acuerdo'))
+    await retenida.fin
+    expect(r).toBe('ocupado')
+    expect(ms).toBeGreaterThanOrEqual(1900)
+    expect(ms).toBeLessThan(4000)
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+    // Reintentable: liberado el bloqueo, la misma respuesta entra.
+    expect(await responder(token, cookie, 'aprobado', 'De acuerdo')).toBe('ok')
+  }, 20_000)
+  it('un error que no es 55P03 se sigue lanzando', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    // Un cliente cuyo rpc responde con otro error de Postgres: no se traduce, se lanza.
+    const roto = new Proxy(admin, {
+      get(o, prop) {
+        const v: unknown = Reflect.get(o, prop)
+        if (typeof v !== 'function') return v
+        if (prop !== 'rpc') return v.bind(o)
+        return async () => ({ data: null, error: { code: '42P01', message: 'relation does not exist', details: null, hint: null, name: 'PostgrestError' } })
+      },
+    }) as DB
+    await expect(responderConAcceso(roto, { token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: '' })).rejects.toMatchObject({ code: '42P01' })
+    await expect(identificar(roto, { token, codigo: 'CBM-01-P3GM', ip: '1.1.1.1', secreto: SECRETO })).rejects.toMatchObject({ code: '42P01' })
+  })
+})
+
+describe('carrera retiro ↔ respuesta', () => {
+  it('si retiran la solicitud entre la lectura por token y el registro → enlace (no cerrada: retirada no se distingue de inexistente)', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const retirar = async () => {
+      const { data, error } = await admin.rpc('aprobacion_retirar', { p_solicitud: solicitud })
+      if (error) throw error
+      expect(data).toBe('ok')
+    }
+    const r = await responderConAcceso(rpcCon(admin, 'aprobacion_registrar', retirar), {
+      token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+    })
+    expect(r).toBe('enlace')
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+    // Y la página, igual: el enlace no vale.
+    expect(await pagina(token, cookie)).toStrictEqual({ tipo: 'enlace' })
+  })
+  it('pero si la cierran pidiendo cambios en esa misma ventana → cerrada (ahí sí hay algo que contar)', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const carlos = await personaDe(solicitud, 'CBM-04-C8WQ')
+    const pedirCambios = async () => {
+      const { data, error } = await admin.rpc('aprobacion_registrar', { p_solicitud: solicitud, p_persona: carlos, p_decision: 'cambios',
+        p_comentario: 'Falta un paso' as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })
+      if (error) throw error
+      expect(data).toBe('ok')
+    }
+    let veces = 0
+    const unaVez = async () => { if (veces++ === 0) await pedirCambios() }
+    expect(await responderConAcceso(rpcCon(admin, 'aprobacion_registrar', unaVez), {
+      token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+    })).toBe('cerrada')
+    expect(await pagina(token, cookie)).toStrictEqual({ tipo: 'cerrada', estado: 'cambios' })
   })
 })
 

@@ -59,6 +59,11 @@ const ESTADOS_CERRADOS = ['aprobada', 'cambios', 'retirada'] as const
 const ETAPAS = ['vobo', 'final'] as const
 const DECISIONES = ['pendiente', 'aprobado', 'cambios'] as const
 
+/** 55P03 (lock_not_available): se agotó el `lock_timeout` de 2 s esperando a otra escritura de la misma
+ *  solicitud. No es un fallo del usuario ni un bug: nada cambió y reintentar suele funcionar, así que sale
+ *  como un código más («ocupado») en vez de una excepción, que en Next sería la página de error. */
+const esOcupado = (error: { code?: string } | null): boolean => error?.code === '55P03'
+
 type ObjetoJson = { [clave: string]: Json | undefined }
 function objetoDe(data: Json, fn: string): ObjetoJson {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${fn}: respuesta inesperada`)
@@ -193,8 +198,10 @@ const ERRORES_IDENTIFICAR = ['enlace', 'cerrada', 'intentos', 'codigo', 'invalid
  *    página al recargarse.
  *  - `intentos`: demasiados códigos fallidos en 15 min (10 desde esa IP o 50 en total, por proceso).
  *  - `codigo`: el código no es de esta solicitud, o no tiene forma de código.
+ *  - `ocupado`: se agotó el lock_timeout esperando a otra escritura de la misma solicitud. Es
+ *    REINTENTABLE: no cambió nada y volver a intentarlo suele funcionar.
  *  - `invalido`: la función recibió algo mal formado (un bug del servidor, no algo del usuario). */
-export type ErrorIdentificar = typeof ERRORES_IDENTIFICAR[number]
+export type ErrorIdentificar = typeof ERRORES_IDENTIFICAR[number] | 'ocupado'
 export type ResultadoIdentificar =
   | { ok: true; solicitud: string; persona: string }
   | { ok: false; error: ErrorIdentificar }
@@ -222,6 +229,7 @@ export async function identificar(admin: DB, a: DatosIdentificar): Promise<Resul
   const { data, error } = await admin.rpc('aprobacion_identificar', {
     p_token: a.token, p_codigo_hash: hashCodigo(codigo), p_ip_hash: ipHash,
   })
+  if (esOcupado(error)) return { ok: false, error: 'ocupado' }
   if (error) throw error
   const fn = 'aprobacion_identificar'
   const r = objetoDe(data, fn)
@@ -245,9 +253,11 @@ export async function identificar(admin: DB, a: DatosIdentificar): Promise<Resul
  *    volver a escribir el código).
  *  - `ya_respondio`: la respuesta es definitiva; `etapa`: etapa final con vistos buenos pendientes.
  *  - `comentario`: pidió cambios sin decir cuáles; `comentario_largo`: más de MAX_COMENTARIO caracteres.
+ *  - `ocupado`: se agotó el lock_timeout esperando a otra escritura de la misma solicitud. Es
+ *    REINTENTABLE: no se registró nada y volver a enviar la respuesta suele funcionar.
  *  - `invalido`: decisión desconocida o comentario que no es texto o que Postgres no admite. */
 export type ResultadoRespuesta =
-  | 'ok' | 'enlace' | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'invalido'
+  | 'ok' | 'enlace' | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'ocupado' | 'invalido'
 export type DatosRespuesta = {
   /** Llegan tal cual de la acción (no confiables). */
   token: unknown; decision: unknown; comentario: unknown
@@ -309,6 +319,12 @@ export async function responderConAcceso(admin: DB, a: DatosRespuesta): Promise<
     p_solicitud: sol.id, p_persona: acceso.persona, p_decision: forma.decision,
     p_comentario: (forma.comentario || null) as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never,
   })
+  if (esOcupado(error)) return 'ocupado'
   if (error) throw error
-  return RESPUESTA_DE[codigoDe(data, RESULTADOS_REGISTRAR, 'aprobacion_registrar')]
+  const r = RESPUESTA_DE[codigoDe(data, RESULTADOS_REGISTRAR, 'aprobacion_registrar')]
+  // Si la cerraron entre la lectura por token y el registro, «cerrada» puede ser en realidad un retiro,
+  // que no se distingue de un enlace inexistente: se relee el estado para no delatarlo.
+  if (r !== 'cerrada') return r
+  const ahora = await leerSolicitudPublica(admin, a.token)
+  return !ahora || ahora.estado === 'retirada' ? 'enlace' : 'cerrada'
 }
