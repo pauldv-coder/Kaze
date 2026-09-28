@@ -2030,7 +2030,8 @@ export type { Bloqueo }
 >   contenido: ContenidoPublico, svgDataUrl, remitente, enviadaAt}`; `identificar(admin, { token, codigo,
 >   ip, secreto })` (retirada → `enlace`; cambios/aprobada → `cerrada` sin `estado`); y
 >   `responderConAcceso(admin, { token, cookie, secreto, decision, comentario, ahora? })` → `'ok' | 'enlace'
->   | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'invalido'`.
+>   | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'ocupado'
+>   | 'invalido'`.
 >   `cookie` es el VALOR de la cookie y la verifica la capa (`leerAcceso` atado a la solicitud del token);
 >   `secreto` es `KAZE_APROBAR_SECRETO` tal cual (ausente o corto → las tres lanzan con cualquier entrada).
 > - `leerSolicitudPublica`, `personaPublica`, `contenidoDeSolicitud` y `responder` ya no se exportan.

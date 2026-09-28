@@ -679,8 +679,8 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
   vencimiento, solicitud del token y persona de esa solicitud), nunca de un id que mande el cliente, y
   `identificar` no le devuelve al navegador la solicitud ni la persona. Las server actions públicas son
   endpoints: validan tipos y longitudes de todo lo que reciben, y los caracteres que Postgres no admite.
-- **Una solicitud retirada se ve como un enlace que no existe** (mismo mensaje y mismo error), tanto en la
-  página como al identificarse.
+- **Una solicitud retirada se ve como un enlace que no existe** (mismo mensaje y mismo error): en la
+  página, al identificarse y al responder (también si la retiran entre la lectura por token y el registro).
 - **Intentos:** `aprobacion_identificar` evalúa el intento y, si falla, lo registra en la misma
   transacción. Los límites se cuentan **por proceso**: todas las solicitudes del proceso del token (las
   abiertas del As-Is y del To-Be comparten personas y códigos, así que repartir los intentos entre ellas
