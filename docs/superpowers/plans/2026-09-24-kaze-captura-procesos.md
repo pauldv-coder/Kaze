@@ -59,9 +59,9 @@ solicitud; y `aprobacion_registrar` revalida estado, etapa y `pendiente` bajo bl
   `reference/captura/ejemplos/` normaliza `\r\n` → `\n`** antes de comparar.
 - Stack local antes de cualquier test de integración: Docker Desktop encendido y `npx supabase status`
   (si no corre, `npx supabase start`; puertos 553xx; no tocar `*_loro`).
-- Commits frecuentes estilo conventional, terminados con
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. **Push y `db push` solo con el usuario**
-  (Tarea 8.4).
+- Commits frecuentes estilo conventional, terminados con la línea `Co-Authored-By:` **del modelo que los
+  escribe** (la dice el recordatorio de cada sesión; los primeros los firmó `Claude Opus 5.5`, los de
+  2026-09-28 en adelante, `Claude Opus 5`). **Push y `db push` solo con el usuario** (Tarea 8.4).
 - Al cerrar cada fase, actualizar `docs/superpowers/START-HERE.md` (tabla de estado de este plan).
 
 ## 2. Mapa de archivos
