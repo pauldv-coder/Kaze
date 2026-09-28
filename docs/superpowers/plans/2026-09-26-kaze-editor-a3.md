@@ -77,8 +77,8 @@ plan (ya volcadas en el spec):
   quedó literal, reescribirlo con un script de Node (`String.fromCharCode(92) + 'u00a0'`).
 - Credenciales: los tests usan la demo local `carmen@cota.test` / `ajeno@cota.test` con
   `cota-demo-2026` (AGENTS.md). **Nunca** contra producción; el agente no escribe contraseñas reales.
-- Commits frecuentes estilo conventional, terminados con
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commits frecuentes estilo conventional, terminados con la línea `Co-Authored-By` del modelo que hace
+  el commit (la que indique su sistema; los mensajes de ejemplo de este plan traen la del coordinador).
 - Al cerrar cada fase, actualizar la tabla de estado de §3 de este plan y la sección «Editor A3» de
   `docs/superpowers/START-HERE.md`.
 
@@ -1515,34 +1515,41 @@ Cada tarea: test que falla → implementación → test en verde → commit.
 
 ```ts
 import { describe, it, expect } from 'vitest'
-import { PASOS, avanceDe, esPasoContenido, estadosDesdeFilas, parsearPaso, primerPasoPendiente } from '@/lib/a3/pasos'
+import { PASOS, esEstadoPaso, esNumeroPaso, esPasoContenido, estadosDesdeFilas, parsearPaso, primerPasoPendiente } from '@/lib/a3/pasos'
 
 const done = (...ns: number[]) => ns.map(paso => ({ paso, estado: 'done' }))
 
 describe('pasos', () => {
-  it('siete pasos en orden, con las etiquetas del prototipo', () => {
+  it('siete pasos en orden, con las etiquetas del prototipo y las claves de a3_content', () => {
     expect(PASOS.map(p => p.etiqueta)).toEqual(
       ['Contexto', 'Condición actual', 'Meta', 'Análisis', 'Contramedidas', 'Plan', 'Seguimiento'])
+    // Las claves son contrato de persistencia (a3_guardar_paso y la semilla); n protege PASOS[paso - 1].
+    expect(PASOS.map(p => [p.n, p.clave])).toEqual([
+      [1, 'contexto'], [2, 'actual'], [3, 'meta'], [4, 'analisis'], [5, 'contramedidas'], [6, 'plan'], [7, 'seguimiento'],
+    ])
   })
   it('parsearPaso acepta solo 1–7 exactos', () => {
-    expect(parsearPaso('4')).toBe(4)
+    for (const s of ['1', '4', '7']) expect(parsearPaso(s)).toBe(Number(s))
     for (const s of ['0', '8', '04', '4a', '', ' 4', '1.0']) expect(parsearPaso(s)).toBeNull()
+  })
+  it('guardas de número de paso y de estado', () => {
+    expect([1, 7, 0, 8, 2.5, '3', null].map(esNumeroPaso)).toEqual([true, true, false, false, false, false, false])
+    expect(['todo', 'wip', 'done', 'raro', null].map(esEstadoPaso)).toEqual([true, true, true, false, false])
   })
   it('fila ausente = todo; se ignoran filas inválidas', () => {
     expect(estadosDesdeFilas([
       { paso: 2, estado: 'done' }, { paso: 5, estado: 'wip' }, { paso: 9, estado: 'done' }, { paso: 3, estado: 'raro' },
+      { paso: 0, estado: 'done' }, { paso: 2.5, estado: 'done' },
     ])).toEqual({ 1: 'todo', 2: 'done', 3: 'todo', 4: 'todo', 5: 'wip', 6: 'todo', 7: 'todo' })
   })
-  it('primer paso pendiente; con los 7 completos, el 1', () => {
+  it('primer paso pendiente (un wip también lo es); con los 7 completos, el 1', () => {
     expect(primerPasoPendiente(estadosDesdeFilas(done(1, 2, 3, 4)))).toBe(5)
+    expect(primerPasoPendiente(estadosDesdeFilas([...done(1, 2, 3, 5), { paso: 4, estado: 'wip' }]))).toBe(4)
     expect(primerPasoPendiente(estadosDesdeFilas([]))).toBe(1)
     expect(primerPasoPendiente(estadosDesdeFilas(done(1, 2, 3, 4, 5, 6, 7)))).toBe(1)
   })
-  it('avanceDe cuenta los done', () => {
-    expect(avanceDe(estadosDesdeFilas([...done(1, 5), { paso: 2, estado: 'wip' }]))).toBe(2)
-  })
   it('esPasoContenido: solo 1–5', () => {
-    expect([1, 2, 3, 4, 5, 6, 7, 0, 2.5].map(esPasoContenido)).toEqual([true, true, true, true, true, false, false, false, false])
+    expect([1, 2, 3, 4, 5, 6, 7, 0, 2.5, '1'].map(esPasoContenido)).toEqual([true, true, true, true, true, false, false, false, false, false])
   })
 })
 ```
@@ -1569,12 +1576,17 @@ export type PasoContenido = 1 | 2 | 3 | 4 | 5
 export type EstadoPaso = 'todo' | 'wip' | 'done'
 export type EstadosPasos = Record<NumeroPaso, EstadoPaso>
 
+/** Guarda de entrada no confiable (URL, server actions, filas de la base): entero 1–7. */
+export function esNumeroPaso(v: unknown): v is NumeroPaso {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 7
+}
+
 export function parsearPaso(s: string): NumeroPaso | null {
   return /^[1-7]$/.test(s) ? (Number(s) as NumeroPaso) : null
 }
 
-export function esPasoContenido(n: number): n is PasoContenido {
-  return Number.isInteger(n) && n >= 1 && n <= 5
+export function esPasoContenido(n: unknown): n is PasoContenido {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 5
 }
 
 export function esEstadoPaso(v: unknown): v is EstadoPaso {
@@ -1584,11 +1596,7 @@ export function esEstadoPaso(v: unknown): v is EstadoPaso {
 /** Fila ausente = `todo` (spec §3.3). */
 export function estadosDesdeFilas(filas: readonly { paso: number; estado: string }[]): EstadosPasos {
   const e: EstadosPasos = { 1: 'todo', 2: 'todo', 3: 'todo', 4: 'todo', 5: 'todo', 6: 'todo', 7: 'todo' }
-  for (const f of filas) {
-    if (Number.isInteger(f.paso) && f.paso >= 1 && f.paso <= 7 && esEstadoPaso(f.estado)) {
-      e[f.paso as NumeroPaso] = f.estado
-    }
-  }
+  for (const f of filas) if (esNumeroPaso(f.paso) && esEstadoPaso(f.estado)) e[f.paso] = f.estado
   return e
 }
 
@@ -1597,11 +1605,9 @@ export function primerPasoPendiente(e: EstadosPasos): NumeroPaso {
   for (const p of PASOS) if (e[p.n] !== 'done') return p.n
   return 1
 }
-
-export function avanceDe(e: EstadosPasos): number {
-  return PASOS.filter(p => e[p.n] === 'done').length
-}
 ```
+
+(El avance de la barra de `/proyectos` lo calcula el SQL, `a3_marcar_paso`; aquí no se duplica.)
 
 - [ ] **Step 4:** Run `npx vitest run tests/a3/pasos.test.ts` → PASS.
 - [ ] **Step 5: Commit**
@@ -4653,7 +4659,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { diaDelNegocio } from '@/lib/data/metrics'
-import { esPasoContenido, type EstadoPaso, type NumeroPaso, type PasoContenido } from '@/lib/a3/pasos'
+import { esNumeroPaso, esPasoContenido, type EstadoPaso, type NumeroPaso, type PasoContenido } from '@/lib/a3/pasos'
 import type { ResultadoEnvio } from '@/lib/a3/cola-guardado'
 import type { ContenidoPorPaso } from '@/lib/a3/tipos'
 import { esUuid } from '@/lib/a3/texto'
@@ -4683,7 +4689,7 @@ function exigirIds(...ids: unknown[]) {
 }
 
 function exigirPaso(paso: unknown): asserts paso is NumeroPaso {
-  if (typeof paso !== 'number' || !Number.isInteger(paso) || paso < 1 || paso > 7) throw new Error('Paso inválido.')
+  if (!esNumeroPaso(paso)) throw new Error('Paso inválido.')
 }
 
 /** Escritura de fila hecha desde `paso`: si sale bien, el paso pasa a wip (§4.4). */
