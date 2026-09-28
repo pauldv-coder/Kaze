@@ -2195,14 +2195,32 @@ export async function eliminarProcesoAction(id: string) {
   «Captura de procesos» con el botón «Nuevo proceso» y `<ProcesosTabla>`. Columnas y copy del
   prototipo `app.jsx:226-284`: código, nombre (enlace a `/procesos/[id]`), cliente, A3, versión y estado
   (`EtiquetaVersion` + `EstadoProceso` llegan en F4: aquí texto plano «As-Is v1 · Borrador»), actualizado
-  (`relativo` de `modelo.ts`). Estado vacío con el texto del prototipo.
+  (`relativo` de `modelo.ts`) y **una última columna de acciones** (su `<th>` solo para lectores de
+  pantalla, como en el prototipo). Estado vacío con el texto del prototipo, **menos** la segunda mitad
+  («o carga el ejemplo de conciliación bancaria»): el cargador de ejemplo era del `localStorage` del
+  prototipo y aquí no existe.
+  **Ojo, esta lista NO es la del prototipo columna por columna** y no hay que re-litigarlo: «Dueño» y
+  «Actividades» exigirían bajar los documentos enteros (prohibido, §12) y no están en `ProcesoListaRow`;
+  la `SummaryStrip` del prototipo, igual (dos de sus celdas recorren cada documento). Manda esta lista.
+- [ ] **Step 4b: «Eliminar»** en esa columna de acciones, **solo si `!tieneSolicitudes`** (con alguna
+  solicitud el proceso es evidencia de una aprobación y `proceso_id` es `on delete restrict`: la fila
+  simplemente no ofrece el enlace). Pide confirmación antes de llamar a `eliminarProcesoAction` —copy del
+  prototipo (`app.jsx:260`), adaptado porque ya no es «de este navegador»: «¿Eliminar «<nombre>»? No se
+  puede deshacer.»— y no navega a ningún lado: la acción ya hace `revalidatePath` + `redirect('/procesos')`.
+  Sin esto, `eliminarProcesoAction` queda sin quien la llame y `tieneSolicitudes` sin para qué.
 - [ ] **Step 5:** `nuevo-proceso.tsx` ('use client'): diálogo (`<dialog>` o `role="dialog"` con foco
   atrapado y Esc) con «Nombre del proceso», «Cliente» (obligatorio), «Proyecto A3 (opcional)» (solo los
   del cliente elegido; se vacía al cambiar de cliente) y «Crear proceso» deshabilitado hasta tener nombre
   y cliente. Llama a `crearProcesoAction`.
 - [ ] **Step 6:** `npm run e2e -- lista` → PASS en escritorio y móvil. Captura de pantalla a 400 px sin
   desborde (`expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)`
-  al final de A1).
+  al final de A1). Dos trampas del archivo, ya resueltas, que no hay que reintroducir:
+  - **el nombre del proceso de A2 lleva un sufijo único** (`Date.now()`): el archivo corre en los DOS
+    proyectos y cada corrida deja su fila, así que con un nombre fijo el `getByRole('row', …)` encuentra
+    varias y el modo estricto de Playwright falla;
+  - **el ítem activo de la sidebar solo se comprueba en escritorio**: por debajo de 768 px el `<nav>` va
+    `hidden`, y con `display:none` no está en el árbol de accesibilidad.
+  A3 (eliminar) también corre en los dos proyectos: crea su propio proceso y lo borra.
 - [ ] **Step 7: Commit** `feat(procesos): lista y nuevo proceso` · START-HERE: F3 ✅.
 
 ---
