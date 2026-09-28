@@ -38,6 +38,9 @@ export type IdGenerica = Extract<EntradaCatalogo, { kind: 'generic' }>['id']
 
 const POR_ID = new Map<string, EntradaCatalogo>(CATALOGO.map(c => [c.id, c]))
 
+/** Con un id ya probado (`esIdHerramienta`) devuelve la entrada, sin `undefined` ni `!` en quien llama. */
+export function itemCatalogo(id: IdHerramienta): EntradaCatalogo
+export function itemCatalogo(id: string): EntradaCatalogo | undefined
 export function itemCatalogo(id: string): EntradaCatalogo | undefined {
   return POR_ID.get(id)
 }
@@ -48,7 +51,9 @@ export function esIdGenerica(v: unknown): v is IdGenerica {
   return esIdHerramienta(v) && POR_ID.get(v)!.kind === 'generic'
 }
 
-/** Iconos de los datos generales del paso 1 (proto:1410). */
+/** Iconos de los datos generales del paso 1 (proto:1410). Ojo: ⏱️, 🗂️ y ⚠️ llevan un selector de
+ *  variación (U+FE0F) invisible; `esIcono` compara los codepoints exactos, así que el glifo «pelado»
+ *  escrito a mano en una semilla o fixture NO es el mismo icono y el normalizador lo descarta. */
 export const ICONOS = ['🏢', '👥', '🔁', '🏦', '🧾', '⏱️', '📉', '💸', '📊', '🗂️', '✅', '⚠️'] as const
 export type Icono = (typeof ICONOS)[number]
 export function esIcono(v: unknown): v is Icono {
