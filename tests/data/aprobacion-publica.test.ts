@@ -193,6 +193,24 @@ describe('paginaAprobar', () => {
     expect(await pagina(token, cookie)).toStrictEqual({ tipo: 'enlace' })
     expect(await pagina(token, undefined)).toStrictEqual({ tipo: 'enlace' })
   })
+  it('retirada e inexistente son indistinguibles también en lo que consultan: mismas tablas, columnas y filtros (salvo el token)', async () => {
+    const { token, solicitud } = await enviar()
+    expect((await admin.rpc('aprobacion_retirar', { p_solicitud: solicitud })).data).toBe('ok')
+    const inexistente = nuevoToken()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    // Con y sin cookie: en los dos casos debe cortarse en el mismo punto.
+    for (const c of [cookie, undefined]) {
+      const espias = await Promise.all([token, inexistente].map(async t => {
+        const e = espiar(admin)
+        expect(await pagina(t, c, undefined, e.cliente)).toStrictEqual({ tipo: 'enlace' })
+        // El token es el único dato distinto: se normaliza para comparar el resto.
+        return { consultas: e.consultas.map(q => ({ ...q, filtros: q.filtros.map(f => f.replace(t, '<token>')) })), rpcs: e.rpcs }
+      }))
+      expect(espias[0]).toEqual(espias[1])
+      expect(espias[0].consultas.map(q => q.tabla)).toEqual(['aprobacion_solicitudes'])
+      expect(espias[0].rpcs).toEqual([])
+    }
+  })
   it('ronda cerrada (cambios o aprobada) → cerrada con su estado, con o sin cookie, y nada más', async () => {
     const a = await enviar()
     const marta = await galleta(a.solicitud, 'CBM-01-P3GM'), carlos = await galleta(a.solicitud, 'CBM-04-C8WQ')
@@ -267,14 +285,24 @@ describe('paginaAprobar', () => {
     expect(await responder(token, await galleta(solicitud, 'CBM-04-C8WQ'), 'aprobado', '')).toBe('ok')
     expect(abierta(await pagina(token, rosa)).persona.etapaAbierta).toBe(true)
   })
-  it('la fotografía y el SVG (las columnas pesadas) se leen solo después de verificar el acceso', async () => {
+  it('sin acceso solo se leen las columnas de la lista permitida: nada de fotografía, SVG, token ni correos (y un select(*) tampoco pasaría)', async () => {
     const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
+    // Lista PERMITIDA por tabla, no prohibida: cualquier columna de más (o un select('*'), que aquí sería
+    // '*'), o una tabla que no esté en el mapa, rompe el test, aunque nadie se acuerde de añadirla a una
+    // lista negra. Una cookie bien firmada de una persona ajena SÍ llega a buscarla (acotada a esta
+    // solicitud): por eso aprobacion_personas está aquí, pero sin correo, código ni hash.
+    const PERMITIDAS: Record<string, string[]> = {
+      aprobacion_solicitudes: ['id', 'estado', 'version', 'numero'],
+      aprobacion_personas: ['nombre', 'cargo', 'etapa', 'decision', 'comentario', 'respondida_at'],
+    }
     for (const [caso, cookie] of await cookiesMalas(a, b)) {
       const e = espiar(admin)
       expect(await pagina(a.token, cookie, undefined, e.cliente), caso).toStrictEqual({ tipo: 'pideCodigo' })
-      expect(e.consultas.length, caso).toBeGreaterThan(0)
-      expect(e.columnas(), caso).not.toContain('fotografia')
-      expect(e.columnas(), caso).not.toContain('diagrama_svg')
+      expect(e.consultas[0]?.tabla, caso).toBe('aprobacion_solicitudes')   // siempre empieza por el token
+      for (const c of e.consultas)
+        expect(c.columnas.filter(x => !(PERMITIDAS[c.tabla] ?? []).includes(x)), `${caso} · ${c.tabla}`).toEqual([])
+      expect(e.columnas().length, caso).toBeGreaterThan(0)
+      expect(e.rpcs, caso).toEqual([])
     }
     const e = espiar(admin)
     abierta(await pagina(a.token, await galleta(a.solicitud, 'CBM-01-P3GM'), undefined, e.cliente))
@@ -418,13 +446,22 @@ describe('identificar', () => {
   })
   it('no espera un bloqueo ajeno sobre la solicitud: con otro respondiendo, el código correcto entra enseguida', async () => {
     const { token, solicitud } = await enviar()
-    const retenida = retenerSolicitud(solicitud, 4)
+    const marta = await personaDe(solicitud, 'CBM-01-P3GM')
+    const retenida = retenerSolicitud(solicitud, 5)
     await retenida.listo
-    const { r, ms } = await cronometrar(ident(token, 'CBM-01-P3GM'))
+    // Control positivo: que el bloqueo estaba tomado de verdad lo prueba un registrar en paralelo, que
+    // sí lo espera y se queda sin tiempo. Sin esto, el test pasaría igual si el bloqueo no existiera.
+    const [ide, reg] = await Promise.all([
+      cronometrar(ident(token, 'CBM-01-P3GM')),
+      cronometrar(adminDb().rpc('aprobacion_registrar', { p_solicitud: solicitud, p_persona: marta, p_decision: 'aprobado',
+        p_comentario: null as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })),
+    ])
     await retenida.fin
-    expect(r).toStrictEqual({ ok: true, solicitud, persona: await personaDe(solicitud, 'CBM-01-P3GM') })
-    expect(ms).toBeLessThan(1000)
-  }, 15_000)
+    expect(ide.r).toStrictEqual({ ok: true, solicitud, persona: marta })
+    expect(ide.ms).toBeLessThan(1000)
+    expect(reg.r.error?.code).toBe('55P03')
+    expect(reg.ms).toBeGreaterThanOrEqual(1900)
+  }, 20_000)
 })
 
 describe('responderConAcceso', () => {
