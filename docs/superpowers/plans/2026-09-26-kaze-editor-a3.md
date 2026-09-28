@@ -723,7 +723,7 @@ Expected: FAIL (función `kaze.a3_guardar_paso` no encontrada).
 -- Todas: plpgsql, security invoker (el RLS de es_miembro() decide, como en todo lo demás) y search_path
 -- fijo. Se llaman con .rpc() desde el cliente de SESIÓN: a propósito distinto de las funciones de
 -- aprobación de Captura, que solo ejecuta service_role. Un autenticado sin fila en kaze.profiles (CMS,
--- HUB) no ve el proyecto y recibe P0002.
+-- HUB) no ve el proyecto: recibe P0002 (KZ001 en plan_cambiar_cierre, que no ve la acción).
 
 -- Pasos 1–5: escribe SOLO la clave de su paso en projects.a3_content, con control optimista por rev.
 create or replace function kaze.a3_guardar_paso(
@@ -1238,7 +1238,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
     try {
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false, anterior: '2026-06-20' })
       expect(await venceDe(a)).toBe('2026-06-30')
       expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
@@ -1250,28 +1250,55 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       await lineaBase(p.id)
       const a = await accion(p.id, null)
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30' })
-      expect(data).toMatchObject({ resultado: 'ok', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: false, anterior: null })
+      expect(await venceDe(a)).toBe('2026-06-30')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
-  it('con línea base y sin motivo: falta_motivo y no cambia nada', async () => {
+  it('la primera fecha de una actividad tampoco, aunque su acción ya tenga cierre', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await lineaBase(p.id)
+      const a = await accion(p.id, '2026-07-01')
+      const { data: act, error } = await admin.from('actividades')
+        .insert({ action_id: a, orden: 1, nombre: 'Sin fecha aún' }).select('id').single()
+      if (error) throw error
+      const { data } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18' })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-18', registrado: false, anterior: null })
+      expect(await finDe(act.id)).toBe('2026-06-18')
+      expect(await venceDe(a)).toBe('2026-07-01')
+      expect(await cambios(a)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, sin motivo o sin quién autorizó (tras el recorte): falta_motivo y no cambia nada', async () => {
     const p = await proyectoDePrueba()
     try {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
-      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: 'Proveedor', p_autorizo: '  ' })
-      expect(data).toEqual({ resultado: 'falta_motivo', fin: '2026-06-20' })
+      const faltan: { p_motivo?: string; p_autorizo?: string }[] = [
+        { p_motivo: 'Proveedor', p_autorizo: '  ' },
+        { p_motivo: '\t \n', p_autorizo: 'R. Andrade' },
+        { p_motivo: 'Proveedor', p_autorizo: '\u00a0' },
+        {},
+      ]
+      for (const f of faltan) {
+        const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', ...f })
+        expect(data).toEqual({ resultado: 'falta_motivo', fin: '2026-06-20' })
+      }
       expect(await venceDe(a)).toBe('2026-06-20')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
-  it('con línea base y motivo: cambia y registra, con el autor', async () => {
+  it('con línea base y motivo: cambia y registra recortado, con el autor', async () => {
     const p = await proyectoDePrueba()
     try {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
-      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: ' Proveedor tarde ', p_autorizo: 'R. Andrade' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: true })
+      const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-30', p_motivo: ' Proveedor tarde \n', p_autorizo: '\tR. Andrade\u00a0' })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-30', registrado: true, anterior: '2026-06-20' })
       const [c] = await cambios(a)
       const { data: yo } = await carmen.auth.getUser()
       expect(c).toMatchObject({
@@ -1289,6 +1316,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       const { data } = await cerrar(carmen, { p_action_id: a })
       expect(data).toEqual({ resultado: 'fecha_requerida', fin: '2026-06-20' })
       expect(await venceDe(a)).toBe('2026-06-20')
+      expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
 
@@ -1301,7 +1329,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
         .insert({ action_id: a, orden: 1, nombre: 'Redactar checklist', fin: '2026-06-16' }).select('id').single()
       if (error) throw error
       const { data } = await cerrar(carmen, { p_action_id: a, p_actividad_id: act.id, p_fin: '2026-06-18', p_motivo: 'Vacaciones', p_autorizo: 'C. Vidal' })
-      expect(data).toMatchObject({ resultado: 'ok', registrado: true })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-18', registrado: true, anterior: '2026-06-16' })
       expect(await finDe(act.id)).toBe('2026-06-18')
       expect(await venceDe(a)).toBe('2026-07-01')
       expect((await cambios(a))[0]).toMatchObject({ actividad_id: act.id, fin_anterior: '2026-06-16' })
@@ -1314,7 +1342,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
       await lineaBase(p.id)
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a, p_fin: '2026-06-20' })
-      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-20', registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: '2026-06-20', registrado: false, anterior: '2026-06-20' })
       expect(await cambios(a)).toEqual([])
     } finally { await p.borrar() }
   })
@@ -1324,7 +1352,7 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
     try {
       const a = await accion(p.id, '2026-06-20')
       const { data } = await cerrar(carmen, { p_action_id: a })
-      expect(data).toEqual({ resultado: 'ok', fin: null, registrado: false })
+      expect(data).toEqual({ resultado: 'ok', fin: null, registrado: false, anterior: '2026-06-20' })
       expect(await venceDe(a)).toBeNull()
     } finally { await p.borrar() }
   })
@@ -1363,12 +1391,17 @@ describe('plan_cambiar_cierre (spec §4.5)', () => {
 Run: `npx vitest run tests/data/a3-cierre.test.ts`
 Expected: FAIL (función no encontrada).
 
-- [ ] **Step 3: Añadir al final de `20260926000002_kaze_editor_a3_funciones.sql`:**
+- [ ] **Step 3: Añadir al final de `20260926000002_kaze_editor_a3_funciones.sql`** (y en su cabecera,
+la última frase pasa a «Un autenticado sin fila en kaze.profiles (CMS, HUB) no ve el proyecto: recibe
+P0002 (KZ001 en plan_cambiar_cierre, que no ve la acción).»):
 
 ```sql
 -- Paso 6: cambia la fecha de cierre de una acción (vence) o de una actividad (fin). Con el paso 6 done
 -- (plan = línea base), cambiar una fecha existente exige motivo y quién autorizó, y queda en
 -- cambios_plan en la misma transacción (§4.5). Poner la primera fecha nunca cuenta como cambio.
+-- Motivo y autorizo, con el mismo recorte que los títulos del paso 5 (§4.3): espacios, tabuladores,
+-- saltos y NBSP. El ok devuelve 'anterior', la fecha leída bajo el bloqueo: con él arma la UI la fila
+-- del Control de cambios, aunque otra persona haya movido la fecha mientras tanto.
 create or replace function kaze.plan_cambiar_cierre(
   p_action_id uuid, p_fin date default null, p_actividad_id uuid default null,
   p_motivo text default null, p_autorizo text default null
@@ -1380,6 +1413,8 @@ declare
   v_anterior date;
   v_base boolean;
   v_registrado boolean := false;
+  v_motivo text := btrim(p_motivo, E' \t\n\r\u00A0');
+  v_autorizo text := btrim(p_autorizo, E' \t\n\r\u00A0');
 begin
   -- for no key update (como el proyecto en a3_guardar_paso): aquí no cambia ninguna clave, y así no se
   -- frenan los insert de actividades, notas o cambios de la acción (su FK toma key share). El retiro
@@ -1400,11 +1435,11 @@ begin
     if p_fin is null then
       return jsonb_build_object('resultado', 'fecha_requerida', 'fin', v_anterior);
     end if;
-    if coalesce(btrim(p_motivo), '') = '' or coalesce(btrim(p_autorizo), '') = '' then
+    if coalesce(v_motivo, '') = '' or coalesce(v_autorizo, '') = '' then
       return jsonb_build_object('resultado', 'falta_motivo', 'fin', v_anterior);
     end if;
     insert into kaze.cambios_plan (action_id, actividad_id, fin_anterior, fin_nuevo, motivo, autorizo, autor_id)
-      values (p_action_id, p_actividad_id, v_anterior, p_fin, btrim(p_motivo), btrim(p_autorizo), auth.uid());
+      values (p_action_id, p_actividad_id, v_anterior, p_fin, v_motivo, v_autorizo, auth.uid());
     v_registrado := true;
   end if;
 
@@ -1414,7 +1449,7 @@ begin
     update kaze.actividades set fin = p_fin where id = p_actividad_id;
   end if;
 
-  return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado);
+  return jsonb_build_object('resultado', 'ok', 'fin', p_fin, 'registrado', v_registrado, 'anterior', v_anterior);
 end $$;
 
 revoke execute on function kaze.plan_cambiar_cierre(uuid, date, uuid, text, text) from public, anon;
@@ -4330,11 +4365,11 @@ describe('cambiarCierre', () => {
     const p = await proyectoDePrueba()
     try {
       const a = await conAccion(p.id)
-      expect(await cambiarCierre(carmen, { actionId: a, fin: '2026-06-22' })).toEqual({ resultado: 'ok', fin: '2026-06-22', registrado: false })
+      expect(await cambiarCierre(carmen, { actionId: a, fin: '2026-06-22' })).toEqual({ resultado: 'ok', fin: '2026-06-22', registrado: false, anterior: null })
       await admin.from('a3_pasos').upsert({ project_id: p.id, paso: 6, estado: 'done' })
       expect(await cambiarCierre(carmen, { actionId: a, fin: '2026-06-29' })).toEqual({ resultado: 'falta_motivo', fin: '2026-06-22' })
       expect(await cambiarCierre(carmen, { actionId: a, fin: '2026-06-29', motivo: 'Proveedor', autorizo: 'R. Andrade' }))
-        .toEqual({ resultado: 'ok', fin: '2026-06-29', registrado: true })
+        .toEqual({ resultado: 'ok', fin: '2026-06-29', registrado: true, anterior: '2026-06-22' })
       await expect(cambiarCierre(carmen, { actionId: a, fin: 'mañana' })).rejects.toThrow('Fecha inválida.')
     } finally { await p.borrar() }
   })
@@ -4347,7 +4382,7 @@ describe('cambiarCierre', () => {
 ```ts
 // Escrituras del paso 6 (spec §4.4–§4.5, §5.6).
 import { selectAllRows } from '@/lib/data/query'
-import { corto, esFecha, esUuid, peso } from '@/lib/a3/texto'
+import { corto, esFecha, esUuid, largo, peso } from '@/lib/a3/texto'
 import { ErrorA3, type DB, type Tablas } from './comun'
 import type { ActividadA3 } from './lectura'
 
@@ -4438,7 +4473,7 @@ export async function moverActividad(db: DB, id: string, dir: -1 | 1): Promise<v
 }
 
 export type ResultadoCierre =
-  | { resultado: 'ok'; fin: string | null; registrado: boolean }
+  | { resultado: 'ok'; fin: string | null; registrado: boolean; anterior: string | null }
   | { resultado: 'falta_motivo' | 'fecha_requerida'; fin: string | null }
 
 export async function cambiarCierre(
@@ -4450,8 +4485,9 @@ export async function cambiarCierre(
     p_action_id: a.actionId,
     p_fin: a.fin ?? undefined,
     p_actividad_id: a.actividadId ?? undefined,
-    p_motivo: a.motivo,
-    p_autorizo: a.autorizo,
+    // Del navegador: acotados y recortados aquí (§4.7); la función recorta además con su conjunto.
+    p_motivo: typeof a.motivo === 'string' ? largo(a.motivo).trim() : undefined,
+    p_autorizo: typeof a.autorizo === 'string' ? corto(a.autorizo).trim() : undefined,
   })
   if (error) throw error
   return data as unknown as ResultadoCierre
@@ -7160,10 +7196,10 @@ export function PasoPlan({ plan, perfiles, hoy }: { plan: PlanA3; perfiles: Perf
     if (r.resultado === 'ok') {
       aplicarFecha(p)
       if (r.registrado) {
-        const anterior = p.actividad ? p.actividad.fin : p.accion.vence
+        // r.anterior: la fecha que había en la base (leída bajo bloqueo), no la copia local.
         setCambios(cs => [{
           id: crypto.randomUUID(), accion: p.accion.titulo, contramedida: p.accion.contramedida,
-          actividad: p.actividad?.nombre ?? null, finAnterior: anterior ?? '', finNuevo: p.nuevo ?? '',
+          actividad: p.actividad?.nombre ?? null, finAnterior: r.anterior ?? '', finNuevo: p.nuevo ?? '',
           motivo: motivo!.trim(), autorizo: autorizo!.trim(), autor: 'Tú', cuando: new Date().toISOString(),
         }, ...cs])
       }

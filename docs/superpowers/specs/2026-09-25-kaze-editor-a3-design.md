@@ -389,8 +389,8 @@ Dentro de `a3_guardar_paso(…, 5, …)`, a partir del contenido que se acaba de
 ### 4.5 Fechas de cierre: `kaze.plan_cambiar_cierre`
 
 ```
-kaze.plan_cambiar_cierre(p_action_id uuid, p_actividad_id uuid, p_fin date,
-                         p_motivo text, p_autorizo text) returns jsonb
+kaze.plan_cambiar_cierre(p_action_id uuid, p_fin date default null, p_actividad_id uuid default null,
+                         p_motivo text default null, p_autorizo text default null) returns jsonb
 ```
 
 Cambia `actions.vence` (si `p_actividad_id` es nulo) o `actividades.fin`. En una transacción:
@@ -404,9 +404,16 @@ Cambia `actions.vence` (si `p_actividad_id` es nulo) o `actividades.fin`. En una
    cuenta como cambio**). Con el paso 6 `done`, **vaciar** una fecha que ya existía devuelve
    `fecha_requerida` sin cambiar nada (la línea base no se borra).
 3. Si el **paso 6 del proyecto está `done`** (el plan completo es la línea base):
-   - sin `p_motivo` o sin `p_autorizo` (vacíos tras `trim`) → devuelve `falta_motivo` sin cambiar nada;
-   - con ambos → actualiza e inserta en `cambios_plan` con `autor_id = auth.uid()`.
+   - sin `p_motivo` o sin `p_autorizo` (vacíos tras recortar espacios, tabuladores, saltos de línea y
+     NBSP, el mismo conjunto que los títulos de §4.3) → devuelve `falta_motivo` sin cambiar nada;
+   - con ambos → actualiza e inserta en `cambios_plan` (recortados) con `autor_id = auth.uid()`.
+     Llamada con `service_role` (sin `auth.uid()`): el registro queda sin autor; la app no la llama así.
 4. Si el paso 6 no está `done` → actualiza sin registro.
+
+Resultados: `{ resultado: 'ok', fin, registrado, anterior }` (`anterior`: la fecha leída bajo el
+bloqueo, con la que el editor arma la fila del Control de cambios), `{ resultado: 'falta_motivo', fin }`
+o `{ resultado: 'fecha_requerida', fin }` (`fin`: la fecha que sigue vigente). La capa de datos
+acota y recorta motivo y autorizo antes de llamar (§4.7).
 
 El editor pide motivo y quién autorizó en un diálogo **solo** cuando el paso 6 está completo y la fecha
 anterior no es nula, como el modal del prototipo («Descartar cambio» / «Registrar cambio»). Todo cambio
@@ -449,6 +456,10 @@ podría desincronizarla, y se acepta por §4.8 (mismo nivel de confianza que sob
   proyecto y recibe error.
 - No se bloquea la escritura directa de `a3_content`/`a3_pasos` por la Data API: es el mismo nivel de
   confianza que los miembros ya tienen sobre `projects`.
+- Tampoco la de `actions.vence` / `actividades.fin`: el control de cambios de §4.5 es **de
+  aplicación** (el editor siempre pasa por la función; `for no key update` con `security invoker`
+  necesita el privilegio `UPDATE` del miembro). Un PATCH directo cambiaría la fecha sin registro:
+  mismo nivel de confianza, decisión explícita.
 
 ### 4.9 Lecturas
 
