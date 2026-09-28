@@ -2155,7 +2155,11 @@ test('A2 · nuevo proceso con cliente obligatorio y A3 filtrado', async ({ page 
   await dialogo.getByLabel('Nombre del proceso').fill('E2E · Radicación de facturas')
   await expect(dialogo.getByRole('button', { name: 'Crear proceso' })).toBeDisabled()
   await dialogo.getByLabel('Cliente').selectOption({ label: 'Despacho Andrade & Vega' })
-  await expect(dialogo.getByLabel('Proyecto A3 (opcional)').locator('option')).toContainText(['A3-014'])
+  const opciones = dialogo.getByLabel('Proyecto A3 (opcional)').locator('option')
+  // No basta con que A3-014 esté: `toContainText` casa por subsecuencia y pasaría igual SIN filtrar.
+  // El seed trae 8 proyectos, 2 de Despacho Andrade & Vega → «Sin proyecto A3» + esos 2.
+  await expect(opciones).toContainText(['A3-014'])
+  await expect(opciones).toHaveCount(3)
   await dialogo.getByRole('button', { name: 'Crear proceso' }).click()
   await expect(page).toHaveURL(/\/procesos\/[0-9a-f-]{36}/)
   await page.goto('/procesos')
@@ -2191,7 +2195,7 @@ export async function eliminarProcesoAction(id: string) {
 ```
   (Las acciones del editor de F4–F7 se agregan a este mismo archivo.)
 - [ ] **Step 4: Página** — `page.tsx` (server component, patrón de `app/(app)/proyectos/page.tsx`): lee
-  `listarProcesos`, `getClients` y los proyectos (`code, titulo, client_id`) y pinta la cabecera
+  `listarProcesos`, `getClients` y los proyectos y pinta la cabecera
   «Captura de procesos» con el botón «Nuevo proceso» y `<ProcesosTabla>`. Columnas y copy del
   prototipo `app.jsx:226-284`: código, nombre (enlace a `/procesos/[id]`), cliente, A3, versión y estado
   (`EtiquetaVersion` + `EstadoProceso` llegan en F4: aquí texto plano «As-Is v1 · Borrador»), actualizado
@@ -2199,6 +2203,12 @@ export async function eliminarProcesoAction(id: string) {
   pantalla, como en el prototipo). Estado vacío con el texto del prototipo, **menos** la segunda mitad
   («o carga el ejemplo de conciliación bancaria»): el cargador de ejemplo era del `localStorage` del
   prototipo y aquí no existe.
+  **Los A3 del desplegable salen de una query propia**, `proyectosParaVincular(db)` en
+  `lib/data/procesos.ts`: `id, code, titulo, client_id` de `projects`, por `selectAllRows(…, { count:
+  'exact' })` y con `.order('code').order('id')`. **No** vale `getProjects` de `lib/data/projects.ts`:
+  no lleva guardia de truncamiento (regla de la línea 50) ni desempate, así que pasados los 1000
+  proyectos PostgREST truncaría en silencio y el desplegable perdería opciones sin avisar. Su test va
+  con los de `tests/data/procesos.test.ts`.
   **Ojo, esta lista NO es la del prototipo columna por columna** y no hay que re-litigarlo: «Dueño» y
   «Actividades» exigirían bajar los documentos enteros (prohibido, §12) y no están en `ProcesoListaRow`;
   la `SummaryStrip` del prototipo, igual (dos de sus celdas recorren cada documento). Manda esta lista.
