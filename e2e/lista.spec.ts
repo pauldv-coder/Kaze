@@ -28,7 +28,12 @@ test('A2 · nuevo proceso con cliente obligatorio y A3 filtrado', async ({ page 
   await dialogo.getByLabel('Nombre del proceso').fill(nombre)
   await expect(dialogo.getByRole('button', { name: 'Crear proceso' })).toBeDisabled()
   await dialogo.getByLabel('Cliente').selectOption({ label: 'Despacho Andrade & Vega' })
-  await expect(dialogo.getByLabel('Proyecto A3 (opcional)').locator('option')).toContainText(['A3-014'])
+  const opciones = dialogo.getByLabel('Proyecto A3 (opcional)').locator('option')
+  // No basta con que A3-014 esté: `toContainText` casa por SUBSECUENCIA y pasaría igual SIN filtrar.
+  // El seed trae 8 proyectos, 2 de Despacho Andrade & Vega → «Sin proyecto A3» + esos 2.
+  // Los 2 los fija tests/data/procesos.test.ts, para que un cambio del seed falle allí con su porqué.
+  await expect(opciones).toContainText(['A3-014'])
+  await expect(opciones).toHaveCount(3)
   await dialogo.getByRole('button', { name: 'Crear proceso' }).click()
   // El editor llega en F4: por ahora la URL del proceso existe aunque la ruta aún no.
   await expect(page).toHaveURL(/\/procesos\/[0-9a-f-]{36}/)

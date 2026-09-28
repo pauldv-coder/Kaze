@@ -98,6 +98,29 @@ describe('crear y listar', () => {
   })
 })
 
+describe('proyectosParaVincular', () => {
+  it('trae TODOS los proyectos, ordenados por código y con su cliente', async () => {
+    const proyectos = await P.proyectosParaVincular(db)
+    // Sin truncar: la query va por selectAllRows con { count: 'exact' }, así que el techo de
+    // max_rows dejaría de ser una mentira silenciosa y sería una excepción. Aquí se comprueba
+    // además contra el total real, que es lo que el desplegable necesita para no perder opciones.
+    const { count } = await db.from('projects').select('id', { count: 'exact', head: true })
+    expect(proyectos).toHaveLength(count!)
+    expect(proyectos.map(p => p.code)).toEqual([...proyectos.map(p => p.code)].sort())
+    expect(proyectos.find(p => p.code === 'A3-014')).toMatchObject({
+      titulo: 'Reducir reprocesos en conciliaciones', clientId: await clienteAndrade(db),
+    })
+  })
+  it('los A3 de Andrade son 2: es lo que el diálogo ofrece al elegirlo', async () => {
+    // El filtrado por cliente vive en nuevo-proceso.tsx, pero el número sale de aquí. Si el seed
+    // cambia, que falle este test (con su porqué) y no el `toHaveCount(3)` de A2 en e2e/lista.spec.ts
+    // —«Sin proyecto A3» + estos 2—, donde el fallo no diría nada.
+    const andrade = await clienteAndrade(db)
+    const suyos = (await P.proyectosParaVincular(db)).filter(p => p.clientId === andrade)
+    expect(suyos.map(p => p.code)).toEqual(['A3-009', 'A3-014'])
+  })
+})
+
 describe('vista procesos_lista', () => {
   it('respeta la RLS de quien consulta: un no miembro ve 0 filas, anon no entra y nadie escribe por ella', async () => {
     const p = await crearProcesoPrueba()

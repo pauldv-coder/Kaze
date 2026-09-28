@@ -46,6 +46,23 @@ export async function listarProcesos(db: DB): Promise<ProcesoListaRow[]> {
     estadoAsis: f.estado_asis, estadoTobe: f.estado_tobe, tieneSolicitudes: f.tiene_solicitudes, updatedAt: f.updated_at }))
 }
 
+/** `clientId` es nullable porque `projects.client_id` lo es. Un A3 sin cliente no lo ofrece el
+ *  diálogo (filtra por igualdad contra el cliente elegido) ni lo aceptaría `crearProceso`, así que
+ *  no hace falta descartarlo aquí: se queda y el filtro hace su trabajo. */
+export type ProyectoVinculable = { id: string; code: string; titulo: string; clientId: string | null }
+
+/** Los A3 que ofrece el desplegable de «Nuevo proceso» (§5.5). Query propia y NO `getProjects` de
+ *  lib/data/projects.ts: aquella no pasa por selectAllRows ni desempata, así que pasados los 1000
+ *  proyectos PostgREST truncaría en silencio (§12) y el desplegable perdería opciones sin avisar —y
+ *  como se ordena ascendente, perdería los códigos MÁS ALTOS. `getProjects` no se toca porque la
+ *  comparte /proyectos. */
+export async function proyectosParaVincular(db: DB): Promise<ProyectoVinculable[]> {
+  const filas = await selectAllRows('projects', db.from('projects')
+    .select('id, code, titulo, client_id', { count: 'exact' })
+    .order('code').order('id'))
+  return filas.map(f => ({ id: f.id, code: f.code, titulo: f.titulo, clientId: f.client_id }))
+}
+
 export type ProcesoCargado = { id: string; clientId: string; projectId: string | null; prefijo: string; rev: number
   documento: ProcesoDoc; numeros: { asis: number; tobe: number | null }; estados: { asis: EstadoVersion; tobe: EstadoVersion | null }
   haySolicitudes: boolean; updatedAt: string }

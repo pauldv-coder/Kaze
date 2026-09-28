@@ -1,14 +1,16 @@
 'use client'
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { crearProcesoAction } from './actions'
+// Solo el tipo: `import type` se borra al compilar, así que el bundle de cliente no arrastra
+// lib/data/procesos (ni su cliente de Supabase).
+import type { ProyectoVinculable } from '@/lib/data/procesos'
 
-export type ClienteOpcion = { id: string; nombre: string }
-export type ProyectoOpcion = { id: string; clientId: string; code: string; titulo: string }
+type ClienteOpcion = { id: string; nombre: string }
 
 const CAMPO = 'w-full rounded-md border border-borde bg-white px-3 py-2 text-sm'
 const ETIQUETA = 'mb-1 block text-[11.5px] font-semibold uppercase tracking-wider text-apagado'
 
-export function NuevoProceso({ clientes, proyectos }: { clientes: ClienteOpcion[]; proyectos: ProyectoOpcion[] }) {
+export function NuevoProceso({ clientes, proyectos }: { clientes: ClienteOpcion[]; proyectos: ProyectoVinculable[] }) {
   const [abierto, setAbierto] = useState(false)
   const [nombre, setNombre] = useState('')
   const [clientId, setClientId] = useState('')
