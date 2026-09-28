@@ -1638,6 +1638,10 @@ describe('catálogo (proto:1383-1407)', () => {
   it('ids únicos y categorías del orden del prototipo', () => {
     expect(new Set(CATALOGO.map(c => c.id)).size).toBe(23)
     for (const c of CATALOGO) expect(CAT_ORDER).toContain(c.cat)
+    // El selector del paso 4 agrupa por CAT_ORDER y respeta el orden del array (§6).
+    expect(CAT_ORDER).toEqual(['Causa raíz', 'Lean / flujo', 'Estadística', 'Calidad'])
+    expect(CATALOGO.filter(c => c.cat === 'Estadística').map(c => c.id)).toEqual(['anova', 'doe', 'hipotesis', 'regresion'])
+    expect(CATALOGO.filter(c => c.cat === 'Calidad').map(c => c.id)).toEqual(['fmea', 'jidoka', 'pokayoke', 'tpm'])
   })
   it('búsqueda y guardas', () => {
     expect(itemCatalogo('vsm')?.nombre).toBe('Value Stream Mapping')
@@ -1700,6 +1704,9 @@ export type IdGenerica = Extract<EntradaCatalogo, { kind: 'generic' }>['id']
 
 const POR_ID = new Map<string, EntradaCatalogo>(CATALOGO.map(c => [c.id, c]))
 
+/** Con un id ya probado (`esIdHerramienta`) devuelve la entrada, sin `undefined` ni `!` en quien llama. */
+export function itemCatalogo(id: IdHerramienta): EntradaCatalogo
+export function itemCatalogo(id: string): EntradaCatalogo | undefined
 export function itemCatalogo(id: string): EntradaCatalogo | undefined {
   return POR_ID.get(id)
 }
@@ -1710,7 +1717,9 @@ export function esIdGenerica(v: unknown): v is IdGenerica {
   return esIdHerramienta(v) && POR_ID.get(v)!.kind === 'generic'
 }
 
-/** Iconos de los datos generales del paso 1 (proto:1410). */
+/** Iconos de los datos generales del paso 1 (proto:1410). Ojo: ⏱️, 🗂️ y ⚠️ llevan un selector de
+ *  variación (U+FE0F) invisible; `esIcono` compara los codepoints exactos, así que el glifo «pelado»
+ *  escrito a mano en una semilla o fixture NO es el mismo icono y el normalizador lo descarta. */
 export const ICONOS = ['🏢', '👥', '🔁', '🏦', '🧾', '⏱️', '📉', '💸', '📊', '🗂️', '✅', '⚠️'] as const
 export type Icono = (typeof ICONOS)[number]
 export function esIcono(v: unknown): v is Icono {
@@ -2081,7 +2090,7 @@ describe('normalizarAnalisis', () => {
 
 ```ts
 // Normalizador del paso 4 (spec §4.7 y §6). Se aplica en el servidor antes de guardar y al leer.
-import { CATEGORIAS_6M, esIdHerramienta, itemCatalogo, type IdGenerica, type IdHerramienta } from './catalogo'
+import { CATEGORIAS_6M, esIdGenerica, esIdHerramienta, itemCatalogo, type IdHerramienta } from './catalogo'
 import type {
   Analisis, DatosGenerica, DatosIshikawa, DatosPareto, DatosPorques, DatosVsm, EstadoVsm, EtapaVsm, Herramienta,
 } from './tipos'
@@ -2164,13 +2173,15 @@ function generica(raw: unknown): DatosGenerica {
 
 export function normalizarHerramienta(raw: unknown, clave: string): Herramienta | null {
   const o = objeto(raw)
+  // La rama genérica primero: con la guarda, el toolId entra en el tipo sin cast (son 19 de las 23).
+  if (esIdGenerica(o.toolId)) return { clave, toolId: o.toolId, datos: generica(o.datos) }
   if (!esIdHerramienta(o.toolId)) return null
-  switch (itemCatalogo(o.toolId)!.kind) {
+  switch (itemCatalogo(o.toolId).kind) {
     case 'whys': return { clave, toolId: 'cincoporques', datos: porques(o.datos) }
     case 'ishikawa': return { clave, toolId: 'ishikawa', datos: ishikawa(o.datos) }
     case 'pareto': return { clave, toolId: 'pareto', datos: pareto(o.datos) }
     case 'vsm': return { clave, toolId: 'vsm', datos: vsm(o.datos) }
-    case 'generic': return { clave, toolId: o.toolId as IdGenerica, datos: generica(o.datos) }
+    default: return null // 'generic' ya salió arriba
   }
 }
 
@@ -2194,7 +2205,7 @@ export function normalizarAnalisis(raw: unknown): Analisis {
 
 /** Herramienta recién añadida, con los valores iniciales del prototipo (defaultArtData, proto:1663). */
 export function herramientaNueva(toolId: IdHerramienta, clave: string): Herramienta {
-  const kind = itemCatalogo(toolId)!.kind
+  const kind = itemCatalogo(toolId).kind
   const datos =
     kind === 'whys' ? { porques: ['', '', ''] }
     : kind === 'pareto' ? { filas: [{}, {}, {}] }
@@ -6185,7 +6196,7 @@ export function PasoAnalisis({ contenido, rev }: { contenido: Analisis; rev: num
       )}
 
       {hs.map((h, i) => {
-        const c = itemCatalogo(h.toolId)!
+        const c = itemCatalogo(h.toolId)
         return (
           <Tarjeta key={h.clave}
             titulo={`${c.cat} · ${c.nombre}`}
