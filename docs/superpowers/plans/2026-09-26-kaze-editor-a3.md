@@ -1820,7 +1820,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ```ts
 import { describe, it, expect } from 'vitest'
-import { corto, decimal, esFecha, esUuid, fechaONull, formatoDecimal, largo, lista, objeto, peso } from '@/lib/a3/texto'
+import { booleano, corto, decimal, esFecha, esUuid, fechaONull, formatoDecimal, largo, lista, objeto, peso } from '@/lib/a3/texto'
 import { actualizar, agregar, mover, quitar, reemplazar } from '@/lib/a3/listas'
 
 describe('texto', () => {
@@ -1836,13 +1836,16 @@ describe('texto', () => {
     expect(corto(e.repeat(150))).toBe(e.repeat(150))
     expect(corto('x\ud83d')).toBe('x\ufffd')
   })
-  it('decimal: coma o punto', () => {
+  it('decimal: coma o punto, y el punto de miles es-CO', () => {
     expect(decimal('6,5')).toBe(6.5)
     expect(decimal('6.5')).toBe(6.5)
     expect(decimal('1.234,5')).toBe(1234.5)
+    expect(decimal('12.500')).toBe(12500) // es-CO: doce mil quinientos
+    expect(decimal('1.234.567')).toBe(1234567)
+    expect(decimal('1 234,5')).toBe(1234.5) // pegado desde Excel, con espacio fino
     expect(decimal(' 12 ')).toBe(12)
     expect(decimal(3)).toBe(3)
-    for (const v of ['', 'abc', Infinity, null, {}]) expect(decimal(v)).toBeNull()
+    for (const v of ['', 'abc', '1e999', Infinity, null, {}]) expect(decimal(v)).toBeNull()
   })
   it('formatoDecimal: coma decimal, sin miles', () => {
     expect(formatoDecimal(3.84375)).toBe('3,8')
@@ -1854,6 +1857,7 @@ describe('texto', () => {
     expect(esFecha('2026-06-20')).toBe(true)
     expect(esFecha('2026-02-30')).toBe(false)
     expect(esFecha('20-06-2026')).toBe(false)
+    expect(esFecha('0000-01-01')).toBe(false) // Postgres no tiene año cero: date lo rechaza
     expect(fechaONull('x')).toBeNull()
     expect(fechaONull('2026-09-30')).toBe('2026-09-30')
   })
@@ -1871,9 +1875,14 @@ describe('texto', () => {
   it('lista y objeto', () => {
     expect(lista([1, 'a', 2, 3], 2, x => (typeof x === 'number' ? x : null))).toEqual([1, 2])
     expect(lista('no', 5, x => x)).toEqual([])
+    // Descarta por null, no por falsy: '' y 0 son valores válidos (un «por qué» vacío, un conteo 0).
+    expect(lista(['', 'a'], 5, x => (typeof x === 'string' ? x : null))).toEqual(['', 'a'])
     expect(objeto(null)).toEqual({})
     expect(objeto([1])).toEqual({})
     expect(objeto({ a: 1 })).toEqual({ a: 1 })
+  })
+  it('booleano: solo el literal true', () => {
+    expect([true, 'true', 1, 'on', false, null].map(booleano)).toEqual([true, false, false, false, false, false])
   })
 })
 
@@ -1886,6 +1895,7 @@ describe('listas (inmutables)', () => {
     expect(agregar(a, 'w', 4)).toEqual(['x', 'y', 'z', 'w'])
     expect(mover(a, 0, 1)).toEqual(['y', 'x', 'z'])
     expect(mover(a, 0, -1)).toEqual(['x', 'y', 'z'])
+    expect(mover(a, 2, 1)).toEqual(['x', 'y', 'z']) // sin la guarda de arriba, aparecería un undefined
     expect(a).toEqual(['x', 'y', 'z'])
   })
   it('actualizar mezcla un objeto', () => {
@@ -1935,13 +1945,17 @@ export function lista<T>(v: unknown, max: number, f: (x: unknown) => T | null): 
   return out
 }
 
-/** Decimal escrito con coma o con punto: '6,5' → 6.5; '1.234,5' → 1234.5; '6.5' → 6.5. */
+/** Miles es-CO sin decimales: '12.500' es doce mil quinientos, no 12,5 (con coma manda la coma). */
+const MILES = /^[+-]?\d{1,3}(\.\d{3})+$/
+/** Decimal escrito con coma o con punto: '6,5' → 6.5; '1.234,5' → 1234.5; '12.500' → 12500; '6.5' → 6.5. */
 export function decimal(v: unknown): number | null {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null
   if (typeof v !== 'string') return null
+  // \s quita también el NBSP y el espacio fino que llegan al pegar desde Excel.
   let s = v.trim().replace(/\s/g, '')
   if (s === '') return null
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+  else if (MILES.test(s)) s = s.replace(/\./g, '')
   const n = Number(s)
   return Number.isFinite(n) ? n : null
 }
@@ -1953,7 +1967,7 @@ export function formatoDecimal(n: number | null, decimales = 1): string {
   return String(Math.round(n * f) / f).replace('.', ',')
 }
 
-const RE_FECHA = /^\d{4}-\d{2}-\d{2}$/
+const RE_FECHA = /^(?!0000)\d{4}-\d{2}-\d{2}$/
 /** 'YYYY-MM-DD' de calendario real (rechaza 2026-02-30). */
 export function esFecha(v: unknown): v is string {
   if (typeof v !== 'string' || !RE_FECHA.test(v)) return false
@@ -2339,7 +2353,8 @@ export function normalizarContexto(raw: unknown, op: OpcionesNormalizar = {}): C
       inicio: typeof f.inicio === 'string' ? corto(f.inicio) : 'Inicio',
       actividades: lista(f.actividades, TOPES.flujo, x => {
         const a = objeto(x)
-        const kpiId = esUuid(a.kpiId) && (!op.kpiIds || op.kpiIds.has(a.kpiId)) ? a.kpiId : null
+        // esUuid acepta mayúsculas y Postgres emite minúsculas: comparar contra el Set en minúsculas.
+        const kpiId = esUuid(a.kpiId) && (!op.kpiIds || op.kpiIds.has(a.kpiId.toLowerCase())) ? a.kpiId.toLowerCase() : null
         return { etiqueta: corto(a.etiqueta), kpiId }
       }),
       fin: typeof f.fin === 'string' ? corto(f.fin) : 'Fin',
@@ -5357,7 +5372,7 @@ export function MarcoPaso({ paso, subtitulo, estado, onReintentar, aviso, childr
 ```tsx
 'use client'
 import { useId, useState } from 'react'
-import { decimal, formatoDecimal } from '@/lib/a3/texto'
+import { MAX_CORTO, MAX_LARGO, decimal, formatoDecimal } from '@/lib/a3/texto'
 
 export const claseInput =
   'w-full rounded-md border border-borde bg-white px-2.5 py-1.5 text-[13px] text-tinta outline-none focus:border-tinta focus-visible:ring-2 focus-visible:ring-marca/30 disabled:bg-panel'
@@ -5391,7 +5406,8 @@ export function CampoTexto({ etiqueta, ocultarEtiqueta, className = '', placehol
   return (
     <div className={className}>
       <Etiqueta htmlFor={id} texto={etiqueta} oculta={ocultarEtiqueta} />
-      <input id={id} className={claseInput} value={valor} placeholder={placeholder} onChange={e => onCambio(e.target.value)} />
+      {/* maxLength = el tope del normalizador: si no, el servidor recorta en silencio y se pierde al recargar. */}
+      <input id={id} className={claseInput} maxLength={MAX_CORTO} value={valor} placeholder={placeholder} onChange={e => onCambio(e.target.value)} />
     </div>
   )
 }
@@ -5403,7 +5419,7 @@ export function AreaTexto({ etiqueta, ocultarEtiqueta, className = '', placehold
   return (
     <div className={className}>
       <Etiqueta htmlFor={id} texto={etiqueta} oculta={ocultarEtiqueta} />
-      <textarea id={id} rows={filas} className={`${claseInput} resize-y`} value={valor} placeholder={placeholder} onChange={e => onCambio(e.target.value)} />
+      <textarea id={id} rows={filas} className={`${claseInput} resize-y`} maxLength={MAX_LARGO} value={valor} placeholder={placeholder} onChange={e => onCambio(e.target.value)} />
     </div>
   )
 }
