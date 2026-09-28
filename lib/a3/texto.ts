@@ -35,13 +35,17 @@ export function lista<T>(v: unknown, max: number, f: (x: unknown) => T | null): 
   return out
 }
 
-/** Decimal escrito con coma o con punto: '6,5' → 6.5; '1.234,5' → 1234.5; '6.5' → 6.5. */
+/** Miles es-CO sin decimales: '12.500' es doce mil quinientos, no 12,5 (con coma manda la coma). */
+const MILES = /^[+-]?\d{1,3}(\.\d{3})+$/
+/** Decimal escrito con coma o con punto: '6,5' → 6.5; '1.234,5' → 1234.5; '12.500' → 12500; '6.5' → 6.5. */
 export function decimal(v: unknown): number | null {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null
   if (typeof v !== 'string') return null
+  // \s quita también el NBSP y el espacio fino que llegan al pegar desde Excel.
   let s = v.trim().replace(/\s/g, '')
   if (s === '') return null
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+  else if (MILES.test(s)) s = s.replace(/\./g, '')
   const n = Number(s)
   return Number.isFinite(n) ? n : null
 }
@@ -53,7 +57,7 @@ export function formatoDecimal(n: number | null, decimales = 1): string {
   return String(Math.round(n * f) / f).replace('.', ',')
 }
 
-const RE_FECHA = /^\d{4}-\d{2}-\d{2}$/
+const RE_FECHA = /^(?!0000)\d{4}-\d{2}-\d{2}$/
 /** 'YYYY-MM-DD' de calendario real (rechaza 2026-02-30). */
 export function esFecha(v: unknown): v is string {
   if (typeof v !== 'string' || !RE_FECHA.test(v)) return false
