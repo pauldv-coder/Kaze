@@ -2,7 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getClients } from '@/lib/data/clients'
 import { listarProcesos, proyectosParaVincular } from '@/lib/data/procesos'
 import { NuevoProceso } from './nuevo-proceso'
-import { ProcesosTabla } from './procesos-tabla'
+import { ANCLA_FOCO, ProcesosTabla } from './procesos-tabla'
 
 export default async function ProcesosPage() {
   const supabase = await createClient()
@@ -20,7 +20,10 @@ export default async function ProcesosPage() {
       <header className="shrink-0 border-b border-borde bg-white px-7 pt-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="font-display text-[22px] font-bold tracking-tight">Captura de procesos</h1>
+            {/* Ancla de foco del borrado: el disparador «Eliminar» se desmonta con su fila, así que
+                el foco vuelve aquí. `tabIndex={-1}` es imprescindible —un <h1> no es enfocable y
+                .focus() sobre él no hace nada—, y en negativo para no meterlo en el orden de tabulación. */}
+            <h1 id={ANCLA_FOCO} tabIndex={-1} className="font-display text-[22px] font-bold tracking-tight outline-none">Captura de procesos</h1>
             <p className="mt-0.5 text-[12.5px] text-apagado">Entrevistas convertidas en procesos BPMN documentados</p>
           </div>
           <NuevoProceso clientes={clientes.map(c => ({ id: c.id, nombre: c.nombre }))} proyectos={proyectos} />
