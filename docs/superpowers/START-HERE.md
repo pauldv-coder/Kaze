@@ -145,17 +145,23 @@ El usuario lo priorizó el 2026-09-25.
 - **Plan:** `docs/superpowers/plans/2026-09-26-kaze-editor-a3.md` — 53 tareas en 10 fases, con código,
   pruebas y commit por tarea.
 
-**Dónde va (F0):**
+**Dónde va:** **F0 ✅ cerrada** (`f685fdd`, 2026-09-27): `npm test` en verde salvo el test en rojo de
+Captura en curso (`tests/captura/firma.test.ts`, sin commitear, de la otra sesión) y `tsc` limpio.
 
 | Tarea | Estado |
 |---|---|
 | 0.1 Tablas, RLS, permisos, relleno | ✅ `6e0c25b` + arreglos de revisión `bbc51d9` + pruebas `68acb6c` |
 | 0.2 `a3_guardar_paso` / `a3_tocar_paso` / `a3_marcar_paso` | ✅ `c57e3e9` + arreglos `ccd8875` + menores `f2cf083` |
-| 0.3 Sincronización del paso 5 | ✅ `8687ce2` + arreglos `eee766b`, `11dde89`, `c30b2aa` (plan/spec `14848a1`); aprobada en la re-revisión de calidad |
-| 0.4 `plan_cambiar_cierre` | 🔄 plan/spec ajustados antes de implementar (`d518e70`: `for no key update`, helpers de prueba que lanzan, tres pruebas más) |
-| 0.5 Cierre de F0 | ⬜ |
+| 0.3 Sincronización del paso 5 | ✅ `8687ce2` + arreglos `eee766b`, `11dde89`, `c30b2aa` (plan/spec `14848a1`) |
+| 0.4 `plan_cambiar_cierre` | ✅ `c948afe` + arreglos `f685fdd` (plan/spec `d518e70`, `2c7fcf2`: recorte como los títulos, `ok` con `anterior`) |
+| 0.5 Cierre de F0 | ✅ |
 
-**Siguiente: Task 0.4** (implementador nuevo), luego 0.5 y F1.
+**Siguiente: F1, Task 1.1** (lógica pura en `lib/a3/`, sin stack).
+
+**Pendiente menor (no bloquea):** el `P0002` («proyecto no encontrado») de `a3_guardar_paso`,
+`a3_tocar_paso` y `a3_marcar_paso` sale por PostgREST como **HTTP 500** (clase `P0`); la capa de datos lo
+traduce igual, así que solo ensucia los logs de la API. Si molesta, cambiarlo por un código propio
+(`KZ002`, que sale como 400) en funciones, pruebas de `a3-funciones` y `mensajeDeError` (Task 2.1).
 
 **Pregunta abierta al usuario (no bloquea; mientras no conteste, se sigue el spec):** con el plan en
 línea base (paso 6 completo), ¿se puede **agregar** una contramedida nueva al plan desde el paso 5? Hoy
@@ -202,7 +208,7 @@ literal (regla en §1 del plan): comprobar los bytes y, si hace falta, escribirl
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| F0 Base de datos | 0.1–0.5 | 🔄 (0.1 ✅, 0.2 ✅, 0.3 ✅, 0.4 en curso) |
+| F0 Base de datos | 0.1–0.5 | ✅ `f685fdd` |
 | F1 Lógica pura | 1.1–1.13 | ⬜ |
 | F2 Datos | 2.1–2.7 | ⬜ |
 | F3 Esqueleto | 3.1–3.4 | ⬜ |
