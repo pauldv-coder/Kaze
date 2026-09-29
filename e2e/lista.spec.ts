@@ -58,7 +58,10 @@ test('A3 · eliminar un proceso desde la lista', async ({ page }) => {
   await page.goto('/procesos')
   const fila = page.getByRole('row', { name: new RegExp(nombre) })
   await expect(fila).toBeVisible()
-  await fila.getByRole('button', { name: 'Eliminar' }).click()
+  // Nombre accesible PROPIO por fila: sin el aria-label, la lista de elementos de un lector de
+  // pantalla muestra N botones «Eliminar» indistinguibles. `exact` para que lo compruebe de verdad:
+  // por defecto `name` casa por subcadena y «Eliminar» a secas pasaría igual.
+  await fila.getByRole('button', { name: `Eliminar ${nombre}`, exact: true }).click()
 
   // alertdialog, no dialog: es una confirmación destructiva y así no se confunde con el
   // diálogo de «Nuevo proceso». El foco por defecto es «Cancelar», nunca el destructivo.
@@ -68,5 +71,83 @@ test('A3 · eliminar un proceso desde la lista', async ({ page }) => {
   await confirmar.getByRole('button', { name: 'Eliminar' }).click()
 
   // eliminarProcesoAction ya hace revalidatePath + redirect('/procesos'): la fila se va sola.
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0)
+})
+
+/** Deja un proceso nuevo en la lista y devuelve su nombre. */
+async function crearProceso(page: import('@playwright/test').Page, etiqueta: string) {
+  const nombre = `E2E · ${etiqueta} ${Date.now()}`
+  await page.goto('/procesos')
+  await page.getByRole('button', { name: 'Nuevo proceso' }).click()
+  const nuevo = page.getByRole('dialog')
+  await nuevo.getByLabel('Nombre del proceso').fill(nombre)
+  await nuevo.getByLabel('Cliente').selectOption({ label: 'Despacho Andrade & Vega' })
+  await nuevo.getByRole('button', { name: 'Crear proceso' }).click()
+  await expect(page).toHaveURL(/\/procesos\/[0-9a-f-]{36}/)
+  return nombre
+}
+
+test('A4 · el borrado correcto no pinta NEXT_REDIRECT, anuncia y devuelve el foco', async ({ page }) => {
+  const nombre = await crearProceso(page, 'Proceso anunciado')
+
+  /* El fallo que esto vigila duraba ~130 ms: `redirect()` lanza NEXT_REDIRECT y el reducer de
+     server actions RECHAZA la promesa de la acción antes de navegar, así que un try/catch en el
+     cliente lo pintaba como si fuera un error del usuario. Un assert posterior no lo vería, así
+     que se instala un MutationObserver que apunta CUALQUIER texto con NEXT_REDIRECT que toque el
+     DOM. Va en addInitScript, que corre antes que el script de la página en cada navegación. */
+  await page.addInitScript(() => {
+    const visto: string[] = []
+    ;(window as unknown as { __redirectVisto: string[] }).__redirectVisto = visto
+    const mirar = (n: Node) => {
+      const t = n.textContent ?? ''
+      if (t.includes('NEXT_REDIRECT')) visto.push(t.slice(0, 160))
+    }
+    new MutationObserver(ms => {
+      for (const m of ms) {
+        if (m.type === 'characterData') mirar(m.target)
+        m.addedNodes.forEach(mirar)
+      }
+    }).observe(document, { childList: true, subtree: true, characterData: true })
+  })
+
+  await page.goto('/procesos')
+  const fila = page.getByRole('row', { name: new RegExp(nombre) })
+  await expect(fila).toBeVisible()
+  await fila.getByRole('button', { name: `Eliminar ${nombre}`, exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar', exact: true }).click()
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0)
+
+  expect(await page.evaluate(() => (window as unknown as { __redirectVisto: string[] }).__redirectVisto)).toEqual([])
+  // El diálogo se cierra solo al desaparecer la fila (el éxito no vuelve por el await).
+  await expect(page.getByRole('alertdialog')).toBeHidden()
+  await expect(page.getByRole('status')).toHaveText('Proceso eliminado')
+  // El disparador se desmontó con su fila: sin devolver el foco acabaría en <body>. El ancla es el
+  // <h1>, que necesita tabIndex={-1} (ANCLA_FOCO en app/(app)/procesos/procesos-tabla.tsx).
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('procesos-titulo')
+})
+
+test('A5 · con el borrado en vuelo no se puede cancelar ni cerrar', async ({ page }) => {
+  const nombre = await crearProceso(page, 'Proceso lento')
+  await page.goto('/procesos')
+
+  // Se frena la respuesta de la server action para que «en vuelo» sea un estado observable.
+  await page.route('**/procesos', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await new Promise(r => setTimeout(r, 2500))
+    await route.fallback()
+  })
+
+  const fila = page.getByRole('row', { name: new RegExp(nombre) })
+  await fila.getByRole('button', { name: `Eliminar ${nombre}`, exact: true }).click()
+  const confirmar = page.getByRole('alertdialog')
+  await confirmar.getByRole('button', { name: 'Eliminar', exact: true }).click()
+
+  // Si el diálogo se cerrara aquí, el borrado seguiría y un fallo (23503, red caída) se escribiría
+  // dentro de un diálogo ya display:none: el usuario no vería nada.
+  await expect(confirmar.getByRole('button', { name: 'Eliminando…' })).toBeDisabled()
+  await expect(confirmar.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(confirmar).toBeVisible()
+
   await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0)
 })

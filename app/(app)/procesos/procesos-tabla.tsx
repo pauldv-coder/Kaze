@@ -10,6 +10,20 @@ import { useDialogo } from './use-dialogo'
 /** El `<h1>` de page.tsx, que sobrevive al borrado: ahí vuelve el foco cuando la fila se desmonta. */
 export const ANCLA_FOCO = 'procesos-titulo'
 
+/* Señal de «acabo de borrar» que cruza el remonte que provoca el redirect de la acción.
+   sessionStorage puede lanzar (modo privado, cookies de terceros bloqueadas): si no está
+   disponible se pierde el anuncio, que es degradación aceptable, pero nunca rompe el borrado. */
+const SENAL = 'kaze:proceso-eliminado'
+const ponerSenal = () => { try { sessionStorage.setItem(SENAL, '1') } catch { /* sin anuncio */ } }
+const quitarSenal = () => { try { sessionStorage.removeItem(SENAL) } catch { /* sin anuncio */ } }
+function leerYBorrarSenal(): boolean {
+  try {
+    if (sessionStorage.getItem(SENAL) === null) return false
+    sessionStorage.removeItem(SENAL)
+    return true
+  } catch { return false }
+}
+
 // Rótulos del prototipo (EstadoProceso de reference/captura/sistema-de-diseno).
 // El estado pertenece a una VERSIÓN («As-Is v3 · Borrador»), no al proceso en abstracto.
 const ESTADO: Record<EstadoVersion, string> = {
@@ -39,30 +53,31 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
   // `fila.getByRole('button', { name: 'Eliminar' })` de F4 rompería por modo estricto.
   const [objetivo, setObjetivo] = useState<{ id: string; nombre: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [anuncio, setAnuncio] = useState('')
   const [borrando, iniciar] = useTransition()
   const dialogo = useDialogo(borrando)
-  const esperando = useRef<string | null>(null)
 
-  // El borrado con éxito NO vuelve por el `await`: la acción termina en redirect() y la promesa
-  // rechaza con NEXT_REDIRECT (que debe propagarse: es la navegación). Lo que confirma el éxito es
-  // que la fila ya no esté en `rows` después de la revalidación. Aquí se cierra el diálogo, se
-  // anuncia y se recupera el foco: el disparador se desmontó con su fila y, sin esto, el foco se
-  // queda en el <body> y quien navega por teclado vuelve al principio del documento.
+  /* El éxito del borrado NO vuelve por el `await`: la acción termina en redirect() y la promesa
+     rechaza con NEXT_REDIRECT (que debe propagarse: es la navegación). Y ese redirect REMONTA el
+     subárbol —medido: tras borrar, el <p role="status"> es otro nodo del DOM y el foco acaba en
+     <body>—, así que NADA del estado de este componente sobrevive al éxito. Por eso la señal viaja
+     por sessionStorage: se pone antes de llamar y se retira si la acción responde con un error
+     (el éxito nunca llega a esa línea). Al montar de nuevo, se anuncia y se recupera el foco. */
+  // El texto se escribe en el nodo, no por estado: en SSR no hay sessionStorage, así que
+  // calcularlo en el render daría una discrepancia de hidratación, y `setState` dentro de un
+  // efecto lo prohíbe react-hooks/set-state-in-effect. Para una región viva, además, inyectar el
+  // texto cuando ya está montada y vacía es lo que dispara el anuncio de forma fiable.
+  const anuncio = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    const id = esperando.current
-    if (id === null || rows.some(r => r.id === id)) return
-    esperando.current = null
-    setObjetivo(null)
-    setError(null)
-    setAnuncio('Proceso eliminado')
+    if (!leerYBorrarSenal()) return
+    if (anuncio.current) anuncio.current.textContent = 'Proceso eliminado'
+    // El disparador se desmontó con su fila; sin esto el foco se queda en <body> y quien navega
+    // por teclado vuelve al principio del documento.
     document.getElementById(ANCLA_FOCO)?.focus()
-  }, [rows])
+  }, [])
 
   const abrirBorrado = (p: ProcesoListaRow) => {
-    esperando.current = null
     setError(null)
-    setAnuncio('')
+    if (anuncio.current) anuncio.current.textContent = ''
     setObjetivo({ id: p.id, nombre: p.nombre })
     dialogo.abrir()
   }
@@ -70,12 +85,12 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
   const confirmarBorrado = () => {
     if (!objetivo || borrando) return
     setError(null)
-    esperando.current = objetivo.id
     iniciar(async () => {
+      ponerSenal()
       // Sin try/catch a propósito: si la promesa RESUELVE es un error del dominio (lo esperable se
       // devuelve), y si RECHAZA es el NEXT_REDIRECT del éxito, que tiene que propagarse.
       const r = await eliminarProcesoAction(objetivo.id)
-      esperando.current = null
+      quitarSenal()                 // solo se llega aquí si falló: el éxito salió por el redirect
       setError(r.error)
     })
   }
@@ -84,7 +99,7 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
     <>
       {/* Presente desde el primer render y vacío: una región viva que se monta con el texto ya
           dentro no se anuncia en varios lectores. */}
-      <p role="status" aria-live="polite" className="sr-only">{anuncio}</p>
+      <p ref={anuncio} role="status" aria-live="polite" className="sr-only" />
 
       {rows.length === 0 ? (
         <div className="py-16 text-center text-sm text-apagado">Aún no hay procesos. Crea el primero.</div>
