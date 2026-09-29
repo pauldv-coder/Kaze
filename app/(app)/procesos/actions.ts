@@ -2,7 +2,7 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { requireMiembro } from '@/lib/auth/guards'
-import { crearProceso, eliminarProceso } from '@/lib/data/procesos'
+import { crearProceso, eliminarProceso, esErrorDeDominio } from '@/lib/data/procesos'
 
 // Una server action es un endpoint POST público: el gate de la página no la protege.
 // requireMiembro() (sesión + fila en kaze.profiles) va DENTRO de cada acción.
@@ -42,9 +42,12 @@ export async function crearProcesoAction(input: unknown): Promise<ErrorAccion> {
   try {
     id = await crearProceso(supabase, user.id, { clientId: input.clientId, projectId: input.projectId, nombre: input.nombre })
   } catch (e) {
-    // Mensajes del dominio («El nombre es obligatorio», «El proyecto A3 no es de ese cliente»):
-    // están escritos para el usuario, así que se devuelven tal cual.
-    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo crear el proceso' }
+    // Sin esto, un fallo de RLS o de FK sale como el genérico y no deja NADA en los logs de Vercel.
+    console.error('[procesos] crearProceso falló', e)
+    // Solo lo marcado como del dominio («El proyecto A3 no es de ese cliente») se le enseña al
+    // usuario. `instanceof Error` NO vale de filtro: PostgrestError también extiende Error, así que
+    // bastaría con que supabase-js devolviera instancias para pintar tablas y constraints aquí.
+    return { ok: false, error: esErrorDeDominio(e) ? e.message : 'No se pudo crear el proceso' }
   }
   // El destino es /procesos/<id>, no la lista: este revalidatePath es para cuando el usuario
   // vuelva a ella (evacúa también el prefetch cache, que el redirect por sí solo no toca).
@@ -58,8 +61,10 @@ export async function eliminarProcesoAction(id: unknown): Promise<ErrorAccion> {
   try {
     await eliminarProceso(supabase, id)
   } catch (e) {
-    // 23503: le entró una solicitud entre el render y el clic. El mensaje ya viene en español.
-    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el proceso' }
+    console.error('[procesos] eliminarProceso falló', e)
+    // 23503 (le entró una solicitud entre el render y el clic) llega marcado como del dominio y con
+    // el mensaje ya en español; cualquier otra cosa sale como genérico. Ver el comentario de arriba.
+    return { ok: false, error: esErrorDeDominio(e) ? e.message : 'No se pudo eliminar el proceso' }
   }
   revalidatePath('/procesos')          // evacúa el prefetch cache; el redirect solo no basta
   redirect('/procesos')                // lanza NEXT_REDIRECT: va FUERA del try

@@ -66,6 +66,22 @@ describe('eliminarProcesoAction', () => {
     }
   })
 
+  it('un error de PostgREST sale como genérico: ni la tabla ni el constraint llegan al usuario', async () => {
+    /* Los errores que PostgREST devuelve hoy son objetos planos, así que `instanceof Error` los
+       dejaba fuera por casualidad; pero la clase PostgrestError que exporta supabase-js SÍ extiende
+       Error. Este test fija el contrato: solo lo marcado como del dominio se le enseña al usuario.
+       Se le pasa a la acción un cliente cuyo delete responde como PostgREST en un rechazo de RLS. */
+    const comoError = new Error('permission denied for table procesos') as Error & { code: string }
+    comoError.code = '42501'
+    gate.responder = () => ({
+      user: { id: userId }, perfil: { id: userId, nombre: 'Carmen', iniciales: 'CV', rol: 'admin' },
+      supabase: { from: () => ({ delete: () => ({ eq: async () => ({ error: comoError }) }) }) },
+    })
+    const r = await eliminarProcesoAction('00000000-0000-0000-0000-000000000000')
+    expect(r).toEqual({ ok: false, error: 'No se pudo eliminar el proceso' })
+    expect(JSON.stringify(r)).not.toMatch(/procesos|permission|42501/)
+  })
+
   it('con el gate pasado y un id válido, borra y redirige a la lista', async () => {
     const p = await crearProcesoPrueba()
     comoMiembro()

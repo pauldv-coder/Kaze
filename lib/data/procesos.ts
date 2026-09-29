@@ -7,6 +7,31 @@ import { prefijoProceso, estadoVersion, type EstadoSolicitud } from '@/lib/captu
 import { mismoJson } from '@/lib/captura/json'
 
 type DB = SupabaseClient<Database>
+
+/** Marca de «mensaje escrito PARA EL USUARIO». `Symbol.for` y no `instanceof` a secas: la
+ *  comprobación sigue valiendo si el módulo se carga dos veces (bundles distintos, servidor y
+ *  cliente), donde `instanceof` daría false con un error legítimo. */
+const ES_DE_DOMINIO = Symbol.for('kaze.errorDeDominio')
+
+/** Error cuyo mensaje está redactado para enseñárselo a quien usa la app.
+ *
+ *  Existe para que las server actions puedan DEVOLVER ese texto sin riesgo de filtrar otra cosa.
+ *  Antes se distinguía con `instanceof Error`, y eso solo funcionaba por casualidad: los errores de
+ *  PostgREST que llegan hoy son objetos planos, pero la clase `PostgrestError` que exporta
+ *  supabase-js SÍ extiende Error. El día que devolviera instancias, `e.message` habría empezado a
+ *  pintar nombres de tabla y de constraint en el diálogo. */
+export class ErrorDeDominio extends Error {
+  readonly [ES_DE_DOMINIO] = true
+  constructor(mensaje: string) {
+    super(mensaje)
+    this.name = 'ErrorDeDominio'
+  }
+}
+
+/** Solo lo marcado explícitamente. Nada que venga de Postgres, de PostgREST ni de la red pasa. */
+export function esErrorDeDominio(e: unknown): e is ErrorDeDominio {
+  return typeof e === 'object' && e !== null && ES_DE_DOMINIO in e
+}
 type SolicitudMin = { version: VersionId; numero: number; ronda: number; estado: EstadoSolicitud }
 
 const VERSIONES = ['asis', 'tobe'] as const
@@ -79,7 +104,7 @@ export async function obtenerProceso(db: DB, id: string): Promise<ProcesoCargado
 
 export async function crearProceso(db: DB, userId: string, a: { clientId: string; projectId: string | null; nombre: string }) {
   const nombre = a.nombre.trim()
-  if (!nombre || nombre.length > 200) throw new Error('El nombre es obligatorio (máx. 200 caracteres)')
+  if (!nombre || nombre.length > 200) throw new ErrorDeDominio('El nombre es obligatorio (máx. 200 caracteres)')
   const projectId = a.projectId ?? null
   if (projectId !== null) await exigirA3DelCliente(db, a.clientId, projectId)
   const documento = nuevoDocumento(nombre)
@@ -192,7 +217,7 @@ export async function guardarProceso(db: DB, userId: string, a: { id: string; do
 async function exigirA3DelCliente(db: DB, clientId: string, projectId: string) {
   const { data, error } = await db.from('projects').select('client_id').eq('id', projectId).maybeSingle()
   if (error) throw error
-  if (!data || data.client_id !== clientId) throw new Error('El proyecto A3 no es de ese cliente')
+  if (!data || data.client_id !== clientId) throw new ErrorDeDominio('El proyecto A3 no es de ese cliente')
 }
 /** §5.5. El par cliente/A3 se escribe siempre entero. Un projectId ausente (undefined) es «sin A3»,
  *  no «sin cambios»: supabase-js omite del UPDATE las claves undefined, así que el A3 anterior —de
@@ -202,13 +227,13 @@ export async function cambiarVinculos(db: DB, id: string, a: { clientId: string;
   if (projectId !== null) await exigirA3DelCliente(db, a.clientId, projectId)
   const { data, error } = await db.from('procesos').update({ client_id: a.clientId, project_id: projectId }).eq('id', id).select('id')
   if (error) throw error
-  if (!data.length) throw new Error('El proceso no existe')
+  if (!data.length) throw new ErrorDeDominio('El proceso no existe')
 }
 
 async function exigirSinEnvios(db: DB, id: string) {
   const { count, error } = await db.from('aprobacion_solicitudes').select('id', { count: 'exact', head: true }).eq('proceso_id', id)
   if (error) throw error
-  if (count) throw new Error('El prefijo ya no se puede cambiar: los códigos salieron en un envío')
+  if (count) throw new ErrorDeDominio('El prefijo ya no se puede cambiar: los códigos salieron en un envío')
 }
 export type ResultadoPrefijo = { ok: true; rev: number } | { ok: false; motivo: 'conflicto'; rev: number }
 /** §5.6. El prefijo se cambia hasta el primer envío, y el cambio sube el rev: así un envío y un cambio
@@ -220,14 +245,14 @@ export type ResultadoPrefijo = { ok: true; rev: number } | { ok: false; motivo: 
  *  guardado (`cola.ahoraMismo()`), pasa `cola.rev` y con la respuesta hace `cola.fijarRev(rev)`. */
 export async function cambiarPrefijo(db: DB, id: string, prefijo: string, revEsperada: number): Promise<ResultadoPrefijo> {
   const p = prefijo.trim().toUpperCase()
-  if (!/^[A-Z0-9]{2,4}$/.test(p)) throw new Error('El prefijo lleva de 2 a 4 letras o números')
+  if (!/^[A-Z0-9]{2,4}$/.test(p)) throw new ErrorDeDominio('El prefijo lleva de 2 a 4 letras o números')
   await exigirSinEnvios(db, id)
   const { data, error } = await db.from('procesos').update({ prefijo: p, rev: revEsperada + 1 }).eq('id', id).eq('rev', revEsperada).select('rev')
   if (error) throw error
   if (data.length === 1) return { ok: true, rev: data[0].rev }
   const { data: ahora, error: e2 } = await db.from('procesos').select('rev').eq('id', id).maybeSingle()
   if (e2) throw e2
-  if (!ahora) throw new Error('El proceso no existe')
+  if (!ahora) throw new ErrorDeDominio('El proceso no existe')
   await exigirSinEnvios(db, id)
   return { ok: false, motivo: 'conflicto', rev: ahora.rev }
 }
@@ -235,6 +260,6 @@ export async function cambiarPrefijo(db: DB, id: string, prefijo: string, revEsp
  *  un proceso que pasó por aprobación se conserva como evidencia. El 23503 se traduce a un mensaje. */
 export async function eliminarProceso(db: DB, id: string) {
   const { error } = await db.from('procesos').delete().eq('id', id)
-  if (error?.code === '23503') throw new Error('Este proceso ya pasó por aprobación: se conserva como evidencia y no se puede eliminar.')
+  if (error?.code === '23503') throw new ErrorDeDominio('Este proceso ya pasó por aprobación: se conserva como evidencia y no se puede eliminar.')
   if (error) throw error
 }

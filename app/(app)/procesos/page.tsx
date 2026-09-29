@@ -23,7 +23,8 @@ export default async function ProcesosPage() {
             {/* Ancla de foco del borrado: el disparador «Eliminar» se desmonta con su fila, así que
                 el foco vuelve aquí. `tabIndex={-1}` es imprescindible —un <h1> no es enfocable y
                 .focus() sobre él no hace nada—, y en negativo para no meterlo en el orden de tabulación. */}
-            <h1 id={ANCLA_FOCO} tabIndex={-1} className="font-display text-[22px] font-bold tracking-tight outline-none">Captura de procesos</h1>
+            <h1 id={ANCLA_FOCO} tabIndex={-1}
+              className="font-display text-[22px] font-bold tracking-tight outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-marca">Captura de procesos</h1>
             <p className="mt-0.5 text-[12.5px] text-apagado">Entrevistas convertidas en procesos BPMN documentados</p>
           </div>
           <NuevoProceso clientes={clientes.map(c => ({ id: c.id, nombre: c.nombre }))} proyectos={proyectos} />

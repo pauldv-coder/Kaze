@@ -12,16 +12,34 @@ export const ANCLA_FOCO = 'procesos-titulo'
 
 /* Señal de «acabo de borrar» que cruza el remonte que provoca el redirect de la acción.
    sessionStorage puede lanzar (modo privado, cookies de terceros bloqueadas): si no está
-   disponible se pierde el anuncio, que es degradación aceptable, pero nunca rompe el borrado. */
+   disponible se pierde el anuncio, que es degradación aceptable, pero nunca rompe el borrado.
+
+   Lleva el id y la hora, y NO se cree a ciegas. Se pone antes del `await`, y solo se retira si la
+   promesa resuelve; cualquier otro rechazo que no sea el redirect del éxito —red caída, 500, sesión
+   caducada (requireMiembro → redirect('/login')), un intruso sin fila en profiles— la dejaría
+   pegada. Con la señal a secas, al volver a /procesos se anunciaba «Proceso eliminado» y el foco
+   saltaba al <h1> con el proceso TODAVÍA en la lista: a quien usa un lector de pantalla se le
+   afirmaba un borrado destructivo que no había ocurrido. Por eso quien la lee exige además que sea
+   fresca y que ese id ya no esté en las filas. */
 const SENAL = 'kaze:proceso-eliminado'
-const ponerSenal = () => { try { sessionStorage.setItem(SENAL, '1') } catch { /* sin anuncio */ } }
+const VIGENCIA_MS = 10_000
+type Senal = { id: string; ts: number }
+
+const ponerSenal = (id: string) => {
+  try { sessionStorage.setItem(SENAL, JSON.stringify({ id, ts: Date.now() } satisfies Senal)) } catch { /* sin anuncio */ }
+}
 const quitarSenal = () => { try { sessionStorage.removeItem(SENAL) } catch { /* sin anuncio */ } }
-function leerYBorrarSenal(): boolean {
+/** Lee y BORRA siempre: una señal que no se honra tampoco puede quedarse para la próxima visita. */
+function leerYBorrarSenal(): Senal | null {
   try {
-    if (sessionStorage.getItem(SENAL) === null) return false
+    const crudo = sessionStorage.getItem(SENAL)
     sessionStorage.removeItem(SENAL)
-    return true
-  } catch { return false }
+    if (crudo === null) return null
+    const s: unknown = JSON.parse(crudo)
+    if (typeof s !== 'object' || s === null) return null
+    const { id, ts } = s as Partial<Senal>
+    return typeof id === 'string' && typeof ts === 'number' ? { id, ts } : null
+  } catch { return null }        // JSON corrupto o sessionStorage no disponible
 }
 
 // Rótulos del prototipo (EstadoProceso de reference/captura/sistema-de-diseno).
@@ -68,12 +86,17 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
   // texto cuando ya está montada y vacía es lo que dispara el anuncio de forma fiable.
   const anuncio = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    if (!leerYBorrarSenal()) return
+    const s = leerYBorrarSenal()
+    // Fresca Y con la fila efectivamente ausente: si el borrado falló, el proceso sigue en `rows`
+    // y aquí no se anuncia nada ni se mueve el foco.
+    if (!s || Date.now() - s.ts >= VIGENCIA_MS || rows.some(r => r.id === s.id)) return
     if (anuncio.current) anuncio.current.textContent = 'Proceso eliminado'
     // El disparador se desmontó con su fila; sin esto el foco se queda en <body> y quien navega
     // por teclado vuelve al principio del documento.
     document.getElementById(ANCLA_FOCO)?.focus()
-  }, [])
+    // `rows` en las dependencias por exhaustive-deps; no cambia el comportamiento, porque
+    // leerYBorrarSenal consume la señal en la primera pasada y las siguientes no hacen nada.
+  }, [rows])
 
   const abrirBorrado = (p: ProcesoListaRow) => {
     setError(null)
@@ -86,7 +109,7 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
     if (!objetivo || borrando) return
     setError(null)
     iniciar(async () => {
-      ponerSenal()
+      ponerSenal(objetivo.id)
       // Sin try/catch a propósito: si la promesa RESUELVE es un error del dominio (lo esperable se
       // devuelve), y si RECHAZA es el NEXT_REDIRECT del éxito, que tiene que propagarse.
       const r = await eliminarProcesoAction(objetivo.id)
@@ -175,7 +198,10 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
             ¿Eliminar «{objetivo?.nombre ?? ''}»? No se puede deshacer.
           </p>
 
-          {error && <p className="text-xs text-estado-mal">{error}</p>}
+          {/* role="alert" (región viva asertiva): el error se inserta con el foco en un botón, así
+              que sin esto un lector de pantalla no lo lee NUNCA — y es justo el mensaje que todo
+              este cambio existe para entregar. */}
+          {error && <p role="alert" className="text-xs text-estado-mal">{error}</p>}
 
           <div className="flex justify-end gap-2">
             {/* Primero en el DOM: showModal() enfoca el primer elemento enfocable, así que el

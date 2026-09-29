@@ -83,7 +83,9 @@ export function NuevoProceso({ clientes, proyectos }: { clientes: ClienteOpcion[
             </select>
           </div>
 
-          {error && <p className="text-xs text-estado-mal">{error}</p>}
+          {/* role="alert": el error se inserta con el foco en un botón; sin región viva, un lector
+              de pantalla no lo lee nunca. */}
+          {error && <p role="alert" className="text-xs text-estado-mal">{error}</p>}
 
           <div className="flex justify-end gap-2">
             <button type="button" disabled={enviando} onClick={dialogo.cerrar}

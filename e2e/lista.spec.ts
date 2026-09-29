@@ -131,10 +131,13 @@ test('A5 · con el borrado en vuelo no se puede cancelar ni cerrar', async ({ pa
   await page.goto('/procesos')
 
   // Se frena la respuesta de la server action para que «en vuelo» sea un estado observable.
+  // 1200 ms y no 2500: el retraso se come el presupuesto de los expect de más abajo.
   await page.route('**/procesos', async route => {
     if (route.request().method() !== 'POST') return route.fallback()
-    await new Promise(r => setTimeout(r, 2500))
-    await route.fallback()
+    await new Promise(r => setTimeout(r, 1200))
+    // Si algo canceló el POST mientras dormía, fallback() rechaza DENTRO del handler y la corrida
+    // se cae por un fallo de infraestructura, no del código bajo prueba.
+    try { await route.fallback() } catch { /* petición ya cancelada */ }
   })
 
   const fila = page.getByRole('row', { name: new RegExp(nombre) })
@@ -149,5 +152,44 @@ test('A5 · con el borrado en vuelo no se puede cancelar ni cerrar', async ({ pa
   await page.keyboard.press('Escape')
   await expect(confirmar).toBeVisible()
 
-  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0)
+  // Timeout generoso: al llegar aquí ya se han gastado los 1200 ms del retraso artificial, y los
+  // 5 s por defecto de expect dejaban la corrida al borde (falló 1 de 12 por timeout en móvil).
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0, { timeout: 15_000 })
+})
+
+test('A6 · si el borrado falla, no se anuncia ni se mueve el foco y la fila sigue', async ({ page }) => {
+  const nombre = await crearProceso(page, 'Proceso que sobrevive')
+  await page.goto('/procesos')
+
+  /* La señal de «acabo de borrar» se pone ANTES del await y solo se retira si la promesa resuelve,
+     así que cualquier rechazo que no sea el redirect del éxito —red caída, 500, sesión caducada,
+     un intruso sin fila en profiles— la dejaba pegada. Aquí se aborta el POST de la acción para
+     reproducir esa familia entera con el caso más barato. */
+  await page.route('**/procesos', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await route.abort('failed')
+  })
+
+  const fila = page.getByRole('row', { name: new RegExp(nombre) })
+  await fila.getByRole('button', { name: `Eliminar ${nombre}`, exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar', exact: true }).click()
+
+  // El fallo de transporte tira la pantalla al error boundary (precio aceptado de no envolver la
+  // acción en try/catch). Lo que importa es lo que pasa al VOLVER a la lista.
+  await page.unroute('**/procesos')
+  await page.goto('/procesos')
+
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText('')
+  expect(await page.evaluate(() => document.activeElement?.id ?? '')).not.toBe('procesos-titulo')
+
+  // Y la señal no se queda para envenenar la visita siguiente.
+  await page.goto('/procesos')
+  await expect(page.getByRole('status')).toHaveText('')
+
+  // Limpieza: el proceso sigue vivo, así que se borra de verdad para no dejar basura.
+  await page.getByRole('row', { name: new RegExp(nombre) })
+    .getByRole('button', { name: `Eliminar ${nombre}`, exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar', exact: true }).click()
+  await expect(page.getByRole('row', { name: new RegExp(nombre) })).toHaveCount(0, { timeout: 15_000 })
 })
