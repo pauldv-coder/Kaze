@@ -1124,7 +1124,9 @@ begin
         and (coalesce(a.estado, 'todo') <> 'todo'
              or exists (select 1 from kaze.action_notes n where n.action_id = a.id)
              or exists (select 1 from kaze.actividades t where t.action_id = a.id)
-             or exists (select 1 from kaze.cambios_plan c where c.action_id = a.id))
+             -- Solo los cambios de FECHA son trabajo: la fila 'alta' es el acta de su propia entrada
+             -- al plan (§4.3), y si la acción se retira se va con ella en cascada.
+             or exists (select 1 from kaze.cambios_plan c where c.action_id = a.id and c.tipo = 'fecha'))
       order by a.contramedida
       limit 1;
     if v_bloqueo is not null then
@@ -1616,6 +1618,43 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
     } finally { await p.borrar() }
   })
 
+  it('el alta con línea base se puede deshacer reabriendo el paso 6', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+      await guardar(carmen, p.id, 5, alPlan('C2'), 1, crypto.randomUUID(), true,
+        { motivo: 'Riesgo nuevo', autorizo: 'R. Andrade' })
+      expect(await accionesPlan(p.id)).toHaveLength(1)
+
+      // La fila 'alta' que acaba de nacer NO es trabajo: reabriendo el paso 6 se puede desmarcar.
+      expect((await marcar(carmen, p.id, 6, false)).error).toBeNull()
+      const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C2', false)]), 2)
+      expect(data).toMatchObject({ resultado: 'ok' })
+      expect(await accionesPlan(p.id)).toEqual([])
+    } finally { await p.borrar() }
+  })
+
+  it('con línea base, varias altas a la vez: una fila por acción', async () => {
+    const p = await proyectoDePrueba()
+    try {
+      await guardar(carmen, p.id, 5, paso5([]), 0)
+      expect((await marcar(carmen, p.id, 6, true)).error).toBeNull()
+      const dos = paso5([prop('P4', 'C4', true), prop('P2', 'C2', true)])
+
+      const { data: sinMotivo } = await guardar(carmen, p.id, 5, dos, 1)
+      expect(sinMotivo).toMatchObject({ resultado: 'falta_motivo', contramedidas: ['C2', 'C4'] })
+
+      await guardar(carmen, p.id, 5, dos, 1, crypto.randomUUID(), true,
+        { motivo: 'Dos frentes', autorizo: 'R. Andrade' })
+      const acciones = await accionesPlan(p.id)
+      expect(acciones.map(a => a.contramedida)).toEqual(['C2', 'C4'])
+      const cambios = await cambiosDe(p.id)
+      expect(cambios).toHaveLength(2)
+      expect(cambios.map(c => c.action_id).sort()).toEqual(acciones.map(a => a.id).sort())
+    } finally { await p.borrar() }
+  })
+
   it('sin línea base no se registra el alta, aunque venga con motivo', async () => {
     const p = await proyectoDePrueba()
     try {
@@ -1652,7 +1691,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
       // Quita C1 (con trabajo) y mete C3 a la vez, con justificación.
       const { data } = await guardar(carmen, p.id, 5, paso5([prop('P1', 'C1', false), prop('P3', 'C3', true)]), 1,
         crypto.randomUUID(), true, { motivo: 'Cambio de enfoque', autorizo: 'R. Andrade' })
-      expect(data).toMatchObject({ resultado: 'bloqueado', contramedida: 'C1' })
+      // Con línea base gana el bloqueo de línea base, no la guardia de trabajo: lo dice el motivo.
+      expect(data).toMatchObject({
+        resultado: 'bloqueado', contramedida: 'C1', motivo: expect.stringContaining('línea base'),
+      })
       expect((await accionesPlan(p.id)).map(a => a.contramedida)).toEqual(['C1'])
       expect(await cambiosDe(p.id)).toEqual([])
     } finally { await p.borrar() }
@@ -1664,9 +1706,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
       await guardar(carmen, p.id, 5, alPlan('C1'), 0)
       const [accion] = await accionesPlan(p.id)
       const base = { action_id: accion.id, motivo: 'M', autorizo: 'A' }
+      const { data: act, error } = await admin.from('actividades')
+        .insert({ action_id: accion.id, orden: 1, nombre: 'Una actividad' }).select('id').single()
+      if (error) throw error
       const malas = [
         { ...base, tipo: 'alta', fin_anterior: '2026-06-20', fin_nuevo: '2026-06-27' },
+        { ...base, tipo: 'alta', fin_nuevo: '2026-06-27' },   // una sola fecha
+        { ...base, tipo: 'alta', actividad_id: act.id },      // un alta es de la acción
         { ...base, tipo: 'fecha' },
+        { ...base, tipo: 'fecha', fin_nuevo: '2026-06-27' },  // una sola fecha
         { ...base, tipo: 'raro' },
       ]
       for (const fila of malas) {
@@ -7002,10 +7050,12 @@ const CAMBIOS: { valor: TipoCambio; texto: string }[] = [
   { valor: 'modificado', texto: 'Modificación' }, { valor: 'eliminado', texto: 'Eliminación' },
 ]
 
-export function PasoContramedidas({ contenido, rev, planificadas }: {
+export function PasoContramedidas({ contenido, rev, planificadas, enElPlan }: {
   contenido: Contramedidas; rev: number
   /** Contramedidas cuya acción ya tiene responsable, inicio, cierre o peso (spec §5.5). */
   planificadas: Cm[]
+  /** Las que YA tienen acción: con línea base, el alta de las demás se registra (§4.3). */
+  enElPlan: Cm[]
 }) {
   const { code, pasos } = useA3()
   const a = useAutoguardado(5, contenido, rev)
@@ -7022,7 +7072,11 @@ export function PasoContramedidas({ contenido, rev, planificadas }: {
       `Se retirará ${perdidas.join(', ')} del plan y se perderán su responsable, fechas y peso. ¿Continuar?`)) return
     // Con línea base, meter una contramedida al plan se permite pero se registra (§4.3): se pide antes
     // el motivo, y el servidor lo exige igualmente (falta_motivo) si alguien se lo salta.
-    const agregadas = lineaBase ? contramedidasAgregadas(c.propuestas, nuevo.propuestas) : []
+    // Contra el plan real, no contra el documento anterior: si el jsonb y actions divergieran, el
+    // servidor pediría el motivo igual y la UI no lo habría preguntado.
+    const agregadas = lineaBase
+      ? contramedidasAgregadas(c.propuestas, nuevo.propuestas).filter(cm => !enElPlan.includes(cm))
+      : []
     if (agregadas.length > 0) { setAlta({ nuevo, contramedidas: agregadas }); return }
     void a.cambiarYa(nuevo)
   }
@@ -7153,7 +7207,8 @@ siguiente guardado, §4.3.)
       const planificadas = plan.acciones
         .filter(x => x.ownerId !== null || x.inicio !== null || x.vence !== null || x.peso !== null)
         .map(x => x.contramedida)
-      return <PasoContramedidas key={cab.id} contenido={contenido} rev={rev} planificadas={planificadas} />
+      const enElPlan = plan.acciones.map(x => x.contramedida)
+      return <PasoContramedidas key={cab.id} contenido={contenido} rev={rev} planificadas={planificadas} enElPlan={enElPlan} />
     }
 ```
 

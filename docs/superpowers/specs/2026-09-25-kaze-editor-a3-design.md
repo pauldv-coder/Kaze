@@ -195,12 +195,13 @@ create table kaze.actividades (
   created_at  timestamptz not null default now()
 );
 
-create table kaze.cambios_plan (                 -- solo inserción
+create table kaze.cambios_plan (
   id            uuid primary key default gen_random_uuid(),
   action_id     uuid not null references kaze.actions(id) on delete cascade,
-  actividad_id  uuid references kaze.actividades(id),   -- no action: ver nota abajo
-  fin_anterior  date not null,
-  fin_nuevo     date not null,
+  actividad_id  uuid references kaze.actividades(id),
+  tipo          text not null default 'fecha' check (tipo in ('fecha','alta')),  -- 'alta': §4.3
+  fin_anterior  date,   -- las dos, solo en 'fecha' (check de forma)
+  fin_nuevo     date,
   motivo        text not null check (length(trim(motivo)) > 0),
   autorizo      text not null check (length(trim(autorizo)) > 0),
   autor_id      uuid references kaze.profiles(id) on delete set null,
@@ -367,8 +368,10 @@ Dentro de `a3_guardar_paso(…, 5, …)`, a partir del contenido que se acaba de
   - **con el paso 6 `done` (línea base), nunca**: **bloqueado** con «El plan está completo (línea
     base): reabre el Paso 6 para retirar Cn.» (decisión del usuario, 2026-09-26);
   - si no, y está **intacta** — `estado` es `todo` o nulo, y no tiene `action_notes`, ni `actividades`,
-    ni `cambios_plan` — se borra, **aunque tenga responsable, inicio, cierre o peso**: antes de la
-    línea base esa planificación se puede descartar, y la UI del paso 5 pide confirmación (§5.5);
+    ni cambios de fecha en `cambios_plan` — se borra, **aunque tenga responsable, inicio, cierre o peso**:
+    antes de la línea base esa planificación se puede descartar, y la UI del paso 5 pide confirmación
+    (§5.5). La fila `tipo = 'alta'` de su propia entrada **no** cuenta como trabajo (si no, un alta con
+    línea base sería irreversible): documenta una entrada al plan y se va con la acción, en cascada;
   - si no, **bloqueado** (§4.2) con la primera contramedida que falle.
   - Solo se bloquean con `for update` las acciones que se van a retirar (las que se quedan no
     frenan los `insert` de actividades o notas durante cada autoguardado).
