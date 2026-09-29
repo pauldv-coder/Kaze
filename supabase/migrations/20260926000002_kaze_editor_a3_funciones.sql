@@ -104,7 +104,9 @@ begin
         and (coalesce(a.estado, 'todo') <> 'todo'
              or exists (select 1 from kaze.action_notes n where n.action_id = a.id)
              or exists (select 1 from kaze.actividades t where t.action_id = a.id)
-             or exists (select 1 from kaze.cambios_plan c where c.action_id = a.id))
+             -- Solo los cambios de FECHA son trabajo: la fila 'alta' es el acta de su propia entrada
+             -- al plan (§4.3), y si la acción se retira se va con ella en cascada.
+             or exists (select 1 from kaze.cambios_plan c where c.action_id = a.id and c.tipo = 'fecha'))
       order by a.contramedida
       limit 1;
     if v_bloqueo is not null then
