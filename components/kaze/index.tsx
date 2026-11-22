@@ -1,6 +1,7 @@
 /* Sistema de diseño de Kaze (módulo de captura de procesos).
    Este barrel NO lleva 'use client': solo reexporta. Los componentes con estado
-   (PanelAprobacion) declaran su propia frontera cliente; el resto son marcado puro o
+   (PanelAprobacion, SelectorVersion, TableroFases, y ColumnaFase/TarjetaActividad, que pintan el
+   nombre editable) declaran su propia frontera cliente; el resto son marcado puro o
    solo reciben callbacks, y funcionan en cualquiera de los dos lados.
    La hoja de estilos se importa aquí, una sola vez. */
 import './kaze.css'
@@ -22,3 +23,4 @@ export { TablaActividades, type TablaActividadesProps, type Actividad } from './
 export { TableroFases, type TableroFasesProps, type FaseTablero, type ActividadTablero, type PasoSecuencia } from './tablero-fases'
 export { TarjetaActividad, type TarjetaActividadProps } from './tarjeta-actividad'
 export { TarjetaDecision, type TarjetaDecisionProps, type Decision, type SalidaDecision } from './tarjeta-decision'
+export { ValorCampo, type ValorCampoProps } from './valor-campo'

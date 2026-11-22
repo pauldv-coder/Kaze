@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { cx } from './cx'
 
-const CONFIRMACION = {
+const CONFIRMACION: Record<string, { glifo: string; label: string }> = {
   confirmado: { glifo: '✓', label: 'Confirmado' },
   sugerencia: { glifo: 'IA', label: 'Sugerencia' },
   pregunta: { glifo: '?', label: 'Pregunta abierta' },
@@ -9,7 +9,8 @@ const CONFIRMACION = {
 }
 
 export interface EstadoConfirmacionProps {
-  estado?: 'confirmado' | 'sugerencia' | 'pregunta' | 'revisar'
+  /** 'confirmado' | 'sugerencia' | 'pregunta' | 'revisar'; acepta el string del modelo (otro valor se pinta como confirmado). */
+  estado?: string
   /** Solo el glifo, con el nombre del estado para lectores de pantalla. */
   compacto?: boolean
   /** Fuente de la información (entrevista, documento…), va en el title. */

@@ -13,15 +13,17 @@ export interface SalidaDecision {
   /** Obsoleto: texto libre para maquetas. */
   siguiente?: string
   porDefecto?: boolean
-  clase?: 'retrabajo' | 'rechazo' | 'cancelacion' | 'excepcion'
+  /** 'retrabajo' | 'rechazo' | 'cancelacion' | 'excepcion' (string del modelo). */
+  clase?: string | null
 }
 
 export interface Decision {
   pregunta: string
   /** Clave de la actividad de la que sale la decisión. */
   origen?: string | null
-  decide?: string
-  tipo?: 'exclusiva' | 'inclusiva' | 'paralela'
+  decide?: string | null
+  /** 'exclusiva' | 'inclusiva' | 'paralela' (string del modelo; otro valor se pinta como exclusiva). */
+  tipo?: string
   salidas: SalidaDecision[]
   /** Guardado al confirmar: la fase del origen en ese momento. */
   contexto?: { faseOrigen?: string | null }
@@ -32,7 +34,8 @@ export interface Decision {
 export interface TarjetaDecisionProps extends Decision {
   /** Obsoleto: texto libre del punto del proceso. */
   punto?: string
-  estado?: 'confirmado' | 'sugerencia' | 'pregunta'
+  /** 'confirmado' | 'sugerencia' | 'pregunta' (string del modelo). */
+  estado?: string
   /** Secuencia actual para mostrar números y calcular la revisión. */
   secuencia?: ActividadSecuenciada[]
   /** Motivos ya calculados; si falta, se calculan con revisarDecision. */
@@ -45,13 +48,17 @@ export interface TarjetaDecisionProps extends Decision {
   onEditar?: () => void
 }
 
-const TIPO_DECISION = {
+const TIPO_DECISION: Record<string, { label: string; bpmn: string }> = {
   exclusiva: { label: 'Solo un camino', bpmn: 'Compuerta exclusiva' },
   inclusiva: { label: 'Uno o varios caminos', bpmn: 'Compuerta inclusiva' },
   paralela: { label: 'Todos a la vez', bpmn: 'Compuerta paralela' },
 }
 
-const CLASES_SALIDA = { retrabajo: 'Retrabajo', rechazo: 'Rechazo', cancelacion: 'Cancelación', excepcion: 'Excepción' }
+/** El tipo del modelo es un string: el rombo solo se dibuja para los tres de compuerta; otro valor cae en
+    exclusiva, igual que su texto (TIPO_DECISION[tipo] ?? exclusiva). */
+const compuerta = (tipo: string): 'exclusiva' | 'inclusiva' | 'paralela' => (tipo === 'inclusiva' || tipo === 'paralela' ? tipo : 'exclusiva')
+
+const CLASES_SALIDA: Record<string, string> = { retrabajo: 'Retrabajo', rechazo: 'Rechazo', cancelacion: 'Cancelación', excepcion: 'Excepción' }
 
 export function TarjetaDecision({ pregunta, punto, decide, tipo = 'exclusiva', salidas, estado = 'confirmado',
   origen, secuencia, motivos: motivosProp, contexto, aceptados,
@@ -102,7 +109,7 @@ export function TarjetaDecision({ pregunta, punto, decide, tipo = 'exclusiva', s
       <dl className="kz-dec__meta">
         <dt>Dónde</dt><dd>{puntoVista}</dd>
         <dt>Decide</dt><dd>{decide || <ValorCampo valor="desconocido" />}</dd>
-        <dt>Tipo</dt><dd><span className="kz-dec__type"><ElementoBPMN tipo={tipo} tamano={18} />{t.label}</span><span className="kz-dec__bpmn"> · {t.bpmn}</span></dd>
+        <dt>Tipo</dt><dd><span className="kz-dec__type"><ElementoBPMN tipo={compuerta(tipo)} tamano={18} />{t.label}</span><span className="kz-dec__bpmn"> · {t.bpmn}</span></dd>
       </dl>
       <ol className="kz-dec__outs">
         {(salidas || []).map((s, i) => {

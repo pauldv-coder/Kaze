@@ -3,34 +3,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { codigoActividad, numerarActividades, secuenciaActividades, type ActividadSecuenciada } from '@/lib/captura/secuencia'
+import type { ActividadTablero, FaseTablero } from '@/lib/captura/modelo'
 import { ColumnaFase } from './columna-fase'
 import { cx } from './cx'
 import { TarjetaActividad } from './tarjeta-actividad'
 
-/** Actividad dentro de una fase del tablero. Es un `type` (no `interface`) para que encaje en
- *  `ActividadEnFase` de `@/lib/captura/secuencia`, que tiene firma de índice. */
-export type ActividadTablero = {
-  clave: string
-  nombre: string
-  responsable?: string | null
-  entregable?: string | null
-  estado?: 'confirmado' | 'sugerencia' | 'pregunta'
-}
-
-/** Fase del tablero. Es la forma rica de `FaseEnTablero` (`@/lib/captura/secuencia`): todo
- *  `FaseTablero` es un `FaseEnTablero`, así que la numeración sale de `lib/captura`. */
-export interface FaseTablero {
-  id: string
-  nombre: string
-  objetivo?: string
-  entrada?: string | null
-  entregables?: string[]
-  salida?: string | null
-  /** La columna «Sin fase»: sus actividades no se numeran. */
-  sinFase?: boolean
-  /** En orden: de arriba abajo es la secuencia. */
-  actividades: ActividadTablero[]
-}
+/* Fase y actividad del tablero: las de `@/lib/captura/modelo` (lo que devuelve `fasesTablero`),
+   que extienden `FaseEnTablero`/`ActividadEnFase` de `lib/captura/secuencia`. Son más anchas que las
+   del `.d.ts` del DS (objetivo: string | null, estado: string) para aceptar el modelo tal cual. */
+export type { ActividadTablero, FaseTablero }
 
 /** Nombre del `.d.ts` del sistema de diseño para la fila de la secuencia: es la de `lib/captura`. */
 export type PasoSecuencia = ActividadSecuenciada
@@ -184,11 +165,14 @@ export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada,
   }
 
   // indice: posición en la columna destino SIN contar la tarjeta que se mueve.
-  const aplicar = (clave: string, faseDestino: string, indice: number) => {
+  // Devuelve si movió algo. No mueve si la tarjeta o la fase destino ya no existen (pudo
+  // borrarlas el consumidor durante el arrastre): así nunca se pierde la tarjeta.
+  const aplicar = (clave: string, faseDestino: string, indice: number): boolean => {
     const prev = fasesRef.current
     const o = buscar(clave, prev)
-    if (!o) return
-    if (o.fase === faseDestino && o.indice === indice) return
+    if (!o) return false
+    if (o.fase === faseDestino && o.indice === indice) return false
+    if (!prev.some(f => f.id === faseDestino)) return false
     const sinElla = prev.map(f => f.id === o.fase ? { ...f, actividades: f.actividades.filter(a => a.clave !== clave) } : f)
     const sig = sinElla.map(f => {
       if (f.id !== faseDestino) return f
@@ -203,13 +187,14 @@ export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada,
     setFases(sig)
     setCambiadas(ch)
     const fd = sig.find(f => f.id === faseDestino)
-    if (!fd) return
+    if (!fd) return true
     const pos = fd.actividades.findIndex(a => a.clave === clave) + 1
     const cod = codigoActividad(despues[clave], prefijo)
     setAviso('«' + o.act.nombre + '» movida a ' + fd.nombre + ', posición ' + pos + ' de ' + fd.actividades.length + '. ' +
       (cod ? 'Ahora es ' + cod + '.' : 'Queda sin número.'))
     enfocar.current = clave
     if (onCambio) onCambio(sig, secuenciaActividades(sig, prefijo))
+    return true
   }
 
   const destinoEn = (x: number, y: number, clave: string): Destino | null => {
@@ -268,12 +253,16 @@ export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada,
     if (!p) return
     setDrag(null)
     if (p.activo) {
-      // Lo que el consumidor mandó durante el arrastre queda visto aquí (como en el prototipo):
-      // si se suelta en una columna manda el movimiento; si no, se adopta lo del consumidor.
+      // Lo que el consumidor mandó durante el arrastre se adopta ANTES de aplicar el movimiento,
+      // que parte de ahí (en el prototipo partía del estado de antes del arrastre: soltar en otra
+      // columna pisaba el cambio externo con onCambio, y soltar en el mismo sitio dejaba el
+      // tablero desfasado). Si no hay movimiento, se pintan las fases del consumidor.
+      const externo = fasesProp !== fuente
       setFuente(fasesProp)
+      if (externo) fasesRef.current = normalizarFases(fasesProp)
       const d = destinoEn(e.clientX, e.clientY, p.clave)
-      if (d) aplicar(p.clave, d.fase, d.indice)
-      else { const sig = normalizarFases(fasesProp); fasesRef.current = sig; setFases(sig) }
+      const movio = d ? aplicar(p.clave, d.fase, d.indice) : false
+      if (!movio && (externo || !d)) { const sig = externo ? fasesRef.current : normalizarFases(fasesProp); fasesRef.current = sig; setFases(sig) }
     } else if (p.tipo !== 'touch') {
       tocar(p.clave, p.enNombre)
     }

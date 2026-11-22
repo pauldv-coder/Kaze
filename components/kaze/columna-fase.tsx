@@ -1,3 +1,5 @@
+'use client'
+
 import type * as React from 'react'
 import { cx } from './cx'
 import { NombreEnLinea } from './nombre-en-linea'
@@ -7,7 +9,8 @@ import { ValorCampo } from './valor-campo'
 export interface ColumnaFaseProps extends React.HTMLAttributes<HTMLElement> {
   nombre: string
   numero?: number
-  objetivo?: string
+  /** Texto del modelo: null o 'desconocido' = falta; 'na' = no aplica. */
+  objetivo?: string | null
   entrada?: string | null
   entregables?: string[]
   salida?: string | null

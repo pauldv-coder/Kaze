@@ -1,3 +1,5 @@
+'use client'
+
 import { Fragment } from 'react'
 import type * as React from 'react'
 import { cx } from './cx'
@@ -15,7 +17,8 @@ export interface TarjetaActividadProps extends React.HTMLAttributes<HTMLDivEleme
   nombre: string
   responsable?: string | null
   entregable?: string | null
-  estado?: 'confirmado' | 'sugerencia' | 'pregunta'
+  /** 'confirmado' | 'sugerencia' | 'pregunta'; acepta el string del modelo (otro valor se pinta como confirmado). */
+  estado?: string
   /** Muestra el asa y el cursor de arrastre (lo pone TableroFases). */
   arrastrable?: boolean
   /** Copia flotante que sigue al puntero. */
