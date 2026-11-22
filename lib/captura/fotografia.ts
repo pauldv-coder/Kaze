@@ -20,12 +20,16 @@
    copia campo a campo solo lo conocido (lista blanca) y completa lo ausente con valores vacíos. */
 
 import { formatosDelModelo, tieneValor, TIPOS_EVENTO } from './modelo'
+import {
+  booleano, cadena, cadenas, esObj, finito, numero, obj, objetos, texto, una,
+  EJECUCIONES, MOMENTOS, TIPOS_CICLO, TIPOS_EVENTO_IDS, TIPOS_INICIO, TIPOS_REFERENCIA, type Obj,
+} from './leer'
 import { narrarProceso } from './narrador'
 import type { Parrafo, ProcesoNarrable, Sipoc } from './narrador'
 import { anexosDe } from './anexos'
 import { etiquetaVersion } from './aprobacion'
 import type {
-  Actividad, Ciclo, Decision, Evento, Fase, Numero, ProcesoDoc, Referencia, Salida, TipoEvento, Version, VersionId,
+  Actividad, Ciclo, Decision, Evento, Fase, ProcesoDoc, Referencia, Salida, Version, VersionId,
 } from './tipos'
 
 /* ---------- la fotografía, tal como se guarda ---------- */
@@ -52,27 +56,7 @@ export interface Fotografia {
 
 /* ---------- lectura defensiva (lista blanca) ---------- */
 
-type Obj = Record<string, unknown>
-const obj = (v: unknown): Obj => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})
-const esObj = (v: unknown): boolean => v !== null && typeof v === 'object' && !Array.isArray(v)
-const arreglo = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-const objetos = (v: unknown): Obj[] => arreglo(v).filter(esObj).map(obj)
-const cadena = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
-const texto = (v: unknown): string | null => (typeof v === 'string' ? v : null)
-const cadenas = (v: unknown): string[] => arreglo(v).filter((x): x is string => typeof x === 'string')
-const booleano = (v: unknown, d: boolean): boolean => (typeof v === 'boolean' ? v : d)
-const finito = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const numero = (v: unknown): Numero => (finito(v) ? v : v === 'desconocido' || v === 'na' ? v : null)
-function una<T extends string>(v: unknown, opciones: readonly T[], d: T): T {
-  return opciones.find(o => o === v) ?? d
-}
-
-const TIPOS_INICIO = ['ninguno', 'mensaje', 'tiempo', 'condicion'] as const
-const TIPOS_REFERENCIA = ['interna', 'externa', 'ley', 'otra'] as const
-const EJECUCIONES = ['persona', 'sistema', 'automatizacion'] as const
-const MOMENTOS = ['antes', 'durante', 'despues'] as const
-const TIPOS_CICLO = ['', 'repite', 'porCada'] as const
-const TIPOS_EVENTO_IDS = Object.keys(TIPOS_EVENTO) as TipoEvento[]
+// Los lectores y los valores cerrados son los de leer.ts (los comparte documento.ts).
 
 const leerReferencia = (o: Obj): Referencia => ({
   id: cadena(o.id), codigo: texto(o.codigo), nombre: cadena(o.nombre), tipo: una(o.tipo, TIPOS_REFERENCIA, 'otra'), enlace: texto(o.enlace),
