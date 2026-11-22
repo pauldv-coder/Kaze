@@ -2919,6 +2919,16 @@ export default async function ProcesoPage({ params, searchParams }: {
 > Además, de la revisión de la 4.6: un e2e de **Atrás/Adelante** (editar, ir a la lista, `goBack`, ver el valor guardado y
 > editar sin conflicto: el arreglo va en la 4.6), y que **`beforeunload` vea el borrador de un `Campo` con el foco**
 > (hoy Ctrl+W con un campo a medio escribir pierde el texto sin avisar).
+> De la re-revisión de la 4.6:
+> - **Atrás pierde la pestaña y la versión**: Next restaura la carga en caché con el `enlace` de la primera carga y el
+>   editor reescribe la URL para que coincida (se ve el As-Is aunque se estuviera en el To-Be; pasa igual con
+>   `router.replace`). Tomar el enlace inicial de la URL en el cliente (`useSearchParams`, que Next mantiene al día con
+>   el `replaceState` nativo) en vez del `enlace` del servidor. Va en el mismo e2e de Atrás.
+> - **Ventana de conflicto contra la propia escritura tras Atrás**: si el usuario edita antes de que vuelva
+>   `revisionProcesoAction`, su guardado bloquea la conciliación, sale con el rev viejo y da un conflicto falso. Con
+>   latencia normal es un ida y vuelta; decidir si no se deja editar hasta conciliar, o documentarlo.
+> - Sin cobertura automática todavía: la conciliación al montar, el foco inicial del `Modal`, el `aria-hidden` de
+>   «· hace N» y el texto para lector del «!» de las pestañas. Que los e2e de esta tarea los fijen.
 
 **Files:** Create `.../_components/tab-resumen.tsx` · Test `e2e/resumen.spec.ts`
 
@@ -3037,6 +3047,10 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 - [ ] **Step 5:** PASS. **Step 6: Commit** `feat(procesos): To-Be y versión siguiente desde el servidor`
 
 ### Task 4.13: Móvil (400 px) y cierre de F4
+
+> **De la 4.6 (2026-11-22):** a 400 px un error de guardado solo se ve como un punto rojo (el texto va oculto solo a
+> la vista: el lector de pantalla sí lo anuncia, pero quien mira el teléfono no ve «No se pudo guardar»). Y el panel
+> de Historial se sale por la izquierda.
 
 **Files:** `captura.css` (solo si hace falta) · Test `e2e/movil.spec.ts`
 - [ ] **Step 1: Test (M1–M2, B4 a 400 px):** proyecto `movil`: en Listar el tablero se desplaza dentro de
