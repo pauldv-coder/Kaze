@@ -2,7 +2,8 @@
    navegador. Nada de Next, del DOM ni de `server-only`. */
 import type { EstadoCola, MotivoError } from '@/lib/captura/guardado'
 import type { EstadoVersion, ProcesoDoc, ProcesoVista, VersionId } from '@/lib/captura/tipos'
-import { relativo } from '@/lib/captura/modelo'
+import { bloqueada, conInfoDeVersiones, relativo, sinInfoDeVersiones } from '@/lib/captura/modelo'
+import { mismoJson } from '@/lib/captura/json'
 
 /* ---------- red ---------- */
 
@@ -127,6 +128,30 @@ export function infoDeCargado(p: { numeros: { asis: number; tobe: number | null 
  *  recarga. */
 export function infoParaConflicto(doc: ProcesoDoc, conocida: InfoVersiones): InfoVersiones {
   return { asis: conocida.asis, tobe: doc.versiones.tobe ? (conocida.tobe ?? { numero: 1, estado: 'borrador' }) : null }
+}
+
+/* ---------- conciliar con el servidor ---------- */
+
+/** Al montar (spec §5.2): con Atrás/Adelante Next restaura la página de su caché, con el `inicial` y el rev
+ *  de entonces; sin esto el primer cambio daría un conflicto contra la propia escritura. Se adopta lo del
+ *  servidor solo si su rev es mayor y no hay nada propio en juego (ni historia ni pendientes): si el
+ *  usuario ya editó, su guardado traerá un conflicto normal. También vale tras un conflicto cuya recarga
+ *  encuentra un rev más nuevo todavía. */
+export function debeConciliar(a: { revServidor: number; revCola: number; hayHistoria: boolean; hayPendientes: boolean }): boolean {
+  return a.revServidor > a.revCola && !a.hayHistoria && !a.hayPendientes
+}
+
+/** Tras un rechazo por bloqueo (spec §5.4): cada versión bloqueada en el servidor se toma del servidor;
+ *  la ficha del proceso y la versión libre se quedan como estaban en la copia local (se pueden editar con
+ *  la versión bloqueada). La existencia del To-Be la decide el servidor. `difiere`: la copia resultante no
+ *  es la del servidor, así que hay que volver a guardarla. */
+export function fusionarTrasBloqueo(local: ProcesoVista, servidor: ProcesoDoc, info: InfoVersiones): { proceso: ProcesoVista; difiere: boolean } {
+  const loc = sinInfoDeVersiones(local)
+  const asis = bloqueada(info.asis.estado) ? servidor.versiones.asis : loc.versiones.asis
+  const st = servidor.versiones.tobe
+  const tobe = st === null ? null : (!loc.versiones.tobe || (info.tobe !== null && bloqueada(info.tobe.estado)) ? st : loc.versiones.tobe)
+  const doc: ProcesoDoc = { ...loc, versiones: { asis, tobe } }
+  return { proceso: conInfoDeVersiones(doc, info), difiere: !mismoJson(doc, servidor) }
 }
 
 /* ---------- enlace: pestaña, subvista y versión en la URL ---------- */

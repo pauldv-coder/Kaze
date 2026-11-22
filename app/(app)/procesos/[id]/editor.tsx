@@ -9,7 +9,7 @@
      efectos dentro del updater de `setPila`, que StrictMode corre dos veces.
    - `bloqueada(m)` → `bloqueada(m.estado)`; `op.forzar` ya no existe: crear el To-Be y la versión
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
-   - Pestaña, subvista y versión viven en la URL (`router.replace`).
+   - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11. */
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -20,14 +20,14 @@ import { revisarDecision } from '@/lib/captura/secuencia'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama, type ResultadoRevision } from '@/lib/captura/bpmn/validar'
 import {
-  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, conCambio, deshacerUno, entraEnBloqueo, esCorteDeRed,
+  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, esCorteDeRed, fusionarTrasBloqueo,
   historiaInicial, infoDe, infoDeCargado, infoParaConflicto, propsIndicador, rehacerUno, volverA as volverAPaso,
   type Enlace, type Historia, type InfoVersiones, type Pestana, type Subvista,
 } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
-import { guardarProcesoAction, recargarProcesoAction } from '../actions'
+import { guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
 import { Aviso } from './_components/ui'
@@ -69,7 +69,7 @@ export interface EditorProps {
  *  `NEXT_REDIRECT` (node_modules/next/dist/client/components/app-router.js:181-197). */
 const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
 
-type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId }
+type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
 
 /** Reinyecta número y estado en cada copia de la historia (tras un conflicto, cuando llega la info real). */
 const conInfo = (h: Historia<ProcesoVista>, info: InfoVersiones): Historia<ProcesoVista> => {
@@ -106,39 +106,64 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const fijarHist = useCallback((h: Historia<ProcesoVista>) => { histRef.current = h; setHist(h) }, [])
   const programar = useCallback((p: ProcesoVista) => { colaRef.current?.programar(sinInfoDeVersiones(p)) }, [])
 
-  /** Tras un conflicto o un bloqueo, lo que el servidor tiene. Solo lee, así que no va por `exclusivo`. */
+  /** Tras un conflicto, un bloqueo o al montar, lo que el servidor tiene. Solo lee, así que no va por
+   *  `exclusivo`; el `fijarRev` que haga lleva el rev leído con el documento que pasa a ser la base. */
   const recargar = useCallback(async (motivo: Recarga) => {
     let r: Awaited<ReturnType<typeof recargarProcesoAction>>
     try {
       r = await recargarProcesoAction(id)
     } catch (e) {
-      if (esCorteDeRed(e)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.')
+      if (esCorteDeRed(e)) { if (motivo.tipo !== 'conciliar') setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.') }
       else relanzar(e)           // la sesión caducada: que Next navegue a /login
       return
     }
-    if (!r.ok) { setAviso(r.error + '.'); return }
+    if (!r.ok) { if (motivo.tipo !== 'conciliar') setAviso(r.error + '.'); return }
+    const cola = colaRef.current
+    if (!cola) return            // desmontado mientras viajaba
     const p = r.proceso
-    if (motivo.tipo === 'conflicto') {
-      // El conflicto trajo el documento pero no número ni estado. Con el mismo rev, el documento es el
-      // que ya se ve: se completa la info (también en lo editado desde entonces). Con otro rev hubo más
-      // cambios, y el próximo guardado traerá su propio conflicto: no se toca nada.
-      if (p.rev !== motivo.rev) return
-      fijarHist(conInfo(histRef.current, infoDeCargado(p)))
+    const adoptar = () => {
+      cola.fijarRev(p.rev)
+      fijarHist(historiaInicial(conInfoDeVersiones(p.documento, infoDeCargado(p))))
       setSolicitudes(r.solicitudes)
+      setExtRev(x => x + 1)
+      setGuardado(g => (g.estado === 'guardado' ? { ...g, en: p.updatedAt } : g))
+    }
+    const sinNadaPropio = () => debeConciliar({ revServidor: p.rev, revCola: cola.rev,
+      hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0, hayPendientes: cola.hayPendientes() })
+    if (motivo.tipo === 'conciliar') {
+      if (sinNadaPropio()) adoptar()
       return
     }
-    // Bloqueo: solo si la cola sigue parada en él. Si ya salió otra copia (el usuario editó otra
-    // versión), esa copia sigue su curso y un conflicto, si lo hay, trae lo vigente.
-    const cola = colaRef.current
-    const e = cola?.estado
-    if (!cola || !e || e.estado !== 'error' || e.motivo !== 'bloqueada') return
-    cola.fijarRev(p.rev)       // rev del servidor, leído con el documento que pasa a ser la base
-    fijarHist(historiaInicial(conInfoDeVersiones(p.documento, infoDeCargado(p))))
+    if (motivo.tipo === 'conflicto') {
+      // El conflicto trajo el documento pero no número ni estado. Con el mismo rev, el documento es el
+      // que ya se ve: se completa la info (también en lo editado desde entonces). Con un rev más nuevo
+      // y nada propio en juego, se adopta entero (si no, número y estado quedarían viejos hasta el
+      // próximo conflicto). Si el usuario ya editó, su guardado traerá otro conflicto: no se toca nada.
+      if (p.rev === motivo.rev) {
+        fijarHist(conInfo(histRef.current, infoDeCargado(p)))
+        setSolicitudes(r.solicitudes)
+      } else if (sinNadaPropio()) adoptar()
+      return
+    }
+    // Bloqueo: solo si la cola sigue parada en él. Si ya salió otra copia, esa sigue su curso.
+    const e = cola.estado
+    if (e.estado !== 'error' || e.motivo !== 'bloqueada') return
+    if (p.rev !== cola.rev) {
+      // Alguien escribió entre el rechazo y la recarga: lo vigente manda, como en un conflicto (§5.3).
+      adoptar()
+      setAviso(AVISO_CONFLICTO)
+      return
+    }
+    // Mismo rev: el servidor es la base exacta de la copia rechazada. Las versiones bloqueadas vuelven a
+    // lo del servidor y la ficha y la versión libre se conservan y se vuelven a guardar (spec §5.4).
+    const { proceso, difiere } = fusionarTrasBloqueo(histRef.current.local, p.documento, infoDeCargado(p))
+    fijarHist(historiaInicial(proceso))
     setSolicitudes(r.solicitudes)
     setExtRev(x => x + 1)
+    if (difiere) programar(proceso)
     const est = motivo.version === 'tobe' ? p.estados.tobe : p.estados.asis
     setAviso(est && bloqueada(est) ? avisoBloqueada(est) : AVISO_CONFLICTO)
-  }, [id, fijarHist])
+  }, [id, fijarHist, programar])
 
   const alCambiarEstado = useEffectEvent((e: EstadoCola) => {
     const antes = estadoPrevio.current
@@ -173,6 +198,27 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       cola.destruir()
     }
   }, [id])
+
+  // Conciliar al montar (spec §5.2): con Atrás/Adelante Next restaura la página de su caché, con el
+  // `inicial` de entonces. Primero solo el rev (barato); el documento, solo si hace falta.
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      let r: Awaited<ReturnType<typeof revisionProcesoAction>>
+      try {
+        r = await revisionProcesoAction(id)
+      } catch (e) {
+        if (!esCorteDeRed(e)) relanzar(e)
+        return
+      }
+      const cola = colaRef.current
+      if (!vivo || !r.ok || !cola) return
+      if (!debeConciliar({ revServidor: r.rev, revCola: cola.rev, hayPendientes: cola.hayPendientes(),
+        hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0 })) return
+      await recargar({ tipo: 'conciliar' })
+    })()
+    return () => { vivo = false }
+  }, [id, recargar])
 
   const version = vista.version
   const cambiar: Cambiar = useCallback((etiqueta, fn, op = {}) => {
@@ -247,9 +293,12 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   // Pestaña, subvista y versión en la URL. Sin lo que es por defecto: abrir el editor no la reescribe.
   const buscar = buscarDeEnlace({ v: version, tab: vista.tab, sub: vista.sub })
+  // `replaceState` y no `router.replace` (spec §5.2): este último vuelve a ejecutar la página del servidor
+  // y relee todo en cada cambio de pestaña. Next integra el `replaceState` nativo en su router
+  // (node_modules/next/dist/docs/01-app/01-getting-started/04-linking-and-navigating.md, «Native History API»).
   useEffect(() => {
-    if (window.location.search !== buscar) router.replace(window.location.pathname + buscar, { scroll: false })
-  }, [buscar, router])
+    if (window.location.search !== buscar) window.history.replaceState(null, '', window.location.pathname + buscar + window.location.hash)
+  }, [buscar])
 
   // Alto de la cabecera fija: los paneles pegajosos (lista de actividades, revisión) se ubican debajo.
   useLayoutEffect(() => {

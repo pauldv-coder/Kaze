@@ -92,6 +92,14 @@ describe('copiarTexto', () => {
     expect(t.remove).toHaveBeenCalled()
   })
 
+  it('si execCommand no copia, devuelve false y quita el textarea', async () => {
+    vi.stubGlobal('navigator', {})
+    const t = { value: '', setAttribute: vi.fn(), style: { cssText: '' }, select: vi.fn(), remove: vi.fn() }
+    vi.stubGlobal('document', { createElement: () => t, body: { appendChild: vi.fn() }, execCommand: vi.fn(() => false) })
+    expect(await copiarTexto('hola')).toBe(false)
+    expect(t.remove).toHaveBeenCalled()
+  })
+
   it('si nada funciona, devuelve false', async () => {
     vi.stubGlobal('navigator', {})
     vi.stubGlobal('document', {

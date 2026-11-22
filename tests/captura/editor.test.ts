@@ -3,6 +3,7 @@ import {
   esCorteDeRed, propsIndicador, TEXTO_MOTIVO, avisarAlSalir, entraEnBloqueo,
   historiaInicial, conCambio, deshacerUno, rehacerUno, volverA, MAX_PILA,
   infoDe, infoDeCargado, infoParaConflicto, leerEnlace, buscarDeEnlace, avisoBloqueada,
+  debeConciliar, fusionarTrasBloqueo,
 } from '@/lib/captura/editor'
 import type { EstadoCola } from '@/lib/captura/guardado'
 import type { ProcesoDoc, ProcesoVista } from '@/lib/captura/tipos'
@@ -102,6 +103,17 @@ describe('historia: cambiar, deshacer, rehacer y volver (app.jsx:78-130)', () =>
     expect(r.etiqueta).toBe('Dos')
     expect(r.historia).toEqual({ local: 'c', pila: [{ etiqueta: 'Uno', estado: 'a', en: 't1' }, { etiqueta: 'Dos', estado: 'b', en: 't4' }], rehacer: [] })
   })
+  it('rehacer en el borde de 60 no pierde ni duplica pasos', () => {
+    let h = historiaInicial(0)
+    for (let i = 1; i <= MAX_PILA; i++) h = conCambio(h, 'c' + i, i, 't')
+    expect(h.pila).toHaveLength(60)
+    const r = rehacerUno(deshacerUno(h, 't')!.historia, 't')!.historia
+    expect(r.local).toBe(60)
+    expect(r.pila).toHaveLength(60)
+    expect(r.pila[0].estado).toBe(0)
+    expect(r.pila[59].estado).toBe(59)
+    expect(r.rehacer).toEqual([])
+  })
   it('deshacer y rehacer en vacío no hacen nada', () => {
     expect(deshacerUno(historiaInicial('a'), 't')).toBeNull()
     expect(rehacerUno(historiaInicial('a'), 't')).toBeNull()
@@ -167,11 +179,59 @@ describe('enlace (pestaña, subvista y versión en la URL)', () => {
     expect(buscarDeEnlace({ v: 'asis', tab: 'resumen', sub: null })).toBe('')
     expect(buscarDeEnlace({ v: 'asis', tab: 'fases', sub: null })).toBe('?tab=fases')
     expect(buscarDeEnlace({ v: 'tobe', tab: 'actividades', sub: 'caracterizar' })).toBe('?v=tobe&tab=actividades&sub=caracterizar')
+    expect(buscarDeEnlace({ v: 'tobe', tab: 'resumen', sub: null })).toBe('?v=tobe')
   })
   it('ida y vuelta', () => {
     for (const e of [{ v: 'tobe', tab: 'diagrama', sub: null }, { v: 'asis', tab: 'resumen', sub: 'tabla' }] as const) {
       const sp = Object.fromEntries(new URLSearchParams(buscarDeEnlace(e)))
       expect(leerEnlace(sp, true)).toEqual(e)
     }
+  })
+})
+
+describe('debeConciliar (volver con Atrás: Next restaura la página con datos viejos)', () => {
+  const base = { revServidor: 7, revCola: 5, hayHistoria: false, hayPendientes: false }
+  it('adopta el servidor si su rev es mayor y no hay nada propio en juego', () => {
+    expect(debeConciliar(base)).toBe(true)
+  })
+  it('no, con el mismo rev o uno menor', () => {
+    expect(debeConciliar({ ...base, revServidor: 5 })).toBe(false)
+    expect(debeConciliar({ ...base, revServidor: 4 })).toBe(false)
+  })
+  it('no, si el usuario ya editó o hay algo pendiente: lo resolverá el conflicto', () => {
+    expect(debeConciliar({ ...base, hayHistoria: true })).toBe(false)
+    expect(debeConciliar({ ...base, hayPendientes: true })).toBe(false)
+  })
+})
+
+describe('fusionarTrasBloqueo (spec §5.4: el bloqueo no se lleva la ficha)', () => {
+  const ver = (n: string) => ({ fases: [{ id: 'f', nombre: n }], sinFase: [], actividades: {}, decisiones: [], diagrama: {} })
+  const local = { nombre: 'P', objetivo: 'Objetivo nuevo', versiones: {
+    asis: { ...ver('editada'), numero: 1, estado: 'borrador' }, tobe: { ...ver('tobe local'), numero: 1, estado: 'borrador' },
+  } } as unknown as ProcesoVista
+  const servidor = { nombre: 'P', objetivo: 'Objetivo viejo', versiones: { asis: ver('original'), tobe: ver('tobe servidor') } } as unknown as ProcesoDoc
+  const info = { asis: { numero: 1, estado: 'revision' as const }, tobe: { numero: 1, estado: 'borrador' as const } }
+  it('la versión bloqueada sale del servidor; la ficha y la versión libre, de la copia local', () => {
+    const r = fusionarTrasBloqueo(local, servidor, info)
+    expect(r.proceso.objetivo).toBe('Objetivo nuevo')
+    expect(r.proceso.versiones.asis.fases[0].nombre).toBe('original')
+    expect(r.proceso.versiones.asis.estado).toBe('revision')
+    expect(r.proceso.versiones.tobe!.fases[0].nombre).toBe('tobe local')
+    expect(r.difiere).toBe(true)
+  })
+  it('las dos bloqueadas: las dos del servidor', () => {
+    const r = fusionarTrasBloqueo(local, servidor, { ...info, tobe: { numero: 1, estado: 'aprobado' } })
+    expect(r.proceso.versiones.tobe!.fases[0].nombre).toBe('tobe servidor')
+    expect(r.proceso.versiones.tobe!.estado).toBe('aprobado')
+  })
+  it('sin nada propio que conservar, no hay que volver a guardar', () => {
+    const igual = { ...local, objetivo: 'Objetivo viejo', versiones: { ...local.versiones, tobe: { ...local.versiones.tobe!, ...ver('tobe servidor') } } } as unknown as ProcesoVista
+    expect(fusionarTrasBloqueo(igual, servidor, info).difiere).toBe(false)
+  })
+  it('la estructura del To-Be manda la del servidor', () => {
+    const sinTobe = { ...servidor, versiones: { ...servidor.versiones, tobe: null } } as ProcesoDoc
+    expect(fusionarTrasBloqueo(local, sinTobe, { ...info, tobe: null }).proceso.versiones.tobe).toBeNull()
+    const localSinTobe = { ...local, versiones: { ...local.versiones, tobe: null } } as ProcesoVista
+    expect(fusionarTrasBloqueo(localSinTobe, servidor, info).proceso.versiones.tobe!.fases[0].nombre).toBe('tobe servidor')
   })
 })

@@ -122,6 +122,21 @@ export async function recargarProcesoAction(id: unknown): Promise<ProcesoRecarga
   }
 }
 
+/** Solo el rev vigente: el editor lo consulta al montar para conciliar una página restaurada por
+ *  Atrás/Adelante (spec §5.2) sin bajar el documento entero cada vez que se abre. Query en línea porque
+ *  lib/data/procesos.ts no tiene una lectura solo del rev; si se agrega, esto pasa a usarla. */
+export async function revisionProcesoAction(id: unknown): Promise<{ ok: true; rev: number } | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id)) return { ok: false, error: 'Datos inválidos' }
+  const { data, error } = await supabase.from('procesos').select('rev').eq('id', id).maybeSingle()
+  if (error) {
+    console.error('[procesos] revisionProceso falló', error)
+    return { ok: false, error: 'No se pudo leer el proceso' }
+  }
+  if (!data) return { ok: false, error: 'El proceso no existe' }
+  return { ok: true, rev: data.rev }
+}
+
 /** §5.5. No toca el rev (los vínculos son columnas, no el documento): no va por `cola.exclusivo`. */
 export async function cambiarVinculosAction(id: unknown, clientId: unknown, projectId: unknown): Promise<{ ok: true } | ErrorAccion> {
   const { supabase } = await requireMiembro()
