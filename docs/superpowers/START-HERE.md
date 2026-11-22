@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-09-28**.
+> Léeme primero al retomar. Última actualización: **2026-11-21**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -18,15 +18,15 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-09-28:**
+**Estado de las fases (§3 del plan), a 2026-11-21:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
 | F0 Preparación | 0.1–0.3 | ✅ `f334328`, `7770156`, `2eac14f` |
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
-| F3 Lista | 3.1–3.2 | 🔄 **siguiente: 3.1** |
-| F4 Editor | 4.1–4.13 | ⬜ |
+| F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
+| F4 Editor | 4.1–4.13 | 🔄 **siguiente: 4.1** |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -59,8 +59,14 @@
   arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
   update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
 
-**Siguiente: F3** (3.1 ítem de la sidebar, 3.2 lista y «Nuevo proceso»). Antes de la 3.2, ojo: sus e2e
-necesitan el stack levantado y seedeado.
+**Siguiente: F4** (4.1 estilos del DS y del módulo). F3 dejó dos reglas que aplican a todo F4–F7, ya en la
+sección 1 del plan: **en las server actions lo esperable se devuelve (`{ ok:false, error }`) y solo
+`redirect()` lanza**; y los diálogos usan `app/(app)/procesos/use-dialogo.ts` (candado en vuelo incluido).
+
+**Pendiente para la 8.1** (de F3): limpiar las filas `E2E · …` que dejan los e2e en `kaze.procesos`; probar
+que con solicitudes no aparece «Eliminar» y el `role="alert"` de los errores (los dos necesitan un proceso con
+solicitudes, que hoy solo se fabrica a mano). **Para el usuario:** bendecir el copy nuevo que no viene del
+prototipo — «Elige un cliente», «Sin proyecto A3», «Creando…», «Eliminando…», «Proceso eliminado».
 
 **Pendiente anotado de esta fase** (no bloquea, decidir en F7/F8): el tope por IP se evade con 5 IPs o 5
 bloques /64, así que la cota real es el total de 50 fallidos / 15 min por proceso; con un `verif` de 20
@@ -544,10 +550,10 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0, F1 y F2 están CERRADAS (854
-tests en verde, tsc y build limpios). Sigue exactamente donde dice START-HERE: empieza
-por F3 (3.1 ítem de la sidebar, 3.2 lista y «Nuevo proceso») y sigue con F4 sin pararte
-a preguntarme entre tareas. Por tarea: implementador → revisión (spec + calidad; opus y
+ejecución con superpowers:subagent-driven-development. F0–F3 están CERRADAS (884
+tests y 13 e2e en verde, tsc y build limpios). Sigue exactamente donde dice START-HERE:
+empieza por F4 (4.1 estilos del DS y del módulo) sin pararte a preguntarme entre
+tareas. Por tarea: implementador → revisión (spec + calidad; opus y
 adversarial en lo de seguridad) → arreglos del mismo implementador → verificación tuya
 (tests + diff). A cada subagente pásale el rango de líneas de su tarea
 (grep -n "^### Task" <plan>) y las reglas (líneas 40–66), no el plan entero. Si una
