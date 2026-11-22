@@ -381,13 +381,13 @@ describe('ColaGuardado · destruir (desmontaje del editor)', () => {
     const emitidos = estados.length
     c.destruir(); await tick(0)                         // corta la espera: intento en el acto con 'b'
     expect(enviar.mock.calls).toEqual([['a', 0, 'g1'], ['b', 0, 'g1']])
-    await tick(2000); await tick(4000)                 // reintentos 2 s y 4 s → el tercero entra
-    expect(enviar.mock.calls.map(x => x[0])).toEqual(['a', 'b', 'b', 'b'])
-    expect(enviar.mock.calls.every(x => x[2] === 'g1' && x[1] === 0)).toBe(true)
+    await tick(2000); await tick(4000)                 // reintentos 2 s y 4 s → el de los 4 s entra
+    // y como la cadena empezó con 'a', ese ok es ambiguo: 'b' sale otra vez con id nuevo.
+    expect(enviar.mock.calls).toEqual([['a', 0, 'g1'], ['b', 0, 'g1'], ['b', 0, 'g1'], ['b', 0, 'g1'], ['b', 1, 'g2']])
     expect(s.doc).toBe('b')
     expect(estados).toHaveLength(emitidos); expect(conflictos).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
-    await tick(300_000); expect(enviar).toHaveBeenCalledTimes(4)
+    await tick(300_000); expect(enviar).toHaveBeenCalledTimes(5)
   })
 
   it('sin conexión: se rinde a los 2 minutos de destruir, sin temporizadores vivos', async () => {
