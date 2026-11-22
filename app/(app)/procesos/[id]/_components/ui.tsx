@@ -1,0 +1,368 @@
+'use client'
+
+/* Piezas de interfaz del prototipo que no están en el sistema de diseño.
+   Port de reference/captura/prototipo/src/ui.jsx. */
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { cx } from '@/components/kaze/cx'
+import { mostrarTexto, leerTexto, leerNumero, DESCONOCIDO, NA } from '@/lib/captura/modelo'
+
+export { cx }
+
+type ModoEntrada = 'texto' | 'especial' | 'numero'
+type ComoEntrada = 'input' | 'textarea'
+type ElementoEntrada = HTMLInputElement | HTMLTextAreaElement
+
+interface EntradaProps {
+  valor: unknown
+  onCommit: (v: unknown) => void
+  modo?: ModoEntrada
+  como?: ComoEntrada
+  className?: string
+  onTecla?: (e: KeyboardEvent<ElementoEntrada>, commit: () => void) => void
+  disabled?: boolean
+  id?: string
+  rows?: number
+  list?: string
+  placeholder?: string
+  onFocus?: (e: FocusEvent<ElementoEntrada>) => void
+}
+
+/* Campo de texto con borrador local: se guarda al salir o con Enter, Esc deshace.
+   modo: 'texto' (vacío = null), 'especial' («?» y «n/a» se entienden), 'numero'. */
+export function Entrada({
+  valor,
+  onCommit,
+  modo = 'texto',
+  como = 'input',
+  className,
+  onTecla,
+  disabled,
+  id,
+  rows,
+  list,
+  placeholder,
+  onFocus,
+}: EntradaProps) {
+  const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
+  const [draft, setDraft] = useState(texto)
+  const [foco, setFoco] = useState(false)
+  /* Sin foco, el borrador sigue al valor guardado. Se ajusta durante el render (patrón de React
+     para derivar estado de props) en vez de en un efecto: mismo resultado, sin render de más. */
+  const [visto, setVisto] = useState({ texto, foco })
+  if (visto.texto !== texto || visto.foco !== foco) {
+    setVisto({ texto, foco })
+    if (!foco) setDraft(texto)
+  }
+  const leer = (t: string): unknown =>
+    modo === 'numero' ? leerNumero(t) : modo === 'especial' ? leerTexto(t) : String(t).trim() === '' ? null : String(t)
+  const commit = () => {
+    const v = leer(draft)
+    if (JSON.stringify(v) !== JSON.stringify(valor == null ? null : valor)) onCommit(v)
+  }
+  const props = {
+    id,
+    placeholder,
+    disabled,
+    value: draft,
+    className: cx(
+      className,
+      modo !== 'texto' && draft.trim() === '?' && 'es-desc',
+      modo !== 'texto' && /^n\s*\/?\s*a$/i.test(draft.trim()) && 'es-na',
+    ),
+    onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
+    onFocus: (e: FocusEvent<ElementoEntrada>) => {
+      setFoco(true)
+      if (onFocus) onFocus(e)
+    },
+    onBlur: () => {
+      setFoco(false)
+      commit()
+    },
+    onKeyDown: (e: KeyboardEvent<ElementoEntrada>) => {
+      if (e.key === 'Escape') {
+        setDraft(texto)
+        e.currentTarget.blur()
+        return
+      }
+      if (e.key === 'Enter' && como === 'input') {
+        commit()
+      }
+      if (onTecla) onTecla(e, commit)
+    },
+  }
+  return como === 'textarea' ? <textarea {...props} rows={rows} /> : <input {...props} list={list} />
+}
+
+interface CampoProps {
+  etiqueta: string
+  valor: unknown
+  onCommit: (v: unknown) => void
+  modo?: ModoEntrada
+  como?: ComoEntrada
+  ayuda?: ReactNode
+  disabled?: boolean
+  sufijo?: ReactNode
+  id?: string
+  rows?: number
+  list?: string
+  tri?: boolean
+  extra?: ReactNode
+}
+
+/* Campo de la ficha: rótulo, entrada y los botones «?» (desconocido) y «N/A». */
+export function Campo({
+  etiqueta,
+  valor,
+  onCommit,
+  modo = 'especial',
+  como = 'input',
+  ayuda,
+  disabled,
+  sufijo,
+  id,
+  rows,
+  list,
+  tri = true,
+  extra,
+}: CampoProps) {
+  const set = (v: string) => onCommit(valor === v ? null : v)
+  return (
+    <div className="campo">
+      <label className="campo__rot" htmlFor={id}>
+        {etiqueta}
+      </label>
+      <div className="campo__ctl">
+        <Entrada
+          id={id}
+          valor={valor}
+          onCommit={onCommit}
+          modo={modo}
+          como={como}
+          rows={rows}
+          list={list}
+          className={cx('kz-input', como === 'textarea' && 'kz-input--area')}
+          disabled={disabled}
+          placeholder={valor === DESCONOCIDO ? '' : ''}
+        />
+        {sufijo}
+        {tri && modo !== 'texto' && (
+          <span className="tri" role="group" aria-label={'Estado de ' + etiqueta}>
+            <button
+              type="button"
+              className="tri__b"
+              aria-pressed={valor === DESCONOCIDO}
+              disabled={disabled}
+              title="Desconocido: aún no se sabe"
+              onClick={() => set(DESCONOCIDO)}
+            >
+              ?
+            </button>
+            <button
+              type="button"
+              className="tri__b"
+              aria-pressed={valor === NA}
+              disabled={disabled}
+              title="No aplica"
+              onClick={() => set(NA)}
+            >
+              N/A
+            </button>
+          </span>
+        )}
+      </div>
+      {ayuda && <p className="campo__ayuda">{ayuda}</p>}
+      {extra}
+    </div>
+  )
+}
+
+/* Lo que Tab puede alcanzar dentro de la caja: sin `disabled`, sin tabindex="-1", sin ocultos. */
+const ENFOCABLES =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function enfocables(caja: HTMLElement): HTMLElement[] {
+  return Array.from(caja.querySelectorAll<HTMLElement>(ENFOCABLES)).filter(
+    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+  )
+}
+
+interface ModalProps {
+  titulo: string
+  onCerrar: () => void
+  children?: ReactNode
+  pie?: ReactNode
+  ancho?: number
+}
+
+export function Modal({ titulo, onCerrar, children, pie, ancho = 720 }: ModalProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  /* Siempre el `onCerrar` del último render, sin volver a montar el efecto (que re-enfocaría). */
+  const cerrarRef = useRef(onCerrar)
+  useEffect(() => {
+    cerrarRef.current = onCerrar
+  })
+  useEffect(() => {
+    const prev = document.activeElement
+    const caja = ref.current
+    const el = caja && caja.querySelector<HTMLElement>('textarea, input, select, button')
+    if (el) el.focus()
+    const k = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        cerrarRef.current()
+        return
+      }
+      if (e.key !== 'Tab' || !caja) return
+      /* Se consulta en cada Tab: el contenido del modal puede cambiar mientras está abierto. */
+      const lista = enfocables(caja)
+      if (lista.length === 0) {
+        e.preventDefault()
+        return
+      }
+      const primero = lista[0]
+      const ultimo = lista[lista.length - 1]
+      const activo = document.activeElement
+      if (!(activo instanceof Node) || !caja.contains(activo)) {
+        e.preventDefault()
+        ;(e.shiftKey ? ultimo : primero).focus()
+      } else if (e.shiftKey && activo === primero) {
+        e.preventDefault()
+        ultimo.focus()
+      } else if (!e.shiftKey && activo === ultimo) {
+        e.preventDefault()
+        primero.focus()
+      }
+    }
+    window.addEventListener('keydown', k)
+    return () => {
+      window.removeEventListener('keydown', k)
+      if (prev instanceof HTMLElement) prev.focus()
+    }
+  }, [])
+  return (
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={titulo}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onCerrar()
+      }}
+    >
+      <div className="modal__caja" style={{ maxWidth: ancho }} ref={ref}>
+        <header className="modal__cab">
+          <h2 className="modal__t">{titulo}</h2>
+          <button type="button" className="kz-icon-btn" aria-label="Cerrar" onClick={onCerrar}>
+            ×
+          </button>
+        </header>
+        <div className="modal__cuerpo">{children}</div>
+        {pie && <footer className="modal__pie">{pie}</footer>}
+      </div>
+    </div>
+  )
+}
+
+interface ItemPestana {
+  id: string
+  label: ReactNode
+  n?: number | null
+  alerta?: boolean
+}
+
+export function Pestanas({
+  items,
+  activa,
+  onCambiar,
+}: {
+  items: ItemPestana[]
+  activa: string
+  onCambiar: (id: string) => void
+}) {
+  return (
+    <nav className="tabs" role="tablist" aria-label="Vistas del proceso">
+      {items.map((it) => (
+        <button
+          key={it.id}
+          type="button"
+          role="tab"
+          aria-selected={it.id === activa}
+          className="tab"
+          onClick={() => onCambiar(it.id)}
+        >
+          {it.label}
+          {it.n != null && <span className="tab__n">{it.n}</span>}
+          {it.alerta && (
+            <span className="tab__alerta" title="Hay algo por revisar">
+              !
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+export function Aviso({
+  tono = 'info',
+  children,
+  acciones,
+}: {
+  tono?: string
+  children?: ReactNode
+  acciones?: ReactNode
+}) {
+  return (
+    <div className={cx('aviso', 'aviso--' + tono)} role="status">
+      <div className="aviso__txt">{children}</div>
+      {acciones && <div className="kz-row">{acciones}</div>}
+    </div>
+  )
+}
+
+export function Pensando({ texto = 'Pensando…', onParar }: { texto?: string; onParar?: () => void }) {
+  return (
+    <div className="pensando" role="status">
+      <span className="pensando__punto" aria-hidden="true" />
+      {texto}
+      {onParar && (
+        <button type="button" className="kz-link" onClick={onParar}>
+          Detener
+        </button>
+      )}
+    </div>
+  )
+}
+
+/* Confirmación en la propia página (el visor no muestra confirm()). */
+export function Confirmar({
+  texto,
+  accion = 'Eliminar',
+  onSi,
+  onNo,
+}: {
+  texto: string
+  accion?: string
+  onSi: () => void
+  onNo: () => void
+}) {
+  return (
+    <div className="confirmar" role="alertdialog" aria-label={texto}>
+      <span>{texto}</span>
+      <div className="kz-row">
+        <button type="button" className="kz-btn kz-btn--sm kz-btn--destructivo" onClick={onSi}>
+          {accion}
+        </button>
+        <button type="button" className="kz-btn kz-btn--sm" onClick={onNo}>
+          Cancelar
+        </button>
+      </div>
+    </div>
+  )
+}
