@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type FocusEvent,
+  type HTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -19,7 +20,14 @@ type ModoEntrada = 'texto' | 'especial' | 'numero'
 type ComoEntrada = 'input' | 'textarea'
 type ElementoEntrada = HTMLInputElement | HTMLTextAreaElement
 
-interface EntradaProps {
+/** Lo demás va al input/textarea tal cual, como el `...rest` del prototipo (ui.jsx:11): los `aria-label`
+ *  de las tablas, los `data-f`/`data-c` de su navegación con teclado (actividades.jsx:710-764), el
+ *  `autoFocus` (decisiones.jsx:42)… Fuera lo que maneja Entrada. */
+type AtributosReenviados = Omit<HTMLAttributes<ElementoEntrada>,
+  'onChange' | 'onBlur' | 'onKeyDown' | 'onFocus' | 'defaultValue' | 'className' | 'children' | 'id' | 'placeholder' | 'dangerouslySetInnerHTML'>
+  & { [atributo: `data-${string}`]: string | number | boolean | undefined }
+
+interface EntradaProps extends AtributosReenviados {
   valor: unknown
   onCommit: (v: unknown) => void
   modo?: ModoEntrada
@@ -49,6 +57,7 @@ export function Entrada({
   list,
   placeholder,
   onFocus,
+  ...rest
 }: EntradaProps) {
   const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
   const [draft, setDraft] = useState(texto)
@@ -69,6 +78,7 @@ export function Entrada({
     if (JSON.stringify(v) !== JSON.stringify(valor == null ? null : valor)) onCommit(v)
   }
   const props = {
+    ...rest,
     id,
     placeholder,
     disabled,
@@ -221,7 +231,13 @@ export function Modal({ titulo, onCerrar, children, pie, ancho = 720 }: ModalPro
   useEffect(() => {
     const prev = document.activeElement
     const caja = ref.current
-    const el = caja && caja.querySelector<HTMLElement>('textarea, input, select, button')
+    /* Foco inicial: lo primero que se puede usar del cuerpo, si no del pie, y si no «Cerrar». El
+       prototipo tomaba el primero del DOM, que siempre era «Cerrar» (va en la cabecera). */
+    const primeroEn = (sel: string) => {
+      const zona = caja?.querySelector<HTMLElement>(sel)
+      return zona ? enfocables(zona)[0] : undefined
+    }
+    const el = primeroEn('.modal__cuerpo') ?? primeroEn('.modal__pie') ?? (caja ? enfocables(caja)[0] : undefined)
     if (el) el.focus()
     const k = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -307,10 +323,14 @@ export function Pestanas({
           onClick={() => onCambiar(it.id)}
         >
           {it.label}
-          {it.n != null && <span className="tab__n">{it.n}</span>}
+          {/* El espacio separa el contador en el nombre accesible («Actividades 9», no «Actividades9»).
+              Chromium ya separa los hijos de un flex al calcular el nombre; otros motores y lectores no
+              siempre. En el inline-flex de .tab no se pinta. */}
+          {it.n != null && <>{' '}<span className="tab__n">{it.n}</span></>}
           {it.alerta && (
             <span className="tab__alerta" title="Hay algo por revisar">
-              !
+              <span aria-hidden="true">!</span>
+              <span className="kz-sr"> (hay algo por revisar)</span>
             </span>
           )}
         </button>
