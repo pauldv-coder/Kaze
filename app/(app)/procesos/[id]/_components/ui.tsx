@@ -53,6 +53,8 @@ export function Entrada({
   const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
   const [draft, setDraft] = useState(texto)
   const [foco, setFoco] = useState(false)
+  /* Esc en curso: el blur que provoca no guarda (ver onKeyDown). */
+  const descartando = useRef(false)
   /* Sin foco, el borrador sigue al valor guardado. Se ajusta durante el render (patrón de React
      para derivar estado de props) en vez de en un efecto: mismo resultado, sin render de más. */
   const [visto, setVisto] = useState({ texto, foco })
@@ -83,12 +85,20 @@ export function Entrada({
     },
     onBlur: () => {
       setFoco(false)
-      commit()
+      if (!descartando.current) commit()
     },
     onKeyDown: (e: KeyboardEvent<ElementoEntrada>) => {
       if (e.key === 'Escape') {
         setDraft(texto)
-        e.currentTarget.blur()
+        /* `blur()` dispara onBlur EN EL ACTO, con el `draft` de este render (aún el editado): sin la
+           marca, Esc guardaba lo que debía deshacer. Bug del prototipo (ui.jsx:25), visto en el
+           navegador en la 4.6. La marca vive solo lo que dura el blur síncrono. */
+        descartando.current = true
+        try {
+          e.currentTarget.blur()
+        } finally {
+          descartando.current = false
+        }
         return
       }
       if (e.key === 'Enter' && como === 'input') {
