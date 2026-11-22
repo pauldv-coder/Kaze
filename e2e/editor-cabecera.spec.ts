@@ -11,6 +11,9 @@ test.beforeAll(async () => { id = await crearProcesoE2E(NOMBRE) })
 test.afterAll(async () => { if (id) await borrarProcesoE2E(id) })
 
 test('el editor carga el proceso con sus pestañas', async ({ page }) => {
+  const errores: string[] = []
+  page.on('console', m => { if (m.type() === 'error') errores.push(m.text()) })
+  page.on('pageerror', e => errores.push(e.message))
   await page.goto(`/procesos/${id}`)
   await expect(page.getByRole('heading', { level: 1, name: NOMBRE })).toBeVisible()
   const pestanas = page.getByRole('tablist', { name: 'Vistas del proceso' })
@@ -19,6 +22,12 @@ test('el editor carga el proceso con sus pestañas', async ({ page }) => {
   // Recién abierto no hay nada en vuelo: el indicador dice «Guardado», con la fecha de la fila.
   await expect(page.locator('.kz-head .kz-save__txt')).toHaveText(/^Guardado/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  // Un ciclo por las pestañas, y sin errores en la consola (ESCENARIOS: «todo escenario termina…»).
+  for (const t of ['Fases', 'Actividades', 'Diagrama', 'Aprobación', 'Resumen']) {
+    await pestanas.getByRole('tab', { name: new RegExp('^' + t) }).click()
+    await expect(pestanas.getByRole('tab', { name: new RegExp('^' + t) })).toHaveAttribute('aria-selected', 'true')
+  }
+  expect(errores).toEqual([])
 })
 
 test('un id mal formado o inexistente da 404', async ({ page }) => {
