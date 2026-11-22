@@ -21,6 +21,11 @@ test('el editor carga el proceso con sus pestañas', async ({ page }) => {
   await expect(pestanas.getByRole('tab', { name: /^Resumen/ })).toHaveAttribute('aria-selected', 'true')
   // Recién abierto no hay nada en vuelo: el indicador dice «Guardado», con la fecha de la fila.
   await expect(page.locator('.kz-head .kz-save__txt')).toHaveText(/^Guardado/)
+  // A 400 px el texto se oculta a la vista, pero no a un lector de pantalla (sigue en la región viva).
+  expect(await page.locator('.kz-head .kz-save__txt').evaluate(e => getComputedStyle(e).display)).not.toBe('none')
+  // El contador va separado en el nombre accesible: «Actividades 9». (En Chromium pasa también sin el
+  // espacio de Pestanas, porque separa los hijos de un flex: este expect no lo vigila, solo fija el nombre.)
+  await expect(pestanas.getByRole('tab', { name: 'Actividades 9', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   // Un ciclo por las pestañas, y sin errores en la consola (ESCENARIOS: «todo escenario termina…»).
   for (const t of ['Fases', 'Actividades', 'Diagrama', 'Aprobación', 'Resumen']) {
@@ -48,6 +53,14 @@ test('B1 · migas, estado arriba a la derecha y CTA naranja', async ({ page }, i
   const caja = (await estado.boundingBox())!
   expect(caja.x + caja.width).toBeGreaterThan(1300)
   expect(caja.y).toBeLessThan(60)
+  // Y el CTA: naranja con texto blanco, el último de las acciones, a la altura del título.
+  const cta = page.getByRole('button', { name: 'Exportar documento' })
+  await expect(cta).toHaveCSS('background-color', 'rgb(217, 58, 0)')
+  await expect(cta).toHaveCSS('color', 'rgb(255, 255, 255)')
+  const c = (await cta.boundingBox())!
+  const selector = (await page.getByRole('button', { name: /^Versión:/ }).boundingBox())!
+  expect(c.x).toBeGreaterThan(selector.x + selector.width)
+  expect(c.x + c.width).toBeGreaterThan(1300)
 })
 
 test('B2 · íconos con nombre accesible y palabra al pasar el mouse', async ({ page }) => {
@@ -68,9 +81,16 @@ test('B2 · íconos con nombre accesible y palabra al pasar el mouse', async ({ 
   await expect(historial).toHaveAttribute('aria-expanded', 'true')
   const panel = page.getByRole('dialog', { name: 'Historial de cambios' })
   await expect(panel).toContainText('Aún no hay cambios.')
+  // Es un diálogo: recibe el foco, Esc lo cierra y el foco vuelve al ícono.
+  await expect(panel).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(historial).toBeFocused()
+  await historial.click()
   await panel.getByRole('button', { name: 'Cerrar historial' }).click()
   await expect(panel).toBeHidden()
   await expect(historial).toHaveAttribute('aria-expanded', 'false')
+  await expect(historial).toBeFocused()
 })
 
 test('B3 · «Exportar documento» es el CTA naranja, deshabilitado hasta la 6.3', async ({ page }) => {
@@ -113,4 +133,8 @@ test('la pestaña y la versión viajan en la URL', async ({ page }) => {
   await page.goto(`/procesos/${id}?v=tobe&tab=inventada`)
   await expect(page.getByRole('button', { name: 'Versión: Actual · As-Is v1' })).toBeVisible()
   await expect(page.getByRole('tab', { name: /^Resumen/ })).toHaveAttribute('aria-selected', 'true')
+  // …y la URL queda limpia: con `v=tobe` ahí, el editor creería estar en un To-Be que no existe.
+  await expect(page).toHaveURL(new RegExp(`/procesos/${id}$`))
+  await page.goto(`/procesos/${id}?v=tobe`)
+  await expect(page).toHaveURL(new RegExp(`/procesos/${id}$`))
 })

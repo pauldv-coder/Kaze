@@ -440,7 +440,9 @@
   .cab-cta { white-space: nowrap; }
   @media (max-width: 640px) {
     .kz-versel__menu { min-width: min(260px, calc(100vw - 48px)); }
-    .cab-herr .kz-save__txt { display: none; }
+    /* Original: display:none. Oculto solo a la vista (como .kz-sr): con display:none el texto salía de la
+       región viva y un lector de pantalla no se enteraba de «Sin conexión» ni de «No se pudo guardar». */
+    .cab-herr .kz-save__txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
     .kz-head__top { align-items: center; }
     /* En el teléfono la miga actual repite el título: queda solo el regreso. */
     .kz-head__crumbs > span, .kz-head__crumbs .miga-act { display: none; }
