@@ -3,6 +3,13 @@ import { leerDocumento } from '@/lib/captura/documento'
 import * as M from '@/lib/captura/modelo'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import type { Actividad, ProcesoDoc, TipoEvento, Version } from '@/lib/captura/tipos'
+import { revisarDecision } from '@/lib/captura/secuencia'
+import { generarBPMN } from '@/lib/captura/bpmn/generar'
+import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
+import { narrarActividad, narrarProceso } from '@/lib/captura/narrador'
+import { anexosDe } from '@/lib/captura/anexos'
+import { armarFotografia } from '@/lib/captura/fotografia'
+import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
 import { semillaPrototipo, grandePrototipo } from './_fixtures'
 
 /* El documento de un proceso tal como llega a guardarProceso o sale de la base (§4.3). Un documento con
@@ -185,4 +192,119 @@ describe('leerDocumento: lo que no tiene la forma de tipos.ts queda en descartes
   it('lo que no es un documento', () => {
     for (const x of [undefined, null, 'x', 5, [], {}, { versiones: [] }, { versiones: { asis: [] } }]) expect(descartesDe(x)).not.toEqual([])
   })
+})
+
+/* ---------- al cargar: un documento malo ya guardado se abre ---------- */
+
+/** Lo que el editor y el servidor calculan de una versión al abrir, enviar o crear el To-Be. Si algo de
+ *  esto lanza con un documento leído por `leerDocumento`, el proceso vuelve a quedar sin abrirse. */
+function abrir(d: ProcesoDoc, vistas?: Set<string>) {
+  const vista = M.conInfoDeVersiones(d, { asis: { numero: 1, estado: 'borrador' }, tobe: d.versiones.tobe ? { numero: 1, estado: 'borrador' } : null })
+  const ficha = JSON.stringify({ ...vista, versiones: null })
+  for (const m of [vista.versiones.asis, vista.versiones.tobe]) {
+    if (!m) continue
+    // La misma versión con la misma ficha ya se abrió (el recorrido de abajo toca una cosa a la vez).
+    const clave = ficha + JSON.stringify(m) + (m === vista.versiones.tobe ? JSON.stringify(vista.versiones.asis) : '')
+    if (vistas?.has(clave)) continue
+    vistas?.add(clave)
+    const seq = M.secuencia(m)
+    m.decisiones.forEach(x => revisarDecision(x, seq))
+    revisarDiagrama(vista, m, generarBPMN(vista, m))
+    narrarProceso(vista, m, { anexos: anexosDe(m) })
+    // El relato de un paso suelto (ficha «Así se lee»): narrarProceso ya recorre todos.
+    const k0 = Object.keys(m.actividades)[0]
+    if (k0) narrarActividad(vista, m, k0)
+    M.avisos(vista, m); M.porPreguntar(m); M.roles(m); M.formatosDelModelo(m); M.fasesTablero(m)
+    Object.values(m.actividades).forEach(a => { M.completitud(a); M.cambioFrenteAsis(vista.versiones.asis, m, a); a.eventos.forEach(e => M.fraseEvento(e)) })
+    M.crearTobe(m)
+    reglasEnvio(vista, m, seleccionInicial(vista.participantes, null), 0)
+    personasDeSeleccion(vista, 'CBM', seleccionInicial(vista.participantes, null))
+  }
+  armarFotografia(d, 'asis', 1)
+  M.sinInfoDeVersiones(vista)
+}
+
+/** Todas las rutas de un JSON (sin la raíz), en orden. */
+function rutas(x: unknown, pre: (string | number)[] = []): (string | number)[][] {
+  if (x === null || typeof x !== 'object') return []
+  const hijos = Array.isArray(x) ? x.map((v, i) => [i, v] as const) : Object.entries(x)
+  return hijos.flatMap(([k, v]) => [[...pre, k], ...rutas(v, [...pre, k])])
+}
+function conValor(doc: unknown, ruta: (string | number)[], valor: unknown): unknown {
+  const d = structuredClone(doc)
+  let o = d as Record<string | number, unknown>
+  for (const k of ruta.slice(0, -1)) o = o[k] as Record<string | number, unknown>
+  const ult = ruta[ruta.length - 1]
+  if (valor === undefined) { if (Array.isArray(o)) o.splice(ult as number, 1); else delete o[ult] }
+  else o[ult] = valor
+  return d
+}
+const RAROS: unknown[] = [undefined, null, 'x', 5, true, [], {}, [null], [7], { x: 1 }, 'constructor']
+
+describe('leerDocumento al cargar: cualquier documento malo se abre, y lo leído ya se puede guardar', () => {
+  it('lo que no es un documento da uno vacío que se abre', () => {
+    for (const x of [undefined, null, 'x', 5, [], {}, { versiones: null }, { versiones: { asis: {}, tobe: null } }]) {
+      for (const conTobe of [false, true]) {
+        const { documento } = leerDocumento(x, conTobe)
+        expect(documento.versiones.asis).toEqual(M.nuevoModelo())
+        expect(documento.versiones.tobe).toEqual(conTobe ? M.nuevoModelo() : null)
+        expect(() => abrir(documento)).not.toThrow()
+        expect(leerDocumento(documento).descartes).toEqual([])
+      }
+    }
+  })
+  it('el To-Be lo deciden las columnas: con numero_tobe existe (vacío si está roto), sin él no', () => {
+    const d = conTobe()
+    expect(leerDocumento(d, false).documento.versiones.tobe).toBeNull()
+    expect(leerDocumento(d, true).documento.versiones.tobe).toEqual(d.versiones.tobe)
+    for (const t of [null, undefined, 'x', [], 5]) {
+      const malo = { ...semilla(), versiones: { asis: semilla().versiones.asis, tobe: t } }
+      expect(leerDocumento(malo, true).documento.versiones.tobe).toEqual(M.nuevoModelo())
+      expect(leerDocumento(malo, false).documento.versiones.tobe).toBeNull()
+    }
+  })
+  it('las claves que el modelo no puede usar salen de fases y «Sin fase» (la primera aparición se queda)', () => {
+    const d = semilla()
+    const m = d.versiones.asis
+    const [k0] = m.fases[0].actividades
+    m.fases[0].actividades.push('k_no_existe', k0)
+    m.fases[1].actividades.unshift(k0)
+    m.sinFase.push('constructor', k0)
+    const leido = leerDocumento(JSON.parse(JSON.stringify(d))).documento.versiones.asis
+    expect(leido.fases.map(f => f.actividades)).toEqual(semilla().versiones.asis.fases.map(f => f.actividades))
+    expect(leido.sinFase).toEqual(semilla().versiones.asis.sinFase)
+  })
+  it('una actividad guardada con una clave reservada se descarta (no llega a m.actividades)', () => {
+    const d = JSON.parse(JSON.stringify(semilla()).replace('"a_descargar":{', '"constructor":{"x":1},"__proto__":{"y":2},"a_descargar":{'))
+    const leido = leerDocumento(d).documento.versiones.asis
+    expect(Object.keys(leido.actividades)).not.toContain('constructor')
+    expect(Object.getPrototypeOf(leido.actividades)).toBe(Object.prototype)
+    expect(() => abrir(leerDocumento(d).documento)).not.toThrow()
+  })
+  it('cada ruta de la semilla (y el To-Be entero), borrada o con cada valor raro: se abre, se puede guardar y leer dos veces da lo mismo', () => {
+    const base = JSON.parse(JSON.stringify(conTobe()))
+    const abiertos = new Set<string>(), vistas = new Set<string>()
+    let casos = 0
+    // El To-Be es una copia del As-Is con otras claves: basta con romperlo entero; sus rutas internas
+    // repetirían las del As-Is (y el recorrido ya tarda decenas de segundos).
+    for (const ruta of rutas(base).filter(r => !(r[0] === 'versiones' && r[1] === 'tobe' && r.length > 2))) {
+      for (const valor of RAROS) {
+        const malo = conValor(base, ruta, valor)
+        const { documento } = leerDocumento(malo, true)
+        const donde = ruta.join('.') + ' = ' + JSON.stringify(valor)
+        // Muchas mutaciones se leen igual (otro tipo → el vacío): cada documento distinto se abre una vez.
+        const clave = JSON.stringify(documento)
+        if (!abiertos.has(clave)) {
+          abiertos.add(clave)
+          try { abrir(documento, vistas) } catch (e) { throw new Error(donde + ': ' + String(e)) }
+        }
+        expect(leerDocumento(documento).descartes, donde).toEqual([])
+        // Determinista en las versiones: la guardia de la versión bloqueada compara dos lecturas.
+        expect(leerDocumento(malo, true).documento.versiones, donde).toEqual(documento.versiones)
+        expect(leerDocumento(documento, true).documento.versiones, donde).toEqual(documento.versiones)
+        casos++
+      }
+    }
+    expect(casos).toBeGreaterThan(4000)
+  }, 300_000)
 })

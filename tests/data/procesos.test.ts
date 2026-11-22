@@ -5,6 +5,12 @@ import * as P from '@/lib/data/procesos'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 import { crearTobe } from '@/lib/captura/modelo'
 import * as M from '@/lib/captura/modelo'
+import { infoDeCargado } from '@/lib/captura/editor'
+import { revisarDecision } from '@/lib/captura/secuencia'
+import { generarBPMN } from '@/lib/captura/bpmn/generar'
+import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
+import { narrarProceso } from '@/lib/captura/narrador'
+import { anexosDe } from '@/lib/captura/anexos'
 import { estadoVersion, type EstadoSolicitud } from '@/lib/captura/aprobacion'
 import type { EstadoVersion, ProcesoDoc, VersionId } from '@/lib/captura/tipos'
 import type { Database } from '@/lib/database.types'
@@ -465,6 +471,160 @@ describe('guardarProceso: versiones bloqueadas', () => {
     const vista = { ...c.documento, alcance: 'Otro alcance',
       versiones: { asis: { ...c.documento.versiones.asis, numero: c.numeros.asis, estado: c.estados.asis }, tobe: null } }
     expect(await guardar(p.id, vista, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+})
+
+/** Escribe el documento directo en la base, como un PATCH de un miembro a PostgREST: sin pasar por la
+ *  acción y sin subir el rev (salvo que se pida). */
+async function escribirCrudo(id: string, documento: unknown, extra: { rev?: number } = {}) {
+  const { error } = await adminDb().from('procesos').update({ documento: documento as never, ...extra }).eq('id', id)
+  if (error) throw error
+}
+/** Lo que el editor calcula al abrir cada versión (editor.tsx): si lanza, «No pudimos cargar esta pantalla». */
+function abrirEnEditor(c: P.ProcesoCargado) {
+  const vista = M.conInfoDeVersiones(c.documento, infoDeCargado(c))
+  for (const m of [vista.versiones.asis, vista.versiones.tobe]) {
+    if (!m) continue
+    const seq = M.secuencia(m)
+    m.decisiones.forEach(d => revisarDecision(d, seq))
+    revisarDiagrama(vista, m, generarBPMN(vista, m))
+    narrarProceso(vista, m, { anexos: anexosDe(m) })
+  }
+  return vista
+}
+/** Un As-Is que el editor no puede pintar: lo que deja un bug del cliente o un PATCH a mano. */
+function asisRoto(doc: ProcesoDoc) {
+  const a = structuredClone(doc.versiones.asis) as unknown as Record<string, unknown>
+  a.fases = [{ id: 'f_x', nombre: 'Rota', actividades: ['a_descargar', 'k_no_existe', 'a_descargar'] }, null]
+  a.sinFase = 'x'
+  const acts = a.actividades as Record<string, unknown>
+  ;(acts.a_cargar as Record<string, unknown>).eventos = 5
+  acts.a_cuadre = null
+  a.decisiones = [{ clave: 'd_rota', salidas: null }]
+  a.diagrama = { notas: 'x' }
+  return a
+}
+
+describe('obtenerProceso: un documento malo ya guardado se abre (Task 4.6c)', () => {
+  it('el PATCH de la revisión ({ versiones: { asis: {}, tobe: null } }) se abre vacío y se puede guardar', async () => {
+    const p = await crearProcesoPrueba()
+    await escribirCrudo(p.id, { versiones: { asis: {}, tobe: null } })
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.documento.versiones.asis).toEqual(M.nuevoModelo())
+    expect(() => abrirEnEditor(c)).not.toThrow()
+    // El editor guarda lo que cargó (sin número ni estado): no es estructura.
+    const vista = abrirEnEditor(c)
+    vista.nombre = 'TEST · Reparado'
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect((await filaServidor(p.id)).documento).toMatchObject({ nombre: 'TEST · Reparado', versiones: { asis: M.nuevoModelo(), tobe: null } })
+  })
+  it('con basura en el As-Is: lo que tiene otro tipo se descarta, lo que vale se conserva, y se guarda limpio', async () => {
+    const p = await crearProcesoPrueba()
+    const doc = p.documento as unknown as ProcesoDoc
+    await escribirCrudo(p.id, { ...doc, participantes: 'x', versiones: { asis: asisRoto(doc), tobe: null } })
+    const c = (await P.obtenerProceso(db, p.id))!
+    const m = c.documento.versiones.asis
+    expect(m.fases).toEqual([expect.objectContaining({ id: 'f_x', actividades: ['a_descargar'] })])
+    expect(m.sinFase).toEqual([])
+    expect(m.actividades.a_cargar.eventos).toEqual([])
+    expect(m.actividades).not.toHaveProperty('a_cuadre')
+    expect(m.actividades.a_investigar).toEqual(doc.versiones.asis.actividades.a_investigar)
+    expect(m.decisiones).toEqual([expect.objectContaining({ clave: 'd_rota', salidas: [] })])
+    expect(c.documento.participantes).toEqual([])
+    expect(() => abrirEnEditor(c)).not.toThrow()
+    expect(await guardar(p.id, M.sinInfoDeVersiones(abrirEnEditor(c)), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect((await filaServidor(p.id)).documento).toEqual(c.documento)
+  })
+  it('el To-Be lo deciden las columnas: con numero_tobe y el To-Be roto, abre uno vacío que se puede guardar', async () => {
+    const p = await procesoConTobe()
+    const doc = p.documento as unknown as ProcesoDoc
+    for (const tobe of [null, 'x', {}]) {
+      await escribirCrudo(p.id, { ...doc, versiones: { asis: doc.versiones.asis, tobe } })
+      const c = (await P.obtenerProceso(db, p.id))!
+      expect(c.documento.versiones.tobe).toEqual(M.nuevoModelo())
+      expect(c.numeros.tobe).toBe(1)
+      expect(() => abrirEnEditor(c)).not.toThrow()
+      const r = await guardar(p.id, M.sinInfoDeVersiones(abrirEnEditor(c)), c.rev)
+      expect(r, JSON.stringify(tobe)).toEqual({ ok: true, rev: c.rev + 1 })
+    }
+  })
+  it('sin numero_tobe, un To-Be en el documento no se abre (y guardar lo que se cargó no es estructura)', async () => {
+    const p = await crearProcesoPrueba()
+    const doc = p.documento as unknown as ProcesoDoc
+    await escribirCrudo(p.id, { ...doc, versiones: { asis: doc.versiones.asis, tobe: crearTobe(doc.versiones.asis) } })
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.documento.versiones.tobe).toBeNull()
+    expect(await guardar(p.id, M.sinInfoDeVersiones(abrirEnEditor(c)), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+  })
+  it('el conflicto trae el documento leído igual (el editor lo pinta sin recargar)', async () => {
+    const p = await crearProcesoPrueba()
+    const c = (await P.obtenerProceso(db, p.id))!
+    await escribirCrudo(p.id, { versiones: { asis: { fases: 'x' }, tobe: null } }, { rev: c.rev + 1 })
+    const r = await guardar(p.id, c.documento, c.rev)
+    expect(r).toMatchObject({ ok: false, motivo: 'conflicto', rev: c.rev + 1 })
+    if (r.ok || r.motivo !== 'conflicto') return
+    expect(r.documento.versiones.asis).toEqual(M.nuevoModelo())
+    expect(() => abrirEnEditor({ ...c, documento: r.documento, rev: r.rev })).not.toThrow()
+  })
+})
+
+describe('guardarProceso: versión bloqueada con basura guardada (Task 4.6c)', () => {
+  /** Proceso con el As-Is en revisión y, DESPUÉS del envío, otro As-Is escrito a mano. */
+  async function enRevisionCon(asis: (doc: ProcesoDoc) => unknown) {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const doc = p.documento as unknown as ProcesoDoc
+    const roto = { ...doc, versiones: { asis: asis(doc), tobe: null } }
+    await escribirCrudo(p.id, roto)
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados.asis).toBe('revision')
+    return { p, c, roto }
+  }
+  it('lo cargado no es un cambio: se edita la ficha y la versión guardada queda tal cual, basura incluida', async () => {
+    const { p, c, roto } = await enRevisionCon(asisRoto)
+    const vista = abrirEnEditor(c)
+    vista.alcance = 'Otro alcance'
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    const f = await filaServidor(p.id)
+    expect(f.documento).toMatchObject({ alcance: 'Otro alcance' })
+    // Una versión bloqueada no se reescribe, ni siquiera para limpiarla.
+    expect((f.documento as unknown as ProcesoDoc).versiones.asis).toEqual(roto.versiones.asis)
+  })
+  it('un cambio de verdad en esa versión sigue siendo bloqueada', async () => {
+    const { p, c } = await enRevisionCon(asisRoto)
+    const vista = abrirEnEditor(c)
+    M.agregarActividades(vista.versiones.asis, null, ['Colada'])
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual(bloqueadaEn('asis'))
+    const otra = M.sinInfoDeVersiones(abrirEnEditor(c))
+    otra.versiones.asis.fases[0].nombre = 'Renombrada'
+    expect(await guardar(p.id, otra, c.rev)).toEqual(bloqueadaEn('asis'))
+    expect((await filaServidor(p.id)).rev).toBe(c.rev)
+  })
+  it('datos guardados antes de un campo (faltan diagrama, relato y ciclo): tampoco es un cambio', async () => {
+    const { p, c, roto } = await enRevisionCon(doc => {
+      const a = structuredClone(doc.versiones.asis) as unknown as Record<string, unknown>
+      delete a.diagrama
+      for (const x of Object.values(a.actividades as Record<string, Record<string, unknown>>)) { delete x.relato; delete x.ciclo }
+      return a
+    })
+    expect(c.documento.versiones.asis.diagrama).toEqual({})
+    const vista = abrirEnEditor(c)
+    vista.objetivo = 'Otro objetivo'
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect(((await filaServidor(p.id)).documento as unknown as ProcesoDoc).versiones.asis).toEqual(roto.versiones.asis)
+  })
+  it('el To-Be en revisión con el documento sin To-Be: se abre vacío, la ficha se guarda y nada se reescribe', async () => {
+    const p = await procesoConTobe()
+    await enviarARevision(p.id, 0, 'tobe')
+    const doc = p.documento as unknown as ProcesoDoc
+    await escribirCrudo(p.id, { ...doc, versiones: { asis: doc.versiones.asis, tobe: null } })
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados.tobe).toBe('revision')
+    expect(c.documento.versiones.tobe).toEqual(M.nuevoModelo())
+    const vista = abrirEnEditor(c)
+    vista.alcance = 'Otro alcance'
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect(((await filaServidor(p.id)).documento as unknown as ProcesoDoc).versiones.tobe).toBeNull()
   })
 })
 
