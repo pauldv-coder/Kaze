@@ -2674,6 +2674,25 @@ export class ColaGuardado<D> {
 >     dejaría todos los guardados siguientes en conflicto.
 >   - Raro y conocido: una respuesta perdida seguida de un reintento que vuelve con error hace que el siguiente
 >     cambio dé conflicto contra la propia escritura («Alguien más actualizó…» sin que nadie más tocara).
+>
+> **El boceto de abajo es anterior a F3 y a la 4.4: manda esta lista (2026-11-22).**
+> - **Acciones (Step 4)**: lo esperable se devuelve, no se lanza (sección 1). `guardarProcesoAction` devuelve
+>   **exactamente** lo que entiende la cola (`ResultadoGuardado`: lista cerrada); su validación de entrada no
+>   puede inventar un motivo nuevo (`invalido` no existe para la cola y lo leería como el error `respuesta`):
+>   decide y justifica a cuál mapea. `recargarProcesoAction` y `cambiarVinculosAction` devuelven
+>   `{ ok: false, error }` en vez de lanzar. `cambiarPrefijoAction` se define aquí pero la usa la 4.7, **siempre
+>   por `cola.exclusivo`**.
+> - **`page.tsx` (Step 5)**: uuid canónico (el `[0-9a-f-]{36}` del boceto deja pasar 36 guiones); los proyectos
+>   con `proyectosParaVincular` de `lib/data/procesos.ts` (la 3.2 lo creó para esto); `notFound()` si no existe.
+> - **La cola se crea DENTRO del efecto**, no en `useRef` (StrictMode: ver arriba).
+> - **El `Modal`, `Campo` y `Entrada` de la 4.5** se prueban aquí en el navegador por primera vez: foco
+>   atrapado (Tab y Shift+Tab en los extremos, con `disabled` y `tabindex=-1` en medio), foco inicial y de
+>   vuelta, Esc con el `onCerrar` actual; en `Campo`, Enter guarda, Esc deshace y blur guarda.
+> - **Los e2e de guardar, deshacer, rehacer, persistir, conflicto entre pestañas (B5–B6, N1, N2) y el de sesión
+>   caducada pasan a la 4.7.** Necesitan un campo editable, y en la 4.6 las pestañas son marcadores vacíos y la
+>   cabecera del prototipo no tiene ninguno (`Objetivo` y `Alcance` son de Resumen). Aquí van B1–B4, que el
+>   editor cargue y `notFound` con un id malo o inexistente. El cableado de la cola se revisa en esta tarea
+>   leyendo el código; la evidencia de punta a punta llega en la 4.7.
 
 **Files:**
 - Create: `app/(app)/procesos/[id]/page.tsx`, `app/(app)/procesos/[id]/editor.tsx`, `.../_components/cabecera.tsx`, `.../_components/historial.tsx`
@@ -2845,6 +2864,12 @@ export default async function ProcesoPage({ params, searchParams }: {
 - [ ] **Step 8: Commit** `feat(procesos): editor con autoguardado por rev, deshacer e historial`
 
 ### Task 4.7: Resumen, contactos y RACI, vínculos y prefijo
+
+> **Hereda de la 4.6 (2026-11-22):** los e2e B5–B6, N1 y N2 del boceto de la 4.6 (guardar, deshacer, rehacer,
+> persistir y conflicto entre pestañas) y uno de **sesión caducada** (borrar la cookie de sesión y editar → acaba
+> en `/login`, sin quedarse reintentando), ahora que Resumen da los campos. Y el prefijo, **por `cola.exclusivo`**
+> (nota de la 4.6). Por eso, aunque la 4.7 es R2, **su revisión es adversarial en el camino del guardado**: es
+> la primera vez que se puede probar de punta a punta lo que la 4.4 y la 4.6 cablearon.
 
 **Files:** Create `.../_components/tab-resumen.tsx` · Test `e2e/resumen.spec.ts`
 
