@@ -27,19 +27,28 @@ export async function updateSession(request: NextRequest) {
   // Una server action sin sesión NO se redirige aquí: si se le responde un 307 a /login, `fetch` lo sigue,
   // Next recibe HTML en vez de su respuesta de acción y el cliente lanza «An unexpected response was
   // received from the server», que no navega (el editor se quedaba en «No se pudo guardar»). Se la deja
-  // correr y su guardia (requireMiembro/requireAdmin/requireSesion, la PRIMERA instrucción de cada acción,
-  // lo vigila tests/data/acciones-guardadas.test.ts) redirige con el protocolo de acciones.
-  // Es seguro porque con POST + `next-action` Next nunca pinta la página pedida: un id que no existe da
-  // 404 «Server action not found.», uno urlencoded da el árbol de not-found (layout raíz, sin el de
-  // (app)), y una acción real solo pinta la página si revalida sin redirigir, y entonces la pinta pasando
-  // por el layout de (app), que redirige sin sesión. La condición es la MISMA que usa Next para tratarla
-  // como acción de fetch (getServerActionRequestMetadata: método POST y cabecera presente): un GET con la
-  // cabecera, o un POST de formulario sin ella, sigue yendo a /login.
-  // OJO al añadir un route handler con POST bajo el matcher: Next no mira `next-action` en route.ts, así
-  // que esa petición llegaría a él sin sesión. Tiene que validar la sesión él mismo (como toda ruta).
+  // correr y su guardia redirige con el protocolo de acciones. La condición es la MISMA con la que Next la
+  // trata como acción de fetch (`isFetchAction` de getServerActionRequestMetadata: POST y cabecera
+  // presente): un GET con la cabecera, o un POST de formulario sin ella, sigue yendo a /login.
+  //
+  // Este proxy NO es la barrera de las acciones, ni lo fue antes de esto: un anónimo ya podía ejecutarlas
+  // mandando el POST a /login o a una ruta fuera del matcher (cualquiera que acabe en .png, ver proxy.ts).
+  // Las barreras son DOS y solo dos:
+  //   1. la guardia (requireMiembro/requireAdmin/requireSesion) como PRIMERA instrucción de cada acción,
+  //      que vigila tests/data/acciones-guardadas.test.ts;
+  //   2. el RLS (kaze.es_miembro()), que no deja leer ni escribir nada sin fila en kaze.profiles.
+  // El layout de (app) NO es una barrera para una acción: tras ejecutarla, Next puede pintar la página
+  // (si revalida, si escribe una cookie, o si lanza notFound()/forbidden()/unauthorized()), y ese pintado
+  // respeta el `next-router-state-tree` que manda el cliente sin volver a ejecutar los layouts compartidos,
+  // así que su redirect no está garantizado. Nada de poner lógica antes de la guardia «porque el layout ya
+  // lo cubre».
+  // Lo mismo para un route handler bajo el matcher: Next no mira `next-action` en route.ts, así que un POST
+  // con esa cabecera llega a él sin sesión. También empieza por su guardia (lo vigila el mismo test).
   const esServerAction = request.method === 'POST' && request.headers.has('next-action')
+  // Con frontera: /loginx… o /authx… no son las rutas públicas (el matcher de proxy.ts tiene la misma).
+  const esPublica = path === '/login' || path.startsWith('/login/') || path.startsWith('/auth/')
 
-  if (!user && !esServerAction && !path.startsWith('/login') && !path.startsWith('/auth')) {
+  if (!user && !esServerAction && !esPublica) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)
