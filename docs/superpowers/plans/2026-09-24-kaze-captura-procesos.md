@@ -2400,6 +2400,20 @@ Expected: sin salida.
   (F2, Supr, Alt+flechas), pegado de varias líneas, `soloLectura`. Los `useRef` con tipos DOM concretos.
 - [ ] **Step 2:** `npx tsc --noEmit`. **Step 3: Commit** `feat(kaze): tablero de fases, selector de versión y tabla`
 
+> **Revisión del bloque DS (2026-11-21), manda el código.** Cambios **permitidos** frente al prototipo,
+> porque eran bugs suyos (los dos reproducidos en `kaze-captura.html`):
+> - Si el consumidor cambia `fases` **durante un arrastre**, el tablero **las adopta** al terminar: al
+>   cancelar (Esc, `pointercancel`) y también **al soltar**, antes de aplicar el movimiento. En el
+>   prototipo, al soltar en otra columna `onCambio` pisaba el cambio externo (un deshacer, la respuesta de
+>   un guardado), y al soltar en el mismo sitio el tablero se quedaba desfasado sin aviso.
+> - Los tipos de las props aceptan los del modelo (`lib/captura/tipos.ts`): `objetivo: string | null`,
+>   `estado: string`, `decide: string | null`, `tipo: string`, `clase: string | null`. Los del `.d.ts`
+>   eran más estrictos y los ports de 4.7 y 4.9 (`fases={fasesTablero(modelo)}`, `<TarjetaDecision {...d}>`)
+>   no compilarían.
+> Y dos del preflight (trampa ya anotada arriba): `list-style` explícito en `.kz-dec__rev-l` (disc) y
+> `.aprob-pasos__l` (decimal), y `line-height: normal` en la raíz `.captura` (el body del prototipo no
+> heredaba el `1.5` del preflight).
+
 ### Task 4.4: Cola de guardado (lógica pura)
 
 **Files:** Create `lib/captura/guardado.ts` · Test `tests/captura/guardado.test.ts`

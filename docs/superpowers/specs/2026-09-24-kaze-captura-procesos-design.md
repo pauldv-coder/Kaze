@@ -793,6 +793,15 @@ Gracias,
   --color-lateral-hover: rgba(255, 255, 255, 0.05);
   --color-lateral-texto: rgba(255, 255, 255, 0.7);
   --color-lateral-tenue: rgba(255, 255, 255, 0.55);
+  /* Colores del dibujo BPMN (ElementoBPMN, el rombo de TarjetaDecision, flujos). Faltaban en esta lista
+     y, sin ellos, `fill="var(--color-bpmn-relleno)"` es inválido: el SVG sale en negro. Son alias. */
+  --color-bpmn-trazo: var(--color-tinta);
+  --color-bpmn-relleno: var(--color-blanco);
+  --color-bpmn-carril: var(--color-panel);
+  --color-bpmn-seleccion: var(--color-marca);
+  --color-bpmn-mensaje: var(--color-apagado);
+  --color-bpmn-grupo: var(--color-apagado);
+  --color-bpmn-sugerido: var(--color-sugerencia-ia);
   ```
 
   `kaze.css` los lee con `var()`, y también lee colores que ya existen pero que ninguna utilidad usa
