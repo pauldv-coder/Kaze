@@ -5,6 +5,7 @@ import { selectAllRows } from '@/lib/data/query'
 import { nuevoDocumento, bloqueada } from '@/lib/captura/modelo'
 import { prefijoProceso, estadoVersion, type EstadoSolicitud } from '@/lib/captura/aprobacion'
 import { mismoJson } from '@/lib/captura/json'
+import { leerDocumento } from '@/lib/captura/documento'
 
 type DB = SupabaseClient<Database>
 
@@ -148,7 +149,10 @@ type Preparado = { ok: true; documento: ProcesoDoc } | { ok: false; motivo: 'est
  *  - `versiones` y `versiones.asis` deben ser objetos: sin ellos, el guardado borraba el As-Is (o
  *    lanzaba un TypeError en vez de responder).
  *  - `versiones.tobe` ausente (undefined) equivale a null y se guarda como null; si está, es un objeto.
- *  - Quita de cada versión número, estado, aprobación e historial (sinInfo). */
+ *  - Quita de cada versión número, estado, aprobación e historial (sinInfo).
+ *  - Task 4.6c: todo lo demás, con la forma de tipos.ts (`leerDocumento`). Un descarte es 'estructura':
+ *    un documento que el editor no puede pintar dejaba el proceso inservible para todos. Lo que solo
+ *    falta se completa (datos anteriores a un campo) y se guarda completo. */
 function documentoParaGuardar(entrada: unknown): Preparado {
   let json: string | undefined
   try { json = JSON.stringify(entrada) } catch { return { ok: false, motivo: 'estructura' } }   // BigInt, ciclos
@@ -160,7 +164,9 @@ function documentoParaGuardar(entrada: unknown): Preparado {
   versiones.tobe ??= null
   if (versiones.tobe !== null && !esObjeto(versiones.tobe)) return { ok: false, motivo: 'estructura' }
   for (const v of VERSIONES) versiones[v] = sinInfo(versiones[v])
-  return { ok: true, documento: d as unknown as ProcesoDoc }
+  const { documento, descartes } = leerDocumento(d)
+  if (descartes.length) return { ok: false, motivo: 'estructura' }
+  return { ok: true, documento }
 }
 
 /** §5.3–5.4. El UPDATE condicional (rev = revEsperada) es la barrera de concurrencia; la comparación de

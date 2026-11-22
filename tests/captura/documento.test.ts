@@ -23,12 +23,21 @@ function conTodo(m: Version): Actividad {
 }
 
 describe('leerDocumento: lo que el editor produce no pierde nada', () => {
-  it('semilla, grande, un proceso nuevo y uno con To-Be: sin descartes y sin cambios', () => {
-    for (const d of [semilla(), grande(), M.nuevoDocumento('Nuevo'), conTobe()]) {
+  it('semilla, un proceso nuevo y uno con To-Be: sin descartes y sin cambios', () => {
+    for (const d of [semilla(), M.nuevoDocumento('Nuevo'), conTobe()]) {
       const r = leerDocumento(structuredClone(d))
       expect(r.descartes).toEqual([])
       expect(r.documento).toEqual(d)
     }
+  })
+  it('el proceso grande: sin descartes, y lo único nuevo son campos que le faltaban (clase y porDefecto de salidas)', () => {
+    const d = grande()
+    const r = leerDocumento(structuredClone(d))
+    expect(r.descartes).toEqual([])
+    expect(r.documento).toMatchObject(d)
+    const salidas = (x: ProcesoDoc) => x.versiones.asis.decisiones.flatMap(dd => dd.salidas)
+    expect(salidas(r.documento).every(s => 'clase' in s && 'porDefecto' in s)).toBe(true)
+    expect(leerDocumento(r.documento).documento).toEqual(r.documento)
   })
   it('lo que crean las funciones del modelo (actividad, evento de cada tipo, formato, decisión, fase, ciclos, contacto)', () => {
     const d = M.nuevoDocumento('Nuevo')
