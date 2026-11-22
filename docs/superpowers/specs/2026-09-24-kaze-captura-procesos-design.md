@@ -541,8 +541,17 @@ copia, cambia, apila para deshacer y programa el guardado.
 - **`estructura` es toda la forma de `lib/captura/tipos.ts`**, no solo `versiones`: el documento se lee campo
   a campo (`leerDocumento`, `lib/captura/documento.ts`) y cualquier cosa con otro tipo, un enumerado
   desconocido o una clave de actividad que no existe, repetida o reservada (las de `Object.prototype` y
-  `__fin`) es `estructura`. Lo que solo **falta** (datos anteriores a un campo) se completa y se guarda. Las
-  claves que no conoce se conservan. Criterio: lo que el editor produce siempre pasa.
+  `__fin`) es `estructura`. Lo que solo **falta** (datos anteriores a un campo) se completa y se guarda.
+  Criterio: lo que el editor produce siempre pasa.
+  - **Lista blanca, no «conservar lo desconocido».** Una clave que el lector no conoce se **descarta**: conservarla
+    dejaba entrar lo que otro código sí lee sin validar (`tareaBpmn: "constructor"` hacía lanzar a `generarBPMN`),
+    anidamientos que cuelgan la serialización, o tamaños que no caben en el límite del cuerpo. Los extras que el
+    editor sí usa (`tareaBpmn`…) van en la lista con su tipo, validados contra sus valores posibles.
+  - **`__proto__` nunca es una clave válida** en ningún nivel (el decodificador de React la borra de los argumentos
+    de una acción, así que lo cargado y lo que vuelve nunca coincidirían).
+  - **Los números del diagrama están acotados** (desplazamientos, tamaños, puntos de ruta y de notas): finitos no
+    basta, uno enorme bloquea el servidor entero al calcular las rutas. Fuera de rango es descarte.
+  - **Los mapas de búsqueda se leen solo por clave propia** (`Object.hasOwn` o `Map`), nunca `MAPA[texto]`.
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
@@ -563,7 +572,8 @@ copia, cambia, apila para deshacer y programa el guardado.
 - `guardarProceso` rechaza el guardado si el `versiones[v]` que llega difiere del guardado **leído igual que al
   cargar** (si no, devolver lo que se cargó normalizado contaría como un cambio que no hizo nadie). Compárese
   con JSON canónico. Si no hubo cambio, la versión bloqueada se escribe **en crudo**, tal como estaba guardada:
-  normalizarla al guardar sería reescribir una versión en revisión.
+  normalizarla al guardar sería reescribir una versión en revisión. Leerla para comparar **no** la modifica (se lee
+  una copia).
 - El número de versión no está en el documento, así que esta guardia no lo toca: solo lo cambia
   `crear_version_siguiente` (§5.7).
 - La guardia protege la copia de trabajo. La evidencia de lo aprobado (la fotografía y los números)
