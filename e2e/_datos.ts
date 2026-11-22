@@ -44,3 +44,11 @@ export async function borrarProcesoE2E(id: string): Promise<void> {
   const { error } = await db.from('procesos').delete().eq('id', id)
   if (error) throw error
 }
+
+/** Cuántos procesos hay con ese nombre (columna generada `nombre`). Para comprobar que una acción que
+ *  acabó en /login no llegó a escribir. */
+export async function contarProcesosE2E(nombre: string): Promise<number> {
+  const { count, error } = await adminDb().from('procesos').select('id', { count: 'exact', head: true }).eq('nombre', nombre)
+  if (error) throw error
+  return count ?? 0
+}
