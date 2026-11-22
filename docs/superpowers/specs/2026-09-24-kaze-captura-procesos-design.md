@@ -512,6 +512,9 @@ copia, cambia, apila para deshacer y programa el guardado.
 - **Un campo con el foco no puede pisar un conflicto.** Si llega un conflicto (o un bloqueo) mientras el
   usuario tiene el foco en un campo, el borrador del campo se resincroniza con el valor nuevo: si no, al salir
   del campo haría commit de lo viejo y pisaría sin aviso el cambio de la otra persona.
+- Al volver con Atrás o Adelante del navegador, Next puede restaurar la página de su caché con datos viejos:
+  el editor concilia con el servidor al montar (si el `rev` del servidor es mayor y no hay nada pendiente ni
+  historia, adopta el del servidor). Si no, el primer cambio daría un conflicto contra la propia escritura.
 - La pestaña, la subvista y la versión viven en la URL con `window.history.replaceState` (no con
   `router.replace`, que volvería a ejecutar la página del servidor y releería todo en cada cambio de pestaña).
 
@@ -542,7 +545,11 @@ copia, cambia, apila para deshacer y programa el guardado.
 ### 5.4 Versión bloqueada
 
 - Una versión cuyo estado derivado (§6.2) es `revision` o `aprobado` no se puede cambiar. En el prototipo
-  es `bloqueada(m)`, y el editor deja todo en solo lectura.
+  es `bloqueada(m)`, y el editor deja **esa versión** en solo lectura. La ficha del proceso (nombre, objetivo,
+  alcance…) **sí** se puede seguir editando, como en el prototipo (`cambiar(…, { ficha: true })`): lo aprobado
+  queda en la fotografía (§6.4), y de ahí salen el Word y el historial de una versión en revisión o aprobada.
+- Un guardado rechazado por `bloqueada` no pierde lo demás que viajaba en esa copia: el editor recarga la
+  versión bloqueada del servidor y conserva los cambios permitidos de la ficha.
 - `guardarProceso` rechaza el guardado si el `versiones[v]` que llega difiere del guardado. Compárese
   como `jsonb` en SQL, que no depende del orden de las claves, o con JSON canónico en TS.
 - El número de versión no está en el documento, así que esta guardia no lo toca: solo lo cambia

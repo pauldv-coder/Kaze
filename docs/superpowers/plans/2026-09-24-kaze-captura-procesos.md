@@ -144,7 +144,7 @@ Por eso, desde la 4.1, el rigor va por nivel de riesgo:
 
 | Nivel | Tareas | Proceso |
 |---|---|---|
-| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 4.6b, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
+| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 4.6b, 4.6c, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
 | **R2** interfaz con lógica | 4.7, 4.9, 4.10, 4.12, 5.2, 6.2, 6.3, 7.2, 7.4, 7.7 | Implementador (opus) → **una** revisión que cubre cumplimiento y calidad a la vez (opus) → arreglos → verificación del controlador. Re-revisión solo si hubo Critical. |
 | **R3** ports mecánicos y cierre | 4.1, 4.2, 4.3, 4.5, 4.8, 4.11, 4.13, 5.1, 5.3, 8.1, 8.2, 8.3 | Implementador (sonnet; opus en 4.3, que es el tablero con arrastre y teclado) → verificación del controlador (tests, `tsc`, `build`). Su revisión **se agrupa** con la de su bloque (abajo), no va por tarea. |
 | — | 8.4 | Con el usuario, paso a paso (sin cambio). |
@@ -2857,7 +2857,7 @@ export default async function ProcesoPage({ params, searchParams }: {
     <nombre>», `EstadoProceso` arriba a la derecha, `IndicadorGuardado`, `BotonIcono` Deshacer e
     Historial, `SelectorVersion` y el CTA «Exportar documento», que existe desde ya pero queda deshabilitado
     con `title="Disponible pronto"` hasta la 6.3).
-  - `PanelHistorial` (`app.jsx:212-225`) → `historial.tsx`, con «Volver a este punto».
+  - `PanelHistorial` (`app.jsx:212-225`) → `historial.tsx`, con «Volver a antes» (el texto del prototipo, que es el que manda).
   - Las pestañas se montan con componentes vacíos (`<div>` con el título) que las tareas 4.7–4.11
     reemplazan.
 - [ ] **Step 7:** `npm run e2e -- editor-cabecera` → PASS. `npx tsc --noEmit`.
@@ -2887,6 +2887,23 @@ export default async function ProcesoPage({ params, searchParams }: {
   cabecera? (acciones sin guardia, ids de acción inventados, páginas renderizadas, el layout de `(app)`).
 - [ ] **Step 4: Commit** `fix(auth): las server actions sin sesión redirigen a /login en vez de romperse`
 
+### Task 4.6c: Un documento con forma rara no deja el proceso sin poder abrirse (R1)
+
+> **Nueva (2026-11-22), salió de la revisión adversarial de la 4.6.** `guardarProcesoAction(id, { versiones: {
+> asis: {}, tobe: null } }, rev, uuid)` responde ok, y al abrir el proceso el SSR del editor lanza un `TypeError` en
+> `modelo` («No pudimos cargar esta pantalla»): el proceso queda **inservible para todos**, sin arreglo desde la
+> interfaz. `documentoParaGuardar` (`lib/data/procesos.ts`) solo exige que `versiones` y `versiones.asis` sean
+> objetos. No es una barrera de seguridad (un miembro puede hacer PATCH directo a PostgREST: `authenticated` tiene
+> UPDATE sobre `documento`), así que el arreglo tiene que **aguantar también un documento malo ya guardado**.
+
+- [ ] **Step 1:** validar la forma de cada versión al guardar (fases, `sinFase`, actividades, decisiones: arrays u
+  objetos con los tipos de `lib/captura/tipos.ts`) → motivo `estructura`. Tests primero, en `tests/data/procesos.test.ts`.
+- [ ] **Step 2:** normalizar al **cargar** (`obtenerProceso` o el editor), como hace `leerFotografia` con la fotografía:
+  lo que falte, vacío; lo que tenga otro tipo, descartado. Un documento malo ya guardado se abre.
+- [ ] **Step 3:** un límite de error propio del editor (no el de `(app)`): si algo revienta al pintar, mensaje en
+  español y la cola sigue viva.
+- [ ] **Step 4:** revisión adversarial. **Commit** `fix(procesos): un documento malo no deja el proceso inservible`
+
 ### Task 4.7: Resumen, contactos y RACI, vínculos y prefijo
 
 > **Hereda de la 4.6 (2026-11-22):** los e2e B5–B6, N1 y N2 del boceto de la 4.6 (guardar, deshacer, rehacer,
@@ -2899,6 +2916,9 @@ export default async function ProcesoPage({ params, searchParams }: {
 > Viene del prototipo: hoy, al salir del campo, hace commit de lo viejo y **pisa sin aviso** el cambio de la otra
 > persona. El N2 del boceto usa Tab y no lo ve: el e2e tiene que probarlo **con el foco puesto** al llegar el
 > conflicto. Depende de la 4.6b para el e2e de sesión caducada.
+> Además, de la revisión de la 4.6: un e2e de **Atrás/Adelante** (editar, ir a la lista, `goBack`, ver el valor guardado y
+> editar sin conflicto: el arreglo va en la 4.6), y que **`beforeunload` vea el borrador de un `Campo` con el foco**
+> (hoy Ctrl+W con un campo a medio escribir pierde el texto sin avisar).
 
 **Files:** Create `.../_components/tab-resumen.tsx` · Test `e2e/resumen.spec.ts`
 
@@ -2977,7 +2997,10 @@ export default async function ProcesoPage({ params, searchParams }: {
 > **Antes de empezar (2026-11-22):** tras un `bloqueada`, la cola conserva la copia rechazada y `exclusivo` no
 > corre, así que «Crear As-Is vN para editar» desde ese estado fallaría. Primero, `descartar()` en
 > `lib/captura/guardado.ts` (R1: con test y por mutación; ojo a las carreras con lo que esté en vuelo), y que el
-> editor lo llame al aplicar la recarga del bloqueo.
+> editor lo llame al aplicar la recarga del bloqueo (así el indicador tampoco se queda en rojo «No se pudo guardar» tras
+> recargar). Y **deshacer, rehacer y `volverA` se saltan hoy la guardia de `bloqueada`**: tras «Enviar a revisión» (que
+> va por `exclusivo` y no reinicia la historia), Ctrl+Z restauraría el As-Is anterior, el servidor respondería
+> `bloqueada` y el usuario perdería la pila con mensajes confusos. Reiniciar o filtrar la historia al bloquear.
 
 **Files:** Modify `editor.tsx`, `actions.ts` · Test `e2e/versiones.spec.ts`
 
@@ -3157,6 +3180,11 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
 - [ ] **Step 5:** PASS. **Step 6: Commit** `feat(procesos): adjuntar y descargar formatos`
 
 ### Task 6.3: Word y .zip
+
+> **Nota (2026-11-22):** la ficha del proceso (nombre, objetivo, alcance…) **no** se bloquea con la versión: el
+> prototipo la edita con `cambiar(…, { ficha: true })` también con la versión en revisión. Así que el Word de una
+> versión **en revisión o aprobada** saca la ficha de la **fotografía** de su solicitud (spec §6.4), no del documento
+> vivo. Lo mismo el historial de versiones aprobadas en la F7.
 
 **Files:** Create `lib/captura/documento.ts`, `.../_components/modal-documento.tsx` · Test `e2e/documento.spec.ts`
 - [ ] **Step 1: Test (I1–I7):** al abrir el proceso no se pidió ningún chunk de `docx`
