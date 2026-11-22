@@ -2404,6 +2404,27 @@ Expected: sin salida.
 
 **Files:** Create `lib/captura/guardado.ts` · Test `tests/captura/guardado.test.ts`
 
+> **Antes de empezar (2026-11-21): el boceto de abajo es anterior a F2 y F3, y le faltan tres cosas.
+> Manda esta nota.**
+> 1. **Los motivos reales** de `guardarProceso` (`lib/data/procesos.ts`, `ResultadoGuardado`) son
+>    `conflicto` (con `rev` y `documento`), `bloqueada` (con `version`), `estructura`, `caracteres` y
+>    `no_existe`. La cola los trata **todos** con lista cerrada: `conflicto` → `alConflicto`; los demás →
+>    estado de error con su motivo, **sin reintentar** (reintentar un documento con caracteres que jsonb
+>    no admite, o de un proceso borrado, no lo arregla). Un motivo desconocido también es error, no éxito.
+> 2. **El reintento propio puede traer una copia MÁS NUEVA que la que entró** (lo explica el comentario
+>    de `guardarProceso`): si la cola reintenta con lo último y el mismo id, el servidor responde ok
+>    porque reconoce el id, **pero lo guardado es lo del primer intento**. La cola **no** puede dar por
+>    guardado lo que llegó después: si al recibir el ok hay cambios posteriores al envío original, salen
+>    en el siguiente guardado, con **id nuevo** y el `rev` devuelto. Este es el caso que pierde datos si
+>    se hace mal: test obligatorio.
+> 3. **No toda promesa rechazada es «sin conexión».** `enviar` será una server action (4.6), y con la
+>    sesión caducada `requireMiembro()` redirige a `/login`: la acción **rechaza con `NEXT_REDIRECT`**,
+>    que tiene que propagarse para que Next navegue (es el Critical de la 3.2, otra vez). Si la cola trata
+>    cualquier rechazo como fallo de red, se traga la redirección y reintenta para siempre. La cola recibe
+>    un predicado **`esReintentable(error)`** (lógica pura: la cola no importa nada de Next); lo que no es
+>    reintentable pasa a estado de error y **se vuelve a lanzar**, sin reintentos. Test obligatorio. El
+>    predicado concreto (`TypeError` de `fetch` sí; el error de redirección de Next no) lo arma la 4.6.
+
 - [ ] **Step 1: Test que falla:**
 ```ts
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

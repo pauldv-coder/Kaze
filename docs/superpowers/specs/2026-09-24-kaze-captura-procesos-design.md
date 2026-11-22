@@ -484,6 +484,11 @@ copia, cambia, apila para deshacer y programa el guardado.
   queda algo sin guardar.
 - `IndicadorGuardado` muestra «Guardando…», «Guardado · hace N», «Sin conexión · N cambios en cola»
   (reintenta con espera creciente) o el error.
+- **Solo se reintenta lo que es de red.** Con la sesión caducada, la acción redirige a `/login` y su
+  promesa rechaza con la excepción de navegación de Next, que tiene que propagarse: si la cola la tomara
+  por «sin conexión», se tragaría la redirección y reintentaría para siempre. Los motivos de
+  `guardarProceso` que no son `conflicto` (`bloqueada`, `estructura`, `caracteres`, `no_existe`) tampoco
+  se reintentan: son errores, no cortes.
 - Un documento suele pesar menos de 300 KB. El límite por defecto del cuerpo de una server action es
   1 MB, y Vercel corta en 4,5 MB. Revisa en la guía local de Next 16 cómo subirlo (p. ej. a 4 MB) para
   procesos grandes (`ejemplos/grande.json`) y para el envío a revisión, que lleva el SVG.
