@@ -184,7 +184,8 @@ export class ColaGuardado<D> {
    *  cola espera por un corte de red, reintenta en el acto. Rechaza con la excepción no reintentable
    *  que ocurra mientras espera (quien llama la deja propagar: es la navegación). Para un uso sin
    *  `await` (pagehide), quien llama debe encaminar ese rechazo él mismo. Mientras un `exclusivo()` tiene
-   *  la cola, espera a que la suelte. */
+   *  la cola y hay algo pendiente, espera a que la suelte; sin nada pendiente devuelve `ok` enseguida, y
+   *  `rev` puede ser aún el de antes de la acción. No se llama dentro de la `fn` de un `exclusivo()`. */
   ahoraMismo(): Promise<ResultadoVaciado> { return this.vaciar(false) }
 
   /** Para las acciones que suben el rev (cambiar el prefijo, versión siguiente, enviar a revisión): toma
@@ -194,13 +195,22 @@ export class ColaGuardado<D> {
    *  - Vaciado sin `ok` (conflicto, error, sin conexión): `fn` NO corre; el resultado dice por qué.
    *  - Una excepción no reintentable al vaciar, o una que lance `fn`, rechaza esta promesa (`fn` no corre
    *    en el primer caso). En los dos, la cola se reanuda antes.
-   *  - Dos `exclusivo()` seguidos corren uno detrás de otro. */
+   *  - Dos `exclusivo()` seguidos corren uno detrás de otro. Uno que esperaba turno cuando se destruyó la
+   *    cola rechaza sin ejecutar su acción.
+   *  - **Prohibido** llamar a `ahoraMismo()` o a `exclusivo()` DENTRO de `fn`: con algo pendiente, esperan
+   *    a que la cola se suelte, y la cola espera a `fn`: interbloqueo permanente.
+   *  - Un `ahoraMismo()` de otro lado durante `fn`, sin nada pendiente, devuelve `ok` enseguida, con
+   *    `rev` todavía el de antes de la acción: el rev nuevo solo está cuando `exclusivo()` resuelve. */
   async exclusivo(fn: (rev: number) => Promise<number>): Promise<ResultadoExclusivo> {
     if (this.destruida) throw new Error('ColaGuardado: exclusivo() después de destruir()')
     const previo = this.turno
     let soltarTurno!: () => void
     this.turno = new Promise(r => { soltarTurno = r })
     await previo
+    if (this.destruida) {                       // se destruyó mientras esperaba su turno
+      soltarTurno()
+      throw new Error('ColaGuardado: exclusivo() después de destruir()')
+    }
     this.retenida = true
     try {
       const v = await this.vaciar(true)
@@ -394,13 +404,16 @@ export class ColaGuardado<D> {
       return
     }
     if (r.tipo === 'conflicto') {
-      this.revActual = Math.max(this.revActual, r.rev)
       this.pendiente = null
       this.limpiarTemporizador()
       this.confirmados = this.n
       this.conflictos++
       enJuego.copia = null                      // descartada: si alConflicto lanza, no se restaura
       if (!this.destruida) this.op.alConflicto(r.documento, r.rev)   // lo que programe aquí se guarda
+      // El rev avanza DESPUÉS de alConflicto. Si lanza, el editor no reemplazó su copia: con el rev
+      // nuevo, su siguiente cambio (hecho sobre la copia vieja) pisaría sin aviso lo de la otra persona.
+      // Con el viejo, vuelve a dar conflicto y se entrega otra vez: la cola se cura sola.
+      this.revActual = Math.max(this.revActual, r.rev)
       return
     }
     this.detenida = r.version ? { motivo: r.motivo, version: r.version, hasta: copia.n } : { motivo: r.motivo, hasta: copia.n }

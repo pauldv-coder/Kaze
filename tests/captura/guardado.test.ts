@@ -404,6 +404,18 @@ describe('ColaGuardado · destruir (desmontaje del editor)', () => {
     expect(enviar.mock.calls.length).toBe(antes + 1)
   })
 
+  it('N12: la última espera se recorta al tope: el último intento cae en los 2 minutos, no después', async () => {
+    const { c, enviar } = armar(async () => { throw sinRed() }, { esperaReintento: () => 50_000 })
+    c.programar('a'); await tick(800)
+    c.destruir(); await tick(0)                         // intento en t=0; luego a los 50 s y a los 100 s
+    await tick(119_999)
+    expect(enviar).toHaveBeenCalledTimes(4)             // 'a' + 0 s + 50 s + 100 s
+    await tick(1)                                       // 100 s + min(50 s, 20 s) = 120 s
+    expect(enviar).toHaveBeenCalledTimes(5)
+    expect(vi.getTimerCount()).toBe(0)
+    await tick(600_000); expect(enviar).toHaveBeenCalledTimes(5)
+  })
+
   it('lo que estaba en vuelo al destruir y falla por red también se reintenta', async () => {
     let soltar!: () => void
     let primera = true
@@ -681,7 +693,46 @@ describe('ColaGuardado · callbacks que lanzan', () => {
     c.programar('a'); await tick(800); await tick(60_000)
     expect(excepciones).toEqual([roto])
     expect(enviar).toHaveBeenCalledTimes(1)
-    expect(c.hayPendientes()).toBe(false); expect(c.rev).toBe(4)
+    expect(c.hayPendientes()).toBe(false)
+    expect(c.rev).toBe(0)                              // el editor no reemplazó su copia: el rev no avanza
+  })
+
+  it('R1: alConflicto lanza y el usuario sigue editando su copia vieja: no pisa lo de la otra persona', async () => {
+    const { s, enviar: servidor } = servidorFalso({})
+    s.doc = 'de otra persona'; s.rev = 7; s.ultimo = 'otro'
+    let romper = true
+    const vistos: [string, number][] = []
+    const { c, excepciones } = armar(servidor, {
+      alConflicto: (d, r) => { vistos.push([d, r]); if (romper) throw new Error('alConflicto roto') },
+    })
+    c.programar('mio'); await tick(800)
+    expect(excepciones).toHaveLength(1)
+    romper = false
+    c.programar('mio+1'); await tick(800)            // sobre la copia vieja: vuelve a dar conflicto
+    expect(s.doc).toBe('de otra persona')
+    expect(vistos).toEqual([['de otra persona', 7], ['de otra persona', 7]])
+    expect(c.rev).toBe(7)                              // ahora sí: el editor ya tiene la copia del servidor
+  })
+
+  it('N19: la copia recogida en el reintento es la que se restaura si después lanza un callback', async () => {
+    let romper = false
+    const { c } = armar(async () => { throw sinRed() }, { alCambiarEstado: () => { if (romper) throw new Error('render roto') } })
+    c.programar('a'); await tick(800)
+    c.programar('b'); romper = true
+    await tick(1000)                                   // el reintento recoge 'b' y el emitir lanza
+    const interna = c as unknown as { pendiente: { doc: string } | null }
+    expect(interna.pendiente?.doc).toBe('b')
+  })
+
+  it('N26: tras un alConflicto que lanza, ahoraMismo no dice ok y exclusivo no ejecuta la acción', async () => {
+    const { c } = armar(async () => ({ ok: false, motivo: 'conflicto', rev: 4, documento: 's' }),
+      { alConflicto: () => { throw new Error('alConflicto roto') } })
+    c.programar('a'); await tick(800)
+    expect(c.hayPendientes()).toBe(false)
+    await expect(c.ahoraMismo()).resolves.toEqual({ ok: false, motivo: 'excepcion' })
+    const fn = vi.fn(async (rev: number) => rev + 1)
+    await expect(c.exclusivo(fn)).resolves.toEqual({ ok: false, motivo: 'excepcion' })
+    expect(fn).not.toHaveBeenCalled()
   })
 
   it('ahora lanza al confirmar: la copia vuelve a la cola en vez de darse por guardada', async () => {
@@ -842,6 +893,20 @@ describe('ColaGuardado · exclusivo', () => {
     const { c } = armar(okMasUno)
     c.destruir()
     await expect(c.exclusivo(async rev => rev)).rejects.toThrow()
+  })
+
+  it('R3: uno que esperaba turno cuando se destruyó la cola no ejecuta su acción', async () => {
+    const { c } = armar(okMasUno)
+    let soltar!: () => void
+    const primero = c.exclusivo(rev => new Promise<number>(r => { soltar = () => r(rev + 1) }))
+    const fn = vi.fn(async (rev: number) => rev + 1)
+    const segundo = c.exclusivo(fn)
+    await tick(0)
+    c.destruir()
+    soltar()
+    await expect(primero).resolves.toEqual({ ok: true, rev: 1 })
+    await expect(segundo).rejects.toThrow()
+    expect(fn).not.toHaveBeenCalled()
   })
 })
 
