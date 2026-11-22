@@ -73,9 +73,12 @@ bloques /64, así que la cota real es el total de 50 fallidos / 15 min por proce
 bits eso da ~3 % de acierto por semana a quien tenga el enlace. Si preocupa: tope de ventana larga o
 aviso al analista.
 
-**Cómo se está ejecutando (repetir igual):** por tarea, implementador → revisión (spec + calidad; opus y
-con mentalidad adversarial en lo de seguridad) → arreglos por el mismo implementador → verificación del
-controlador (tests + diff). Al subagente se le da el **rango de líneas** de su tarea
+**Cómo se está ejecutando:** desde la 4.1, el rigor va **por nivel de riesgo** (plan, §3b, acordado con el
+usuario el 2026-11-21): **R1** (seguridad, datos, concurrencia: 4.4, 4.6, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8) con
+el proceso completo y revisión adversarial; **R2** (interfaz con lógica) con una sola revisión combinada;
+**R3** (ports mecánicos: 4.1–4.3, 4.5, 4.8, 4.11, 4.13, 5.1, 5.3, 8.1–8.3) con implementador sonnet y
+revisión agrupada por bloque (la del **DS** va al cerrar la 4.3). Se mantienen siempre la mutación de los
+tests y el «plan primero» ante un defecto del plan. Al subagente se le da el **rango de líneas** de su tarea
 (`grep -n "^### Task" <plan>`) + las reglas (líneas 40–66) + lo ya hecho que le afecte, no el plan
 entero. **Las revisiones están encontrando defectos del propio plan** (SQL y seguridad): se corrigen plan
 y spec en un commit `docs(plan)` y, desde entonces, **manda el código** (el plan lo dice en cada nota).

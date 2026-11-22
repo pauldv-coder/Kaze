@@ -126,6 +126,45 @@ e2e/*.spec.ts, playwright.config.ts
 | F7 Aprobación | 7.1–7.8 | ⬜ |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
+(El estado vivo está en `docs/superpowers/START-HERE.md`; esta tabla no se actualiza.)
+
+## 3b. Cómo se ejecuta F4–F8 (reevaluado con el usuario, 2026-11-21)
+
+F0–F3 se hicieron con el proceso completo en cada tarea: implementador → revisión de cumplimiento →
+revisión de calidad → arreglos → re-revisión, todo en el modelo más capaz. Se pagó: las revisiones
+encontraron defectos reales **cada vez**. Pero el mismo proceso en las 31 tareas restantes es muy caro (la
+3.2 sola llevó unos 8 despachos, y los cortes por límite de uso fueron constantes) y la mayoría de lo que
+queda son ports mecánicos donde el riesgo es la **fidelidad al prototipo**, no la seguridad. Lo que
+enseñó F0–F3 sobre dónde estaba el riesgo:
+- los defectos graves salieron en **seguridad** (2.6), en las **server actions** y en la **interacción
+  accesible** (3.2), no en la lógica portada;
+- **varios eran del propio plan**: los bocetos de código, copiados literalmente.
+
+Por eso, desde la 4.1, el rigor va por nivel de riesgo:
+
+| Nivel | Tareas | Proceso |
+|---|---|---|
+| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
+| **R2** interfaz con lógica | 4.7, 4.9, 4.10, 4.12, 5.2, 6.2, 6.3, 7.2, 7.4, 7.7 | Implementador (opus) → **una** revisión que cubre cumplimiento y calidad a la vez (opus) → arreglos → verificación del controlador. Re-revisión solo si hubo Critical. |
+| **R3** ports mecánicos y cierre | 4.1, 4.2, 4.3, 4.5, 4.8, 4.11, 4.13, 5.1, 5.3, 8.1, 8.2, 8.3 | Implementador (sonnet; opus en 4.3, que es el tablero con arrastre y teclado) → verificación del controlador (tests, `tsc`, `build`). Su revisión **se agrupa** con la de su bloque (abajo), no va por tarea. |
+| — | 8.4 | Con el usuario, paso a paso (sin cambio). |
+
+**Bloques de revisión** (una revisión combinada al cerrar cada uno, más un cotejo visual del controlador
+contra `reference/captura/prototipo/kaze-captura.html` en el navegador):
+- **DS**: 4.1 + 4.2 + 4.3, contra las vistas previas de `sistema-de-diseno/componentes/*/preview.html`.
+- 4.5 y 4.8 van con la revisión de su tarea R2/R1 vecina (4.6 y 4.9); 4.11 con la 4.10; 4.13 es el cierre
+  de F4 y su revisión cubre el móvil de toda la fase.
+- F5: 5.1 y 5.3 con la 5.2.
+
+**Lo que NO se recorta**, porque es lo que más rindió: la revisión adversarial de todo lo R1 y la 7.8;
+la comprobación **por mutación** de que cada test nuevo muerde; y la regla de que un defecto del plan se
+corrige primero en plan y spec (`docs(plan)`) y desde ahí manda el código.
+
+**Los bocetos de código de F4–F8 son orientativos.** Donde contradigan la sección 1 de este plan o el
+código ya escrito (firmas reales de `lib/data/*`, la API de `lib/data/aprobacion-publica.ts`, el patrón de
+errores de las server actions, `use-dialogo.ts`), mandan la sección 1 y el código. Al implementador se le
+dice así, con todas las letras.
+
 ---
 
 # F0 · Preparación
@@ -2304,6 +2343,21 @@ porta un archivo del prototipo a TSX **conservando** estructura, textos, clases 
 - `descargar(...)` → `bajar(nombre, blob)` de `_components/descargar.ts` (Blob + `<a download>`,
   = `bajarDirecto` de `util.js:38-70`).
 - Fechas → `fechaCorta`/`relativo` de `modelo.ts` (ya en Bogotá).
+
+**Cuatro trampas de estilos que dejó la 4.1 (`f2895f3`) y que valen para todo F4–F7:**
+- **El preflight de Tailwind está activo y el prototipo no lo tenía.** `ol, ul { list-style: none }` quita
+  números y viñetas que en el prototipo se veían (p. ej. `.aprob-pasos__l`, `.kz-dec__rev-l`);
+  `svg { display: block }` afecta a los SVG en línea sin clase; los encabezados heredan tamaño y peso.
+  Al cotejar con `kaze-captura.html`, una lista sin números o un icono partido de línea es esto: se
+  corrige en la regla del componente, no quitando el preflight.
+- **`kaze.css` y `captura.css` no van en ningún `@layer`**, así que le ganan a cualquier utilidad de
+  Tailwind (`@layer utilities`) sin importar la especificidad. No mezclar utilidades con clases `kz-*` o
+  del módulo en el mismo elemento esperando que gane la utilidad.
+- **Todo lo del módulo se pinta DENTRO de `.captura`**, y con una clase del módulo en un DESCENDIENTE
+  (el selector es de descendiente: `className="captura contenido"` no casa). **Nada de `createPortal` a
+  `document.body`** para `.modal`, `.brindis` o menús: perderían los estilos (el prototipo no usa portales).
+- El anillo de foco del DS (`:focus-visible`) quedó acotado a `:where(.captura)`: fuera del módulo manda el
+  de la app.
 
 ### Task 4.1: Estilos del DS y del módulo
 
