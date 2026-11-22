@@ -52,3 +52,10 @@ export async function contarProcesosE2E(nombre: string): Promise<number> {
   if (error) throw error
   return count ?? 0
 }
+
+/** Escribe el documento del proceso directo en la base, como un PATCH de un miembro a PostgREST (sin
+ *  pasar por la acción ni subir el rev). Para los e2e de un documento con forma rara (Task 4.6c). */
+export async function escribirDocumentoE2E(id: string, documento: unknown): Promise<void> {
+  const { error } = await adminDb().from('procesos').update({ documento: documento as never }).eq('id', id)
+  if (error) throw error
+}

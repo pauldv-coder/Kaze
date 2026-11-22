@@ -10,7 +10,8 @@
    - `bloqueada(m)` → `bloqueada(m.estado)`; `op.forzar` ya no existe: crear el To-Be y la versión
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
-   - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11. */
+   - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11.
+   - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie. */
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
@@ -31,6 +32,7 @@ import { guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } fr
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
 import { Aviso } from './_components/ui'
+import { LimitePestana } from './_components/limite-pestana'
 
 export interface OpcionesCambio {
   /** Versión a cambiar; por defecto, la que se ve. */
@@ -75,6 +77,11 @@ type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version
 const conInfo = (h: Historia<ProcesoVista>, info: InfoVersiones): Historia<ProcesoVista> => {
   const f = (p: ProcesoVista) => conInfoDeVersiones(sinInfoDeVersiones(p), info)
   return { local: f(h.local), pila: h.pila.map(x => ({ ...x, estado: f(x.estado) })), rehacer: h.rehacer.map(x => ({ ...x, estado: f(x.estado) })) }
+}
+
+/** Para el aviso de `LimitePestana`: «No pudimos mostrar …». */
+const TITULO_PESTANA: Record<Pestana, string> = {
+  resumen: 'el resumen', fases: 'las fases', actividades: 'las actividades', diagrama: 'el diagrama', aprobacion: 'la aprobación',
 }
 
 function Marcador({ titulo }: { titulo: string } & Partial<ComunPestana>) {
@@ -355,11 +362,14 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
               {etiqueta} está {modelo.estado === 'aprobado' ? 'aprobada' : 'en revisión'}: nadie la edita{modelo.estado === 'aprobado' ? '' : ' mientras los aprobadores la leen'}. Una versión nueva deberá aprobarse otra vez.
             </Aviso>
           )}
-          {vista.tab === 'resumen' && <Marcador titulo="Resumen" {...comun} />}
-          {vista.tab === 'actividades' && <Marcador titulo="Actividades" {...comun} />}
-          {vista.tab === 'fases' && <Marcador titulo="Fases" {...comun} />}
-          {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
-          {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
+          {/* Si la pestaña revienta al pintar, sale un aviso en su lugar y el editor (y su cola) sigue vivo. */}
+          <LimitePestana key={vista.tab + ':' + version} titulo={TITULO_PESTANA[vista.tab]}>
+            {vista.tab === 'resumen' && <Marcador titulo="Resumen" {...comun} />}
+            {vista.tab === 'actividades' && <Marcador titulo="Actividades" {...comun} />}
+            {vista.tab === 'fases' && <Marcador titulo="Fases" {...comun} />}
+            {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
+            {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
+          </LimitePestana>
         </div>
       </div>
       <div className="brindis" role="status" aria-live="polite">{aviso && <span>{aviso}</span>}</div>
