@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
-import type { EstadoVersion, ProcesoDoc, VersionId } from '@/lib/captura/tipos'
+import type { EstadoVersion, ProcesoDoc, Version, VersionId } from '@/lib/captura/tipos'
 import { selectAllRows } from '@/lib/data/query'
 import { nuevoDocumento, bloqueada } from '@/lib/captura/modelo'
 import { prefijoProceso, estadoVersion, type EstadoSolicitud } from '@/lib/captura/aprobacion'
 import { mismoJson } from '@/lib/captura/json'
-import { leerDocumento } from '@/lib/captura/documento'
+import { leerDocumento, leerVersion } from '@/lib/captura/documento'
+import { obj } from '@/lib/captura/leer'
 
 type DB = SupabaseClient<Database>
 
@@ -93,13 +94,24 @@ export type ProcesoCargado = { id: string; clientId: string; projectId: string |
   documento: ProcesoDoc; numeros: { asis: number; tobe: number | null }; estados: { asis: EstadoVersion; tobe: EstadoVersion | null }
   haySolicitudes: boolean; updatedAt: string }
 
+/** El documento guardado, leído con la forma de tipos.ts (Task 4.6c). Cualquier miembro puede escribir
+ *  `documento` sin pasar por la acción (UPDATE de authenticated + RLS), así que lo guardado puede tener
+ *  cualquier forma, y una rara dejaba el editor sin abrirse para todos. El To-Be lo deciden las columnas
+ *  (§4.1: numero_tobe null = no hay To-Be). Lo descartado se avisa en el log del servidor, sin contenido:
+ *  solo rutas (claves de actividad y nombres de campo). */
+function documentoLeido(id: string, crudo: unknown, numeroTobe: number | null): ProcesoDoc {
+  const { documento, descartes } = leerDocumento(crudo, numeroTobe !== null)
+  if (descartes.length) console.warn(`[kaze] proceso ${id}: documento con otra forma, leído sin ${descartes.length} cosa(s)`, descartes.slice(0, 20))
+  return documento
+}
+
 export async function obtenerProceso(db: DB, id: string): Promise<ProcesoCargado | null> {
   const { data: f, error } = await db.from('procesos').select('id, client_id, project_id, prefijo, rev, documento, numero_asis, numero_tobe, updated_at').eq('id', id).maybeSingle()
   if (error) throw error
   if (!f) return null
   const sols = await solicitudesDe(db, id)
   return { id: f.id, clientId: f.client_id, projectId: f.project_id, prefijo: f.prefijo, rev: f.rev,
-    documento: f.documento as unknown as ProcesoDoc, numeros: { asis: f.numero_asis, tobe: f.numero_tobe },
+    documento: documentoLeido(f.id, f.documento, f.numero_tobe), numeros: { asis: f.numero_asis, tobe: f.numero_tobe },
     estados: estados(sols, f.numero_asis, f.numero_tobe), haySolicitudes: sols.length > 0, updatedAt: f.updated_at }
 }
 
@@ -201,12 +213,18 @@ export async function guardarProceso(db: DB, userId: string, a: { id: string; do
   if (actual.rev === a.revEsperada) {
     if ((actual.numero_tobe === null) !== (documento.versiones.tobe === null)) return { ok: false, motivo: 'estructura' }
     const e = estados(await solicitudesDe(db, a.id), actual.numero_asis, actual.numero_tobe)
-    const guardado = actual.documento as unknown as Partial<ProcesoDoc> | null
+    const guardadas = obj(obj(actual.documento).versiones)
     for (const v of VERSIONES) {
       const est = e[v]
-      if (est && bloqueada(est) && !mismoJson(documento.versiones[v], sinInfo(guardado?.versiones?.[v]))) {
-        return { ok: false, motivo: 'bloqueada', version: v }
-      }
+      if (!est || !bloqueada(est)) continue
+      // Lo que llega se compara con la versión guardada LEÍDA como al cargar (Task 4.6c): el editor
+      // recibió esa lectura, así que si lo guardado tenía basura o le faltaban campos, devolverla sin
+      // tocar no es un cambio. Y la lectura es determinista: dos lecturas de lo mismo son iguales.
+      const crudo = sinInfo(guardadas[v])
+      if (!mismoJson(documento.versiones[v], leerVersion(crudo).version)) return { ok: false, motivo: 'bloqueada', version: v }
+      // Una versión bloqueada no se reescribe, ni siquiera para limpiarla: queda exactamente como estaba
+      // (si faltaba, sigue faltando; JSON omite el undefined).
+      documento.versiones[v] = crudo as Version
     }
     const { data, error } = await db.from('procesos')
       .update({ documento: documento as never, rev: a.revEsperada + 1, ultimo_guardado: a.guardadoId, updated_by: userId })
@@ -217,7 +235,8 @@ export async function guardarProceso(db: DB, userId: string, a: { id: string; do
   const ahora = await leer()
   if (!ahora) return { ok: false, motivo: 'no_existe' }
   if (ahora.ultimo_guardado === a.guardadoId) return { ok: true, rev: ahora.rev }
-  return { ok: false, motivo: 'conflicto', rev: ahora.rev, documento: ahora.documento as unknown as ProcesoDoc }
+  // El editor reemplaza su copia por este documento sin recargar: va leído como en obtenerProceso.
+  return { ok: false, motivo: 'conflicto', rev: ahora.rev, documento: documentoLeido(a.id, ahora.documento, ahora.numero_tobe) }
 }
 
 async function exigirA3DelCliente(db: DB, clientId: string, projectId: string) {

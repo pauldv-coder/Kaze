@@ -44,8 +44,12 @@ export interface LecturaVersion { version: Version; descartes: string[] }
 /** Una clave de actividad que puede ser llave de un objeto JS: ni vacía, ni de Object.prototype
  *  (`constructor`, `__proto__`, `toString`… dan TRUE en `m.actividades[k]` sin existir, y el narrador
  *  arma mapas por clave), ni el destino especial «termina el proceso». */
-const RESERVADAS = new Set<string>([...Object.getOwnPropertyNames(Object.prototype), '__proto__', DESTINO_FIN])
-export const esClaveActividad = (k: unknown): k is string => typeof k === 'string' && k !== '' && !RESERVADAS.has(k)
+const DE_OBJECT = new Set<string>([...Object.getOwnPropertyNames(Object.prototype), '__proto__'])
+export const esClaveActividad = (k: unknown): k is string => typeof k === 'string' && k !== '' && !DE_OBJECT.has(k) && k !== DESTINO_FIN
+/** Lo que apunta a una actividad (destinos, origen, origenClave): null, o un texto que no sea de
+ *  Object.prototype (generarBPMN y el narrador lo buscan en mapas por clave). Que no exista se tolera:
+ *  la revisión del diagrama lo marca para corregir. */
+const esReferencia = (v: unknown): v is string | null => v === null || (typeof v === 'string' && !DE_OBJECT.has(v))
 
 /** Anota lo descartado y lee valores con un tipo y un valor por defecto. */
 class Lector {
@@ -97,7 +101,7 @@ function leerEvento(L: Lector, x: unknown, ruta: string, i: number): Evento | nu
     unidad: L.valor(o.unidad, ruta + '.unidad', esCadena, tipo === 'limite' ? 'días' : 'h'),
     quien: L.valor(o.quien, ruta + '.quien', esTexto, null),
     externo: L.valor(o.externo, ruta + '.externo', esBooleano, false),
-    destino: L.valor(o.destino, ruta + '.destino', esTexto, null),
+    destino: L.valor(o.destino, ruta + '.destino', esReferencia, null),
     interrumpe: L.valor(o.interrumpe, ruta + '.interrumpe', esBooleano, true),
   }
 }
@@ -146,7 +150,8 @@ function leerActividad(L: Lector, clave: string, o: Obj, ruta: string): Activida
     formatos: L.lista(o.formatos, ruta + '.formatos', (x, r, i) => leerFormato(L, x, r, i)),
     eventos: L.lista(o.eventos, ruta + '.eventos', (x, r, i) => leerEvento(L, x, r, i)),
     ciclo: leerCiclo(L, o.ciclo, ruta + '.ciclo'), relato: t('relato'), fuente: t('fuente'), evidencia: t('evidencia'),
-    estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'), origenClave: t('origenClave'),
+    estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'),
+    origenClave: L.valor(o.origenClave, ruta + '.origenClave', esReferencia, null),
   }
 }
 
@@ -154,7 +159,7 @@ function leerSalida(L: Lector, x: unknown, ruta: string): Salida | null {
   const o = L.objeto(x, ruta)
   if (!o) return null
   return { ...o,
-    condicion: L.valor(o.condicion, ruta + '.condicion', esCadena, ''), destino: L.valor(o.destino, ruta + '.destino', esTexto, null),
+    condicion: L.valor(o.condicion, ruta + '.condicion', esCadena, ''), destino: L.valor(o.destino, ruta + '.destino', esReferencia, null),
     porDefecto: L.valor(o.porDefecto, ruta + '.porDefecto', esBooleano, false), clase: L.valor(o.clase, ruta + '.clase', esTexto, null),
   }
 }
@@ -165,8 +170,9 @@ function leerDecision(L: Lector, x: unknown, ruta: string, i: number): Decision 
   const ctx = o.contexto === undefined ? {} : (L.objeto(o.contexto, ruta + '.contexto') ?? {})
   return { ...o,
     clave: L.valor(o.clave, ruta + '.clave', esCadena, 'd_sin_clave_' + i), pregunta: L.valor(o.pregunta, ruta + '.pregunta', esCadena, ''),
-    origen: L.valor(o.origen, ruta + '.origen', esTexto, null), decide: L.valor(o.decide, ruta + '.decide', esTexto, null),
-    tipo: L.valor(o.tipo, ruta + '.tipo', esCadena, 'exclusiva'),
+    origen: L.valor(o.origen, ruta + '.origen', esReferencia, null), decide: L.valor(o.decide, ruta + '.decide', esTexto, null),
+    // tipos.ts admite cualquier texto, pero generarBPMN solo sabe dibujar estas tres (con otra, lanza).
+    tipo: L.valor(o.tipo, ruta + '.tipo', esUna(TIPOS_DECISION), 'exclusiva'),
     salidas: L.lista(o.salidas, ruta + '.salidas', (s, r) => leerSalida(L, s, r)),
     estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'),
     contexto: { ...ctx, faseOrigen: L.valor(ctx.faseOrigen, ruta + '.contexto.faseOrigen', esTexto, null) },
@@ -223,6 +229,7 @@ function leerDiagrama(L: Lector, v: unknown, ruta: string): Diagrama {
 }
 
 const ESTRUCTURA = ['fases', 'sinFase', 'actividades', 'decisiones'] as const
+const TIPOS_DECISION = ['exclusiva', 'inclusiva', 'paralela'] as const
 
 function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
   const o = L.objeto(v, ruta)
