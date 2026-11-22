@@ -2,7 +2,12 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { requireMiembro } from '@/lib/auth/guards'
-import { crearProceso, eliminarProceso, esErrorDeDominio } from '@/lib/data/procesos'
+import {
+  crearProceso, eliminarProceso, esErrorDeDominio, guardarProceso, obtenerProceso, cambiarVinculos, cambiarPrefijo,
+  type ProcesoCargado, type ResultadoGuardado, type ResultadoPrefijo,
+} from '@/lib/data/procesos'
+import { leerAprobaciones, type SolicitudVista } from '@/lib/data/aprobaciones'
+import type { ProcesoDoc } from '@/lib/captura/tipos'
 
 // Una server action es un endpoint POST público: el gate de la página no la protege.
 // requireMiembro() (sesión + fila en kaze.profiles) va DENTRO de cada acción.
@@ -68,4 +73,88 @@ export async function eliminarProcesoAction(id: unknown): Promise<ErrorAccion> {
   }
   revalidatePath('/procesos')          // evacúa el prefetch cache; el redirect solo no basta
   redirect('/procesos')                // lanza NEXT_REDIRECT: va FUERA del try
+}
+
+/* ---------- editor (Task 4.6) ---------- */
+
+const esRevValido = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0
+
+/**
+ * El `enviar` de la cola de guardado (lib/captura/guardado.ts). Devuelve un `ResultadoGuardado` —la
+ * lista cerrada que la cola entiende— o, si la capa de datos lanza, el `ErrorAccion` de siempre, que la
+ * cola documenta como su error `respuesta` (para, no reintenta y no se toma por éxito).
+ *
+ * La validación de entrada NO inventa un motivo (la cola leería `invalido` como `respuesta`, sin decir
+ * nada): cada caso cae en el motivo de la lista que dice lo mismo.
+ * - `id` que no es un uuid → `no_existe`: con ese id no hay ni puede haber proceso (la página da 404).
+ * - `revEsperada` o `guardadoId` malos → `estructura`: la petición no tiene la forma de un guardado, y
+ *   reenviar lo mismo no lo arregla. (Sin esta guardia, un `guardadoId` que no es uuid llegaba a la
+ *   columna `uuid` y Postgres lanzaba 22P02.)
+ * - El documento no se valida aquí: `guardarProceso` ya responde `estructura`/`caracteres` a cualquier
+ *   entrada (pasa por `documentoParaGuardar`, que acepta `unknown`).
+ */
+export async function guardarProcesoAction(id: unknown, documento: unknown, revEsperada: unknown, guardadoId: unknown): Promise<ResultadoGuardado | ErrorAccion> {
+  const { user, supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id)) return { ok: false, motivo: 'no_existe' }
+  if (!esRevValido(revEsperada) || typeof guardadoId !== 'string' || !UUID.test(guardadoId)) return { ok: false, motivo: 'estructura' }
+  try {
+    return await guardarProceso(supabase, user.id, { id, documento: documento as ProcesoDoc, revEsperada, guardadoId })
+  } catch (e) {
+    console.error('[procesos] guardarProceso falló', e)
+    return { ok: false, error: 'No se pudo guardar' }
+  }
+}
+
+export type ProcesoRecargado = { ok: true; proceso: ProcesoCargado; solicitudes: SolicitudVista[] }
+
+/** Lo que el editor necesita para reemplazar su copia (tras un bloqueo o un conflicto). Solo lee: no
+ *  sube el rev, así que no va por `cola.exclusivo`. */
+export async function recargarProcesoAction(id: unknown): Promise<ProcesoRecargado | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id)) return { ok: false, error: 'Datos inválidos' }
+  try {
+    const [proceso, solicitudes] = await Promise.all([obtenerProceso(supabase, id), leerAprobaciones(supabase, id)])
+    if (!proceso) return { ok: false, error: 'El proceso no existe' }
+    return { ok: true, proceso, solicitudes }
+  } catch (e) {
+    console.error('[procesos] recargarProceso falló', e)
+    return { ok: false, error: 'No se pudo recargar el proceso' }
+  }
+}
+
+/** §5.5. No toca el rev (los vínculos son columnas, no el documento): no va por `cola.exclusivo`. */
+export async function cambiarVinculosAction(id: unknown, clientId: unknown, projectId: unknown): Promise<{ ok: true } | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id) || typeof clientId !== 'string' || !UUID.test(clientId)
+      || (projectId !== null && (typeof projectId !== 'string' || !UUID.test(projectId)))) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  try {
+    await cambiarVinculos(supabase, id, { clientId, projectId })
+  } catch (e) {
+    console.error('[procesos] cambiarVinculos falló', e)
+    return { ok: false, error: esErrorDeDominio(e) ? e.message : 'No se pudieron cambiar los vínculos' }
+  }
+  revalidatePath('/procesos')          // la lista muestra el cliente y el A3
+  return { ok: true }
+}
+
+/**
+ * §5.6. Sube el rev: el editor (4.7) la llama SIEMPRE dentro de `cola.exclusivo(rev => …)`, nunca
+ * leyendo `cola.rev` a mano (spec §5.2). `ok` y `conflicto` traen el rev vigente, del servidor.
+ */
+export async function cambiarPrefijoAction(id: unknown, prefijo: unknown, revEsperada: unknown): Promise<ResultadoPrefijo | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id) || typeof prefijo !== 'string' || !esRevValido(revEsperada)) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  let r: ResultadoPrefijo
+  try {
+    r = await cambiarPrefijo(supabase, id, prefijo, revEsperada)
+  } catch (e) {
+    console.error('[procesos] cambiarPrefijo falló', e)
+    return { ok: false, error: esErrorDeDominio(e) ? e.message : 'No se pudo cambiar el prefijo' }
+  }
+  if (r.ok) revalidatePath('/procesos')   // la lista muestra el código
+  return r
 }
