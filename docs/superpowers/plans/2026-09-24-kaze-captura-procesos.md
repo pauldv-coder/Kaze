@@ -2589,6 +2589,14 @@ export class ColaGuardado<D> {
   crear To-Be) ponen `ultimo_guardado = null`, así que un reintento después de ellas da `conflicto`.
 - [ ] **Step 4:** PASS. **Step 5: Commit** `feat(captura): cola de guardado con un envío en vuelo`
 
+> **Hecha (2026-11-22, `a5dc7dc` + `37949e5`): manda el código.** Además de lo de la nota de arriba, el
+> boceto tenía otros tres defectos, que el código ya no tiene: su `ahoraMismo()` **se colgaba para siempre
+> sin red** (esperaba una cadena que reintenta sin fin: ahora reintenta en el acto y, si vuelve a fallar,
+> devuelve `sin_conexion`); su rama de error **soltaba la copia**, así que tras un error `hayPendientes()`
+> daba false y `beforeunload` no avisaba (ahora la copia queda pendiente); y su `[k: string]: unknown` en el
+> resultado dejaba pasar motivos desconocidos (ahora la respuesta se valida con formas exactas: lo demás es
+> el error `respuesta`). La API real, y lo que la 4.6 tiene que saber de ella, está en la nota de la 4.6.
+
 ### Task 4.5: `ui.tsx` y descarga
 
 **Files:** Create `app/(app)/procesos/[id]/_components/ui.tsx`, `.../_components/descargar.ts`
@@ -2600,6 +2608,31 @@ export class ColaGuardado<D> {
 - [ ] **Step 3:** `npx tsc --noEmit`. **Step 4: Commit** `feat(captura): primitivas de interfaz del editor`
 
 ### Task 4.6: Carga, raíz del editor, guardado, deshacer, cabecera y pestañas
+
+> **Antes de empezar (2026-11-22): la cola de la 4.4 ya existe y su API manda sobre el boceto de abajo.**
+> `new ColaGuardado<D>(rev, { enviar, esReintentable, alExcepcion, alCambiarEstado, alConflicto, demora?,
+> nuevoId?, ahora?, esperaReintento? })`; métodos `programar`, `ahoraMismo(): Promise<ResultadoVaciado>`,
+> `hayPendientes`, `fijarRev` (solo sube), `destruir`, y los getters `rev` y `estado`. Lee la cabecera de
+> `lib/captura/guardado.ts`. Lo que esta tarea tiene que hacer bien con ella:
+> - **`esReintentable`**: `true` solo para los fallos de red (`TypeError` de `fetch`). La excepción de
+>   navegación de Next (sesión caducada → `redirect('/login')`) **no** es reintentable.
+> - **`alExcepcion(error)`** recibe lo no reintentable cuando nadie lo espera: **vuelve a lanzarlo fuera de la
+>   cola** (p. ej. `queueMicrotask(() => { throw error })`). Next 16 navega con un `NEXT_REDIRECT` que llega
+>   como rechazo suelto (`node_modules/next/dist/client/components/app-router.js:181-197`): así la sesión
+>   caducada lleva a `/login`. Compruébalo con un e2e (borrar la cookie de sesión y editar).
+> - **`ahoraMismo()` sin `await`** (`pagehide`, `visibilitychange`) puede rechazar: encamina el rechazo con
+>   `.catch(alExcepcion)`, que no quede suelto.
+> - **`destruir()` es irreversible**, y con StrictMode React monta, desmonta y vuelve a montar: una cola creada
+>   en `useRef` y destruida en el cleanup quedaría muerta en desarrollo (`programar` lanza). **Créala dentro
+>   del efecto.**
+> - **`IndicadorGuardado`** (`components/kaze/indicador-guardado.tsx`) dice en error «No se pudo guardar ·
+>   reintentando», pero el estado de error de la cola **no** reintenta, y además el componente no recibe el
+>   motivo. Ajusta el texto al motivo real (`bloqueada`, `estructura`, `caracteres`, `no_existe`, `respuesta`,
+>   `excepcion`) con copy del prototipo donde lo haya, y dilo en el informe.
+> - Tras `bloqueada` el editor recarga, pero la cola sigue en error con la copia rechazada hasta el siguiente
+>   `programar()`: si el editor necesita un `descartar()`, se añade a la cola **con test**, no a mano.
+> - Un reintento con una copia nueva que recibe ok cuesta **un guardado de más** (la cola no puede saber cuál
+>   de las dos copias entró, y reenvía la última): es deliberado, es el precio de no perder datos.
 
 **Files:**
 - Create: `app/(app)/procesos/[id]/page.tsx`, `app/(app)/procesos/[id]/editor.tsx`, `.../_components/cabecera.tsx`, `.../_components/historial.tsx`
