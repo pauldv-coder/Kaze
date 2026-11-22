@@ -283,7 +283,7 @@
 .kz-dec--revisar { border: 2px dotted var(--color-estado-alerta); padding: 15px; }
 .kz-dec__rev { display: flex; flex-direction: column; gap: var(--kz-spacing-2); padding: var(--kz-spacing-3); border-radius: var(--kz-radius-md); background: var(--color-panel); }
 .kz-dec__rev-t { font-family: var(--font-display); font-size: 13px; line-height: 20px; font-weight: 700; color: var(--color-tinta); }
-.kz-dec__rev-l { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; color: var(--color-tinta); }
+.kz-dec__rev-l { margin: 0; padding-left: 18px; list-style: disc; font-size: 12.5px; line-height: 1.5; color: var(--color-tinta); }
 .kz-dec__cod { font-family: var(--font-display); font-variant-numeric: tabular-nums; font-weight: 600; }
 .kz-dec__fin { font-style: italic; }
 .kz-dec__roto { color: var(--color-estado-mal); font-weight: 600; }
