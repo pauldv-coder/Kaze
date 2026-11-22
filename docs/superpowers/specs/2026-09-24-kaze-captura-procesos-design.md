@@ -488,7 +488,17 @@ copia, cambia, apila para deshacer y programa el guardado.
   promesa rechaza con la excepción de navegación de Next, que tiene que propagarse: si la cola la tomara
   por «sin conexión», se tragaría la redirección y reintentaría para siempre. Los motivos de
   `guardarProceso` que no son `conflicto` (`bloqueada`, `estructura`, `caracteres`, `no_existe`) tampoco
-  se reintentan: son errores, no cortes.
+  se reintentan: son errores, no cortes. Un error de una copia vieja no retiene una copia posterior: si el
+  usuario ya corrigió, la corrección sale.
+- **Salir del editor con cambios en cola.** Cambiar de sección dentro de la app desmonta el editor pero no
+  descarga la página: el JavaScript sigue vivo. La cola sigue intentando en segundo plano, sin pintar
+  estados, con la última copia, hasta guardar o hasta un tope de 2 minutos. (`beforeunload` solo cubre
+  cerrar la pestaña o recargar; el router de Next no permite bloquear la navegación de forma fiable.)
+- **Acciones del editor que suben el `rev`** (cambiar el prefijo, enviar a revisión, crear la versión
+  siguiente) corren **en exclusiva** con la cola: primero se vacía lo pendiente, mientras la acción viaja lo
+  que el usuario edita espera, y al volver sale con el `rev` nuevo. Sin esto, una edición hecha mientras
+  viaja la acción salía con el `rev` viejo y daba un conflicto provocado por el propio usuario: perdía lo
+  escrito y veía «Alguien más actualizó este proceso».
 - Un documento suele pesar menos de 300 KB. El límite por defecto del cuerpo de una server action es
   1 MB, y Vercel corta en 4,5 MB. Revisa en la guía local de Next 16 cómo subirlo (p. ej. a 4 MB) para
   procesos grandes (`ejemplos/grande.json`) y para el envío a revisión, que lleva el SVG.

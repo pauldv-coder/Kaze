@@ -2596,6 +2596,29 @@ export class ColaGuardado<D> {
 > daba false y `beforeunload` no avisaba (ahora la copia queda pendiente); y su `[k: string]: unknown` en el
 > resultado dejaba pasar motivos desconocidos (ahora la respuesta se valida con formas exactas: lo demás es
 > el error `respuesta`). La API real, y lo que la 4.6 tiene que saber de ella, está en la nota de la 4.6.
+>
+> **Revisión adversarial (2026-11-22): arreglos de la cola, manda el código que salga de ellos.**
+> - **Callbacks que lanzan** (`nuevoId`, `esReintentable`, `alCambiarEstado`, `alConflicto`) no pueden corromper el
+>   estado: calcular el id antes de mutar; `esReintentable` que lanza = no reintentable; la cadena con `.catch`
+>   que restaura la copia y entrega a `alExcepcion`; `avisar()` en su propio `finally`. Antes, un
+>   `esReintentable` que lanzaba dejaba «Guardado» **sin que el servidor escribiera nada**, y un `nuevoId` que
+>   lanzaba (`crypto.randomUUID` no existe fuera de un contexto seguro: el dev por IP de la LAN) dejaba
+>   «Guardando…» para siempre.
+> - **Un error de una copia vieja no retiene una posterior**: `detenida` guarda el número de la copia rechazada y
+>   solo bloquea copias iguales o anteriores (`excepcion` sigue siendo parada dura).
+> - **`destruir()` con cambios en cola sigue reintentando en silencio**, con la última copia, hasta guardar o
+>   hasta 2 minutos (spec §5.2: desmontar no es descargar la página).
+> - **`exclusivo(fn: (rev) => Promise<number>)`**: vacía lo pendiente, ejecuta la acción con el `rev` vigente
+>   mientras retiene los guardados, fija el `rev` que devuelve y reanuda (spec §5.2). Lo usan la 4.7
+>   (prefijo), la 4.12 (versión siguiente) y la 7.1 (enviar a revisión).
+> - `leer` exige que el `rev` avance (ok: `r.rev > rev enviado`; conflicto: `r.rev !== rev enviado`).
+> - El comentario de «se entrega UNA vez» no era verdad con dos `ahoraMismo()` esperando: o se cumple o se
+>   corrige el comentario.
+> - **Tests que faltaban**, los dos primeros porque son mutaciones que **perdían datos y sobrevivían**: un
+>   cambio durante el vuelo del reintento propio (con el ok propio sobrescribiendo un pendiente más nuevo, el
+>   servidor se quedaba con una copia anterior); el reintento que sale con el `rev` fijo de la cadena aunque
+>   haya habido un `fijarRev`; un ok con `rev` menor; un `rev` no entero; los contadores de `pendientes` tras un
+>   conflicto y tras el ok propio; y uno por cada callback que lanza.
 
 ### Task 4.5: `ui.tsx` y descarga
 
@@ -2633,6 +2656,14 @@ export class ColaGuardado<D> {
 >   `programar()`: si el editor necesita un `descartar()`, se añade a la cola **con test**, no a mano.
 > - Un reintento con una copia nueva que recibe ok cuesta **un guardado de más** (la cola no puede saber cuál
 >   de las dos copias entró, y reenvía la última): es deliberado, es el precio de no perder datos.
+> - **Las acciones que suben el `rev` van por `cola.exclusivo(rev => accion(…, rev))`**, nunca leyendo `cola.rev` y
+>   llamando a la acción a pelo: si no, una edición hecha mientras viaja la acción da un conflicto provocado
+>   por el propio usuario (spec §5.2).
+> - **`esReintentable` acotado al error de `fetch`**, no a cualquier `TypeError`: un bug del cliente con
+>   `TypeError` se tomaría por un corte y la cola reintentaría para siempre mostrando «Sin conexión».
+> - Un `conflicto` descarta lo que el usuario escribió después de que saliera la petición (spec §5.3: el último
+>   guardado no gana). Es deliberado, pero el aviso tiene que decirlo con el copy del prototipo.
+> - La cola no tiene timeout: si `enviar` no resuelve nunca, `ahoraMismo()` tampoco.
 
 **Files:**
 - Create: `app/(app)/procesos/[id]/page.tsx`, `app/(app)/procesos/[id]/editor.tsx`, `.../_components/cabecera.tsx`, `.../_components/historial.tsx`
