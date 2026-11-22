@@ -1,9 +1,12 @@
 import { updatePassword } from './actions'
+import { mensajeDe } from './mensajes'
 
 export default async function ContrasenaPage({
   searchParams,
 }: { searchParams: Promise<{ error?: string; bienvenida?: string }> }) {
-  const { error, bienvenida } = await searchParams
+  const { error: codigo, bienvenida } = await searchParams
+  // Solo los mensajes de la lista cerrada: un ?error= con otro texto no se pinta (./mensajes.ts).
+  const error = mensajeDe(codigo)
   return (
     // min-h-full, NO min-h-screen: dentro del <main> del shell (h-dvh) pedir 100vh
     // provocaba un scroll innecesario.
