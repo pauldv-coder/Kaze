@@ -2664,6 +2664,16 @@ export class ColaGuardado<D> {
 > - Un `conflicto` descarta lo que el usuario escribió después de que saliera la petición (spec §5.3: el último
 >   guardado no gana). Es deliberado, pero el aviso tiene que decirlo con el copy del prototipo.
 > - La cola no tiene timeout: si `enviar` no resuelve nunca, `ahoraMismo()` tampoco.
+> - **Lo que dejó la re-revisión de la 4.4 para el editor** (Minor, ninguno bloquea):
+>   - Con un error retenido (p. ej. `bloqueada`), `exclusivo` no corre la acción: «Crear As-Is v2» desde ese
+>     estado no funcionaría. Es raro (bloquear sube el rev y lo normal es un conflicto), pero es otro motivo para
+>     el `descartar()` de arriba, con test.
+>   - **Nunca `ahoraMismo()` ni `exclusivo()` dentro de la `fn` de un `exclusivo`**: con algo pendiente es un
+>     interbloqueo permanente.
+>   - Nunca `fijarRev` con un valor que no venga del servidor: un conflicto con un rev menor que el de la cola
+>     dejaría todos los guardados siguientes en conflicto.
+>   - Raro y conocido: una respuesta perdida seguida de un reintento que vuelve con error hace que el siguiente
+>     cambio dé conflicto contra la propia escritura («Alguien más actualizó…» sin que nadie más tocara).
 
 **Files:**
 - Create: `app/(app)/procesos/[id]/page.tsx`, `app/(app)/procesos/[id]/editor.tsx`, `.../_components/cabecera.tsx`, `.../_components/historial.tsx`
