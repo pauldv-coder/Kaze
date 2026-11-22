@@ -3048,6 +3048,13 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 
 ### Task 4.13: Móvil (400 px) y cierre de F4
 
+> **De la 4.6c (2026-11-22):** dos cosas que no tienen dueño todavía y van aquí, al cierre de F4. (1) Un **e2e de los
+> límites de error** del editor (`procesos/[id]/error.tsx` y `LimitePestana`), ahora que hay pestañas reales. (2) **Next
+> 16.2.10 (React #310):** si algo revienta al pintar **con una server action en vuelo** (un clic justo al cargar, mientras
+> viaja `revisionProcesoAction`, o durante un guardado), ningún límite lo atrapa y se ve «This page couldn't load» de
+> Next. Reproducirlo con un caso mínimo, ver si hay arreglo o versión de Next que lo resuelva, y si no, documentarlo:
+> la defensa real es que el documento ya no rompe nada (4.6c).
+
 > **De la 4.6 (2026-11-22):** a 400 px un error de guardado solo se ve como un punto rojo (el texto va oculto solo a
 > la vista: el lector de pantalla sí lo anuncia, pero quien mira el teléfono no ve «No se pudo guardar»). Y el panel
 > de Historial se sale por la izquierda.

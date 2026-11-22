@@ -538,6 +538,16 @@ copia, cambia, apila para deshacer y programa el guardado.
   objetos, o si `versiones.tobe` no coincide con `numero_tobe` (`undefined` equivale a `null`), y
   `caracteres` si trae U+0000 o un surrogate sin pareja, que `jsonb` no admite. En los dos casos no se
   escribe nada.
+- **`estructura` es toda la forma de `lib/captura/tipos.ts`**, no solo `versiones`: el documento se lee campo
+  a campo (`leerDocumento`, `lib/captura/documento.ts`) y cualquier cosa con otro tipo, un enumerado
+  desconocido o una clave de actividad que no existe, repetida o reservada (las de `Object.prototype` y
+  `__fin`) es `estructura`. Lo que solo **falta** (datos anteriores a un campo) se completa y se guarda. Las
+  claves que no conoce se conservan. Criterio: lo que el editor produce siempre pasa.
+- **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
+  PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
+  (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
+  columnas deciden si hay To-Be. Y el editor tiene su propio límite de error: si algo revienta al pintar,
+  «No pudimos abrir este proceso…» en vez de la pantalla de la app.
 - **Conflicto real.** Si no, la acción devuelve el documento y el `rev` actuales; el editor reemplaza su
   copia y dice «Alguien más actualizó este proceso: ves la versión más reciente.» (copy del prototipo).
   El último guardado **no** gana.
@@ -550,8 +560,10 @@ copia, cambia, apila para deshacer y programa el guardado.
   queda en la fotografía (§6.4), y de ahí salen el Word y el historial de una versión en revisión o aprobada.
 - Un guardado rechazado por `bloqueada` no pierde lo demás que viajaba en esa copia: el editor recarga la
   versión bloqueada del servidor y conserva los cambios permitidos de la ficha.
-- `guardarProceso` rechaza el guardado si el `versiones[v]` que llega difiere del guardado. Compárese
-  como `jsonb` en SQL, que no depende del orden de las claves, o con JSON canónico en TS.
+- `guardarProceso` rechaza el guardado si el `versiones[v]` que llega difiere del guardado **leído igual que al
+  cargar** (si no, devolver lo que se cargó normalizado contaría como un cambio que no hizo nadie). Compárese
+  con JSON canónico. Si no hubo cambio, la versión bloqueada se escribe **en crudo**, tal como estaba guardada:
+  normalizarla al guardar sería reescribir una versión en revisión.
 - El número de versión no está en el documento, así que esta guardia no lo toca: solo lo cambia
   `crear_version_siguiente` (§5.7).
 - La guardia protege la copia de trabajo. La evidencia de lo aprobado (la fotografía y los números)
