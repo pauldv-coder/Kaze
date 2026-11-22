@@ -503,6 +503,18 @@ copia, cambia, apila para deshacer y programa el guardado.
   1 MB, y Vercel corta en 4,5 MB. Revisa en la guía local de Next 16 cómo subirlo (p. ej. a 4 MB) para
   procesos grandes (`ejemplos/grande.json`) y para el envío a revisión, que lleva el SVG.
 
+- **La sesión caducada tiene que llegar a `/login` desde una server action.** El proxy (`proxy.ts` →
+  `updateSession`) no redirige las server actions (POST con cabecera `next-action`): si les responde un 307 a
+  `/login`, `fetch` sigue la redirección, Next recibe HTML y lanza un error genérico que no navega (el editor
+  se queda en «No se pudo guardar»). La redirección la hace la propia acción con `requireMiembro()` /
+  `requireAdmin()`, que viaja como redirección de acción. Toda acción exportada empieza por una de esas
+  guardias, salvo las públicas a propósito (el login y `/aprobar`), y un test lo comprueba.
+- **Un campo con el foco no puede pisar un conflicto.** Si llega un conflicto (o un bloqueo) mientras el
+  usuario tiene el foco en un campo, el borrador del campo se resincroniza con el valor nuevo: si no, al salir
+  del campo haría commit de lo viejo y pisaría sin aviso el cambio de la otra persona.
+- La pestaña, la subvista y la versión viven en la URL con `window.history.replaceState` (no con
+  `router.replace`, que volvería a ejecutar la página del servidor y releería todo en cada cambio de pestaña).
+
 ### 5.3 Concurrencia (`rev`)
 
 - El guardado es `update kaze.procesos set documento = $doc, rev = rev + 1, ultimo_guardado =

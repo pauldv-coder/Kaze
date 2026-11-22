@@ -144,7 +144,7 @@ Por eso, desde la 4.1, el rigor va por nivel de riesgo:
 
 | Nivel | Tareas | Proceso |
 |---|---|---|
-| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
+| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 4.6b, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
 | **R2** interfaz con lógica | 4.7, 4.9, 4.10, 4.12, 5.2, 6.2, 6.3, 7.2, 7.4, 7.7 | Implementador (opus) → **una** revisión que cubre cumplimiento y calidad a la vez (opus) → arreglos → verificación del controlador. Re-revisión solo si hubo Critical. |
 | **R3** ports mecánicos y cierre | 4.1, 4.2, 4.3, 4.5, 4.8, 4.11, 4.13, 5.1, 5.3, 8.1, 8.2, 8.3 | Implementador (sonnet; opus en 4.3, que es el tablero con arrastre y teclado) → verificación del controlador (tests, `tsc`, `build`). Su revisión **se agrupa** con la de su bloque (abajo), no va por tarea. |
 | — | 8.4 | Con el usuario, paso a paso (sin cambio). |
@@ -2863,6 +2863,30 @@ export default async function ProcesoPage({ params, searchParams }: {
 - [ ] **Step 7:** `npm run e2e -- editor-cabecera` → PASS. `npx tsc --noEmit`.
 - [ ] **Step 8: Commit** `feat(procesos): editor con autoguardado por rev, deshacer e historial`
 
+### Task 4.6b: La sesión caducada llega a `/login` desde las server actions (R1)
+
+> **Nueva (2026-11-22), salió de la 4.6.** Hoy `updateSession` (`lib/supabase/middleware.ts`) responde un 307 a
+> `/login` a toda petición sin sesión, también al POST de una server action: `fetch` sigue la redirección, Next
+> recibe HTML y lanza «An unexpected response was received from the server», que **no** es un `NEXT_REDIRECT`
+> y no navega. Afecta a **todas** las acciones de la app, no solo a Captura. Spec §5.2.
+
+**Files:** Modify `lib/supabase/middleware.ts` (no `cookie-options.ts`) · Create `tests/data/acciones-guardadas.test.ts` · Test e2e de sesión caducada (va en la 4.7, que trae el primer campo editable)
+
+- [ ] **Step 1: Test estático que falla primero:** recorre todos los archivos `'use server'` de `app/` y falla si
+  alguna función **exportada** no empieza por `await requireMiembro()` o `await requireAdmin()` (o la guardia
+  equivalente que use ese archivo), salvo una lista explícita de excepciones públicas a propósito (el login de
+  `app/(auth)/login/actions.ts` y, cuando exista, `app/aprobar/`), cada una con su porqué. Es la defensa en
+  profundidad que sustituye al proxy: hoy el proxy ya no protege las acciones de los usuarios autenticados de
+  CMS y HUB que no son de Kaze, así que la guardia de verdad siempre fue la de la acción. Comprobar por
+  mutación que muerde (quitar la guardia de una acción).
+- [ ] **Step 2:** en `updateSession`, si la petición es un **POST con cabecera `next-action`** y no hay sesión, **no**
+  redirigir: dejar que la acción corra (su guardia redirige con el protocolo de acciones). Todo lo demás, igual
+  (las páginas sin sesión siguen yendo a `/login`; la sesión se sigue refrescando). Comprobar que una cabecera
+  `next-action` en un GET, o en un POST a una página, no sirve para saltarse la redirección de una página.
+- [ ] **Step 3:** revisión **adversarial de seguridad** (opus): ¿qué puede hacer un anónimo con un POST y esa
+  cabecera? (acciones sin guardia, ids de acción inventados, páginas renderizadas, el layout de `(app)`).
+- [ ] **Step 4: Commit** `fix(auth): las server actions sin sesión redirigen a /login en vez de romperse`
+
 ### Task 4.7: Resumen, contactos y RACI, vínculos y prefijo
 
 > **Hereda de la 4.6 (2026-11-22):** los e2e B5–B6, N1 y N2 del boceto de la 4.6 (guardar, deshacer, rehacer,
@@ -2870,6 +2894,11 @@ export default async function ProcesoPage({ params, searchParams }: {
 > en `/login`, sin quedarse reintentando), ahora que Resumen da los campos. Y el prefijo, **por `cola.exclusivo`**
 > (nota de la 4.6). Por eso, aunque la 4.7 es R2, **su revisión es adversarial en el camino del guardado**: es
 > la primera vez que se puede probar de punta a punta lo que la 4.4 y la 4.6 cablearon.
+> **Y un defecto de la 4.6 que se arregla aquí** (spec §5.2): si llega un conflicto o un bloqueo mientras un
+> `Campo`/`Entrada` tiene el foco, su borrador se resincroniza con el valor nuevo (p. ej. cuando cambia `extRev`).
+> Viene del prototipo: hoy, al salir del campo, hace commit de lo viejo y **pisa sin aviso** el cambio de la otra
+> persona. El N2 del boceto usa Tab y no lo ve: el e2e tiene que probarlo **con el foco puesto** al llegar el
+> conflicto. Depende de la 4.6b para el e2e de sesión caducada.
 
 **Files:** Create `.../_components/tab-resumen.tsx` · Test `e2e/resumen.spec.ts`
 
@@ -2944,6 +2973,11 @@ export default async function ProcesoPage({ params, searchParams }: {
 - [ ] **Step 5: Commit** `feat(procesos): tabla de actividades`
 
 ### Task 4.12: Versiones (To-Be, versión siguiente, solo lectura)
+
+> **Antes de empezar (2026-11-22):** tras un `bloqueada`, la cola conserva la copia rechazada y `exclusivo` no
+> corre, así que «Crear As-Is vN para editar» desde ese estado fallaría. Primero, `descartar()` en
+> `lib/captura/guardado.ts` (R1: con test y por mutación; ojo a las carreras con lo que esté en vuelo), y que el
+> editor lo llame al aplicar la recarga del bloqueo.
 
 **Files:** Modify `editor.tsx`, `actions.ts` · Test `e2e/versiones.spec.ts`
 
