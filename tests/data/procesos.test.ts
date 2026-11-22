@@ -4,6 +4,7 @@ import { adminDb, anonDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, li
 import * as P from '@/lib/data/procesos'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 import { crearTobe } from '@/lib/captura/modelo'
+import * as M from '@/lib/captura/modelo'
 import { estadoVersion, type EstadoSolicitud } from '@/lib/captura/aprobacion'
 import type { EstadoVersion, ProcesoDoc, VersionId } from '@/lib/captura/tipos'
 import type { Database } from '@/lib/database.types'
@@ -54,10 +55,11 @@ const guardar = (id: string, documento: unknown, revEsperada: number, guardadoId
 const filaServidor = async (id: string) =>
   (await adminDb().from('procesos').select('rev, numero_asis, numero_tobe, documento, ultimo_guardado, prefijo').eq('id', id).single()).data!
 const bloqueadaEn = (version: VersionId) => ({ ok: false, motivo: 'bloqueada', version })
-/** Copia del documento con un cambio en la versión dada (una clave nueva en sinFase). */
+/** Copia del documento con un cambio en la versión dada (una actividad nueva en «Sin fase»). Antes era
+ *  solo una clave en sinFase, pero una clave sin su actividad ya no se guarda (estructura, Task 4.6c). */
 function tocarVersion(doc: ProcesoDoc, version: VersionId): ProcesoDoc {
   const d = structuredClone(doc)
-  d.versiones[version]!.sinFase.push('k_nueva')
+  M.agregarActividades(d.versiones[version]!, null, ['Actividad nueva'])
   return d
 }
 /** Proceso de prueba escrito como el servidor; con To-Be (y su modelo en el documento) si numeroTobe no es null. */
@@ -321,6 +323,79 @@ describe('guardarProceso', () => {
   })
 })
 
+/** Mutaciones que dejan una versión que el editor no puede pintar (Task 4.6c). El catálogo completo está
+ *  en tests/captura/documento.test.ts; aquí, una muestra de cada clase contra la base. */
+const VERSIONES_MALAS: [string, (m: Record<string, unknown>) => void][] = [
+  ['versión vacía', m => { for (const k of Object.keys(m)) delete m[k] }],
+  ['fases no es un array', m => { m.fases = 'x' }],
+  ['sin sinFase', m => { delete m.sinFase }],
+  ['actividades es un array', m => { m.actividades = [] }],
+  ['decisiones null', m => { m.decisiones = null }],
+  ['una fase null', m => { (m.fases as unknown[]).push(null) }],
+  ['una actividad con eventos que no son un array', m => { Object.values(m.actividades as Record<string, Record<string, unknown>>)[0].eventos = 5 }],
+  ['una salida null', m => { ((m.decisiones as Record<string, unknown>[])[0].salidas as unknown[]).push(null) }],
+  ['una clave de fase sin actividad', m => { ((m.fases as Record<string, unknown>[])[0].actividades as unknown[]).push('k_no_existe') }],
+  ['la misma actividad en dos fases', m => {
+    const fs = m.fases as { actividades: string[] }[]
+    fs[1].actividades.push(fs[0].actividades[0])
+  }],
+  ['diagrama con notas en texto', m => { m.diagrama = { notas: 'x' } }],
+]
+
+describe('guardarProceso: la forma de cada versión (Task 4.6c)', () => {
+  it('el caso de la revisión adversarial: { versiones: { asis: {}, tobe: null } } es estructura y no escribe', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    expect(await guardar(p.id, { versiones: { asis: {}, tobe: null } }, c.rev)).toEqual({ ok: false, motivo: 'estructura' })
+    const f = await filaServidor(p.id)
+    expect(f.rev).toBe(c.rev)
+    expect(f.documento).toEqual(p.documento)
+  })
+  it('una versión que el editor no puede pintar es estructura, en el As-Is y en el To-Be, sin escribir', async () => {
+    const p = await procesoConTobe(); const c = (await P.obtenerProceso(db, p.id))!
+    for (const v of ['asis', 'tobe'] as const) {
+      for (const [nombre, mutar] of VERSIONES_MALAS) {
+        const d = structuredClone(c.documento)
+        mutar(d.versiones[v] as unknown as Record<string, unknown>)
+        expect(await guardar(p.id, d, c.rev), v + ': ' + nombre).toEqual({ ok: false, motivo: 'estructura' })
+      }
+    }
+    const f = await filaServidor(p.id)
+    expect(f.rev).toBe(c.rev)
+    expect(f.documento).toEqual(p.documento)
+  })
+  it('la ficha con otro tipo también es estructura (participantes en texto, nombre numérico)', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    for (const malo of [{ ...c.documento, participantes: 'x' }, { ...c.documento, nombre: 5 }, { ...c.documento, inicio: null }]) {
+      expect(await guardar(p.id, malo, c.rev)).toEqual({ ok: false, motivo: 'estructura' })
+    }
+    expect((await filaServidor(p.id)).rev).toBe(c.rev)
+  })
+  it('lo que crea el editor se guarda tal cual: actividades, fases, eventos, formatos, decisiones', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    const d = structuredClone(c.documento)
+    const m = d.versiones.asis
+    const f = M.nuevaFase(m, 'Fase nueva')
+    const [k] = M.agregarActividades(m, f.id, ['Revisar'])
+    m.actividades[k].eventos.push(M.nuevoEvento('limite'), M.nuevoEvento('mensaje', 'antes'))
+    m.actividades[k].formatos.push(M.nuevoFormato({ nombre: 'Acta' }))
+    m.actividades[k].ciclo = { tipo: 'porCada', condicion: 'cuenta', paralelo: false }
+    m.decisiones.push(M.nuevaDecision({ origen: k }))
+    expect(await guardar(p.id, d, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect((await filaServidor(p.id)).documento).toEqual(d)
+  })
+  it('lo que falta no es estructura: se guarda completo (datos anteriores a un campo)', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    const d = structuredClone(c.documento) as unknown as { versiones: { asis: Record<string, unknown> } }
+    delete d.versiones.asis.diagrama
+    const a = d.versiones.asis.actividades as Record<string, Record<string, unknown>>
+    delete a.a_descargar.relato; delete a.a_descargar.ciclo; delete a.a_descargar.eventos
+    expect(await guardar(p.id, d, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    const guardado = (await filaServidor(p.id)).documento as unknown as ProcesoDoc
+    expect(guardado.versiones.asis.diagrama).toEqual({})
+    expect(guardado.versiones.asis.actividades.a_descargar).toMatchObject({ relato: null, ciclo: null, eventos: [] })
+  })
+})
+
 describe('guardarProceso: versiones bloqueadas', () => {
   it('rechaza cambios a una versión en revisión, pero deja editar el resumen', async () => {
     const p = await crearProcesoPrueba()
@@ -362,14 +437,15 @@ describe('guardarProceso: versiones bloqueadas', () => {
     expect(await guardar(p.id, tocarVersion(c.documento, 'tobe'), c.rev)).toEqual(bloqueadaEn('tobe'))
     expect(await guardar(p.id, tocarVersion(c.documento, 'asis'), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
   })
-  it('compara la versión bloqueada tal como se guardaría (JSON), no como llega', async () => {
+  it('juzga la versión bloqueada tal como se guardaría (JSON), no como llega', async () => {
     const p = await crearProcesoPrueba()
     await enviarARevision(p.id, 0)
     const c = (await P.obtenerProceso(db, p.id))!
     const toca = structuredClone(c.documento)
-    // `[undefined]` y `[]` dan el mismo JSON canónico, pero JSON.stringify lo manda como `[null]`.
+    // `[undefined]` y `[]` dan el mismo JSON canónico, pero JSON.stringify lo manda como `[null]`, y un
+    // evento null no es un evento: estructura (antes de la 4.6c llegaba a la guardia y era 'bloqueada').
     ;(toca.versiones.asis.actividades.a_descargar.eventos as unknown[]).push(undefined)
-    expect(await guardar(p.id, toca, c.rev)).toEqual(bloqueadaEn('asis'))
+    expect(await guardar(p.id, toca, c.rev)).toEqual({ ok: false, motivo: 'estructura' })
     expect((await filaServidor(p.id)).rev).toBe(c.rev)
   })
   it('compara contra la versión GUARDADA sin número ni estado (documentos guardados con ellos)', async () => {
