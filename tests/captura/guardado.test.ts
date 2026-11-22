@@ -174,9 +174,9 @@ describe('ColaGuardado · conflicto', () => {
       if (primera) { primera = false; return { ok: false, motivo: 'conflicto', rev: 4, documento: 'servidor' } }
       return { ok: true, rev: rev + 1 }
     }
-    let cola!: ColaGuardado<string>
-    const h = armar(enviar, { alConflicto: d => cola.programar(d + '+x') })
-    cola = h.c
+    const ref: { cola?: ColaGuardado<string> } = {}
+    const h = armar(enviar, { alConflicto: d => ref.cola!.programar(d + '+x') })
+    const cola = ref.cola = h.c
     cola.programar('a'); await tick(800)
     expect(h.estados.at(-1)!.estado).toBe('guardando')
     await tick(800)
