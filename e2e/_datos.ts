@@ -1,0 +1,46 @@
+import { config } from 'dotenv'
+config({ path: '.env.local' })
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { Database } from '@/lib/database.types'
+import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
+/* Datos de los e2e de F4–F7. Igual que tests/data/_captura.ts, con el cliente de servicio: cada spec
+   crea su proceso en `beforeAll` y lo borra en `afterAll`. Solo contra el stack local (.env.local):
+   nunca contra producción. */
+
+type DB = SupabaseClient<Database>
+const adminDb = (): DB => createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  { db: { schema: 'kaze' }, auth: { persistSession: false, autoRefreshToken: false } })
+
+/** Los mismos códigos de verificación que tests/data/_captura.ts: CBM-0N-XXXX deterministas. */
+const VERIF = { u_marta: 'P3GM', u_diego: 'D7KX', u_rosa: 'R4TN', u_carlos: 'C8WQ', u_laura: 'L5HZ' }
+
+/** Inserta la semilla («Conciliación bancaria mensual», de Despacho Andrade & Vega) con otro nombre y
+ *  devuelve el id. El proceso nace en As-Is v1 · Borrador, sin To-Be ni solicitudes. */
+export async function crearProcesoE2E(nombre: string): Promise<string> {
+  const db = adminDb()
+  // process.cwd() y no __dirname: Playwright corre desde la raíz del repo, y así no depende de si
+  // transpila este archivo como CommonJS o como módulo.
+  const crudo = JSON.parse(readFileSync(path.resolve(process.cwd(), 'reference/captura/ejemplos/semilla.json'), 'utf8'))
+  const doc = documentoDesdePrototipo(crudo, VERIF)
+  doc.nombre = nombre
+  const cliente = await db.from('clients').select('id').eq('nombre', 'Despacho Andrade & Vega').single()
+  if (cliente.error) throw cliente.error
+  const { data, error } = await db.from('procesos')
+    .insert({ client_id: cliente.data.id, prefijo: 'CBM', documento: doc as never }).select('id').single()
+  if (error) throw error
+  return data.id
+}
+
+/** Borra el proceso. Primero sus solicitudes: `aprobacion_solicitudes.proceso_id` es `on delete
+ *  restrict` (la evidencia no se borra con el proceso), así que solo el cliente de servicio las quita;
+ *  sus personas caen en cascada con ellas. */
+export async function borrarProcesoE2E(id: string): Promise<void> {
+  const db = adminDb()
+  const sol = await db.from('aprobacion_solicitudes').delete().eq('proceso_id', id)
+  if (sol.error) throw sol.error
+  const { error } = await db.from('procesos').delete().eq('id', id)
+  if (error) throw error
+}
