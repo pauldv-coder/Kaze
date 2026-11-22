@@ -228,6 +228,24 @@ describe('fusionarTrasBloqueo (spec §5.4: el bloqueo no se lleva la ficha)', ()
     const igual = { ...local, objetivo: 'Objetivo viejo', versiones: { ...local.versiones, tobe: { ...local.versiones.tobe!, ...ver('tobe servidor') } } } as unknown as ProcesoVista
     expect(fusionarTrasBloqueo(igual, servidor, info).difiere).toBe(false)
   })
+  it('si lo único distinto es la ficha, hay que volver a guardar (si no, se perdería sin aviso)', () => {
+    const soloFicha = { ...local, objetivo: 'Solo cambió esto', versiones: { asis: { ...local.versiones.asis, ...ver('editada') },
+      tobe: { ...local.versiones.tobe!, ...ver('tobe servidor') } } } as unknown as ProcesoVista
+    const servidorIgual = { ...servidor, versiones: { asis: ver('editada'), tobe: ver('tobe servidor') } } as unknown as ProcesoDoc
+    const r = fusionarTrasBloqueo(soloFicha, servidorIgual, info)
+    expect(r.proceso.objetivo).toBe('Solo cambió esto')
+    expect(r.difiere).toBe(true)
+  })
+  it('un As-Is aprobado sale del servidor igual que uno en revisión', () => {
+    const r = fusionarTrasBloqueo(local, servidor, { ...info, asis: { numero: 1, estado: 'aprobado' } })
+    expect(r.proceso.versiones.asis.fases[0].nombre).toBe('original')
+    expect(r.proceso.versiones.asis.estado).toBe('aprobado')
+  })
+  it('un To-Be en revisión tampoco es libre', () => {
+    const r = fusionarTrasBloqueo(local, servidor, { asis: { numero: 1, estado: 'borrador' }, tobe: { numero: 1, estado: 'revision' } })
+    expect(r.proceso.versiones.tobe!.fases[0].nombre).toBe('tobe servidor')
+    expect(r.proceso.versiones.asis.fases[0].nombre).toBe('editada')
+  })
   it('la estructura del To-Be manda la del servidor', () => {
     const sinTobe = { ...servidor, versiones: { ...servidor.versiones, tobe: null } } as ProcesoDoc
     expect(fusionarTrasBloqueo(local, sinTobe, { ...info, tobe: null }).proceso.versiones.tobe).toBeNull()
