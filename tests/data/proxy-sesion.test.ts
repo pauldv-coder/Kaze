@@ -2,7 +2,13 @@ import { config } from 'dotenv'
 config({ path: '.env.local' })
 import { describe, it, expect } from 'vitest'
 import { NextRequest } from 'next/server'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { updateSession } from '@/lib/supabase/middleware'
+import { config as configProxy } from '@/proxy'
+
+// La utilidad de Next carga código de servidor que espera el AsyncLocalStorage global que pone su runtime.
+;(globalThis as { AsyncLocalStorage?: unknown }).AsyncLocalStorage ??= AsyncLocalStorage
+const { unstable_doesMiddlewareMatch } = await import('next/experimental/testing/server')
 
 /* Task 4.6b · La regla del proxy sin sesión, petición a petición.
    Sin cookies `getUser()` responde «sin sesión» sin salir a la red, así que esto no depende del stack.
@@ -48,8 +54,44 @@ describe('updateSession sin sesión', () => {
     for (const method of ['PUT', 'PATCH', 'DELETE']) aLogin(await pedir('/procesos', { method, headers: { 'next-action': '7f00' } }))
   })
 
-  it('/login y /auth siguen sin redirigir', async () => {
+  it('/login, /login/… y /auth/… siguen sin redirigir', async () => {
     sigue(await pedir('/login'))
+    sigue(await pedir('/login/'))
+    sigue(await pedir('/login/algo'))
     sigue(await pedir('/auth/confirm'))
+  })
+
+  it('pero /loginx… y /authx… (o /auth a secas) no son /login ni /auth/: van a /login', async () => {
+    aLogin(await pedir('/loginx'))
+    aLogin(await pedir('/login-falso/procesos'))
+    aLogin(await pedir('/authx'))
+    aLogin(await pedir('/auth'))
+    aLogin(await pedir('/authorizacion/x'))
+  })
+})
+
+/* El matcher de proxy.ts decide si el proxy corre. Se comprueba con la utilidad de Next, que compila el
+   matcher igual que el build. */
+describe('matcher de proxy.ts', () => {
+  const corre = (url: string) => unstable_doesMiddlewareMatch({ config: configProxy, url })
+
+  it('no corre en /login, /login/… ni /auth/…', () => {
+    for (const u of ['/login', '/login/', '/login/algo', '/auth/confirm', '/auth/confirm?token_hash=x']) expect(corre(u), u).toBe(false)
+  })
+
+  it('corre en lo que solo EMPIEZA como login o auth', () => {
+    for (const u of ['/loginx', '/login-falso/procesos', '/authx', '/auth', '/authorizacion/x']) expect(corre(u), u).toBe(true)
+  })
+
+  it('corre en las páginas de la app', () => {
+    for (const u of ['/', '/procesos', '/procesos/00000000-0000-4000-8000-000000000000', '/admin', '/cuenta/contrasena', '/proyectos']) {
+      expect(corre(u), u).toBe(true)
+    }
+  })
+
+  it('no corre en los estáticos (y, a sabiendas, tampoco en cualquier ruta que acabe en una extensión de imagen)', () => {
+    for (const u of ['/_next/static/chunks/x.js', '/_next/image?url=x', '/favicon.ico', '/logo.svg', '/foto.png']) expect(corre(u), u).toBe(false)
+    // El agujero conocido, anotado en proxy.ts: no se ancla porque public/ se sirve en la raíz.
+    expect(corre('/procesos/x.png')).toBe(false)
   })
 })
