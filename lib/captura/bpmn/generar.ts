@@ -496,14 +496,23 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   // ---------- fases → grupos ----------
   const grupos: Grupo[] = []
   if (op.fases) {
+    // Los nodos de cada actividad y las uniones por actividad, agrupados una vez (antes, cada fase
+    // recorría todos los nodos: cuadrático). Solo se usan el mínimo y el máximo: el orden no importa.
+    const nodosDeClave = new Map<string, Nodo[]>()
+    orden.forEach(n => { if (n.clave && !n.fin) { const l = nodosDeClave.get(n.clave); if (l) l.push(n); else nodosDeClave.set(n.clave, [n]) } })
+    const unionesAntes = new Map<string, Nodo[]>()
+    joins.forEach(j => { if (j.antesDe) { const l = unionesAntes.get(j.antesDe); if (l) l.push(nodos[j.id]); else unionesAntes.set(j.antesDe, [nodos[j.id]]) } })
     m.fases.forEach(f => {
       const ks = f.actividades.filter(k => info[k])
       if (!ks.length) return
-      const ns = orden.filter(n => n.clave && ks.indexOf(n.clave) >= 0 && !n.fin)
+      const ns: Nodo[] = []
+      ks.forEach(k => { ns.push(...(nodosDeClave.get(k) ?? [])) })
       ks.forEach(k => { const gw = cadena[k].gw; if (gw) ns.push(nodos[gw]) })
-      joins.forEach(j => { if (j.antesDe && ks.indexOf(j.antesDe) >= 0) ns.push(nodos[j.id]) })
-      const x1 = Math.min(...ns.map(n => n.x)) - 16
-      const x2 = Math.max(...ns.map(n => n.x + n.w)) + 16
+      ks.forEach(k => { ns.push(...(unionesAntes.get(k) ?? [])) })
+      // Con un bucle y no Math.min(...): una fase con decenas de miles de nodos pasaba del tope de argumentos.
+      let x1 = Infinity, x2 = -Infinity
+      ns.forEach(n => { x1 = Math.min(x1, n.x); x2 = Math.max(x2, n.x + n.w) })
+      x1 -= 16; x2 += 16
       const id = 'Fase_' + limpio(f.id)
       grupos.push({ id, cv: 'ValorFase_' + limpio(f.id), nombre: f.nombre, x: x1, y: poolY + 6, w: x2 - x1, h: poolH - 12 })
       mapa[id] = { tipo: 'fase', id: f.id }
@@ -543,10 +552,10 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     return { d: ['E', 'S', 'N'], h: ['O', 'N', 'S'] }
   }
   const puntosDe: Record<string, Punto[]> = {}
-  const orden2 = flujos.slice().sort((f1, f2) => {
-    const l = (f: Flujo): number => Math.abs((nodos[f.tgt].col ?? 99) - (nodos[f.src].col ?? 0)) + (nodos[f.tgt].carril !== nodos[f.src].carril ? 0.5 : 0)
-    return l(f1) - l(f2)
-  })
+  // Del más corto al más largo. La llave se calcula una vez por flujo (antes, en cada comparación); el
+  // sort es estable, así que el orden es el mismo.
+  const largo = new Map<Flujo, number>(flujos.map(f => [f, Math.abs((nodos[f.tgt].col ?? 99) - (nodos[f.src].col ?? 0)) + (nodos[f.tgt].carril !== nodos[f.src].carril ? 0.5 : 0)]))
+  const orden2 = flujos.slice().sort((f1, f2) => largo.get(f1)! - largo.get(f2)!)
   const sinRuta: string[] = []
   const ladosUsados: Record<string, Lado[]> = {}, llegadasUsadas: Record<string, Lado[]> = {}
   const ladoDe = (r: Rect, p: Punto): Lado => (Math.abs(p.x - (r.x + r.w)) < 1 ? 'E' : Math.abs(p.x - r.x) < 1 ? 'O' : Math.abs(p.y - r.y) < 1 ? 'N' : 'S')

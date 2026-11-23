@@ -138,7 +138,11 @@ export function revisarDiagrama(proc: ProcesoValidar, m: Version, gen?: Resultad
       if (id === 'Inicio') return 'el inicio'
       return 'una forma'
     }
+    // Los que se trazaron sin esquivar (presupuesto agotado) no se revisan uno a uno: ya se sabe que pueden
+    // pisar formas, van en un solo aviso (abajo), y revisarlos costaba lo mismo que no tener presupuesto.
+    const sinEsquivar = new Set(gen.sinEsquivar)
     flujos.forEach(f => {
+      if (sinEsquivar.has(f.id)) return
       const ign = [f.src, f.tgt]
       if (adj[f.src]) ign.push(adj[f.src])
       if (adj[f.tgt]) ign.push(adj[f.tgt])
