@@ -552,6 +552,12 @@ copia, cambia, apila para deshacer y programa el guardado.
   - **Los números del diagrama están acotados** (desplazamientos, tamaños, puntos de ruta y de notas): finitos no
     basta, uno enorme bloquea el servidor entero al calcular las rutas. Fuera de rango es descarte.
   - **Los mapas de búsqueda se leen solo por clave propia** (`Object.hasOwn` o `Map`), nunca `MAPA[texto]`.
+    Vale también para los diccionarios de la gramática (`lengua.ts`): «constructor» es una palabra española real.
+  - **Las cantidades también están acotadas** (actividades, eventos y formatos por actividad, decisiones, salidas,
+    fases, contactos…): el cálculo del diagrama crece más que linealmente, y 2000 actividades de 147 KB bloqueaban
+    el servidor 14 s por apertura. Los topes se eligen **midiendo**: un documento con todo al tope abre en menos de
+    1 s en el servidor, y quedan holgados frente al mayor ejemplo real (`grande.json`: 35 actividades). Fuera de
+    tope es `estructura` al guardar y se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»).
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
