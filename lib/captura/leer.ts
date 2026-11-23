@@ -41,3 +41,6 @@ export const EJECUCIONES = ['persona', 'sistema', 'automatizacion'] as const
 export const MOMENTOS: readonly Evento['momento'][] = ['antes', 'durante', 'despues']
 export const TIPOS_CICLO: readonly Ciclo['tipo'][] = ['', 'repite', 'porCada']
 export const TIPOS_EVENTO_IDS = Object.keys(TIPOS_EVENTO) as TipoEvento[]
+/** Los tipos de tarea especiales que el lienzo puede fijar en una actividad (`tareaBpmn`); son las
+ *  claves de ESPECIALES en bpmn/generar.ts (un test lo comprueba). */
+export const TAREAS_ESPECIALES = ['bpmn:ManualTask', 'bpmn:SendTask', 'bpmn:ReceiveTask', 'bpmn:BusinessRuleTask'] as const
