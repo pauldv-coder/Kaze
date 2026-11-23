@@ -29,6 +29,17 @@ function conTodo(m: Version): Actividad {
   return a
 }
 
+/** Ajustes del lienzo como los escribe `lienzo.js` del prototipo (formas, etiquetas v2, rutas tocadas y
+ *  notas ancladas o sueltas), con ids como los de generarBPMN y bpmn-js. */
+const DIAGRAMA_LIENZO = () => ({
+  v: 2,
+  formas: { Act_a_cuadre: { dx: 40, dy: -12, dw: 20 }, Entregable_a_cuadre: { dx: 10, dy: 0 }, Gw_d_cuadra: { dx: -8, dy: 4, dw: -2, dh: 0 } },
+  etiquetas: { Gw_d_cuadra: { dx: 3, dy: -4 }, Flujo_1: { dx: 0, dy: 12 } },
+  rutas: { Flujo_a_cargar_a_cuadre: { firma: '100,160,120,80|300,160,120,80', puntos: [[220, 200], [260, 200], [260, 240], [300, 240]] as [number, number][] } },
+  notas: [{ id: 'TextAnnotation_0x1', texto: 'Ojo con el cierre', w: 150, h: 46, ancla: 'Act_a_cuadre', rx: 10, ry: -60 },
+    { id: 'TextAnnotation_0x2', texto: '', w: 120, h: 40, x: 300, y: 80 }],
+})
+
 describe('leerDocumento: lo que el editor produce no pierde nada', () => {
   it('semilla, un proceso nuevo y uno con To-Be: sin descartes y sin cambios', () => {
     for (const d of [semilla(), M.nuevoDocumento('Nuevo'), conTobe()]) {
@@ -66,13 +77,12 @@ describe('leerDocumento: lo que el editor produce no pierde nada', () => {
     expect(r.descartes).toEqual([])
     expect(r.documento).toEqual(d)
   })
-  it('conserva lo que no conoce (p. ej. tareaBpmn y los ajustes del lienzo)', () => {
-    const d = semilla() as ProcesoDoc & { extra: number }
-    d.extra = 1
-    const a = conTodo(d.versiones.asis) as Actividad & { tareaBpmn: string }
-    a.tareaBpmn = 'manual'
-    d.versiones.asis.diagrama = { v: 2, formas: { Task_x: { dx: 4, dy: -2 } }, etiquetas: { Gw: { dx: 1 } },
-      rutas: { Flujo_1: { firma: 'a|b', puntos: [[0, 0], [10, 0]] } }, notas: [{ id: 'Nota_1', texto: 'ojo', ancla: null, x: 3 }] }
+  it('los extras que el editor usa (tareaBpmn) y los ajustes del lienzo, como los escribe lienzo.js', () => {
+    const d = semilla()
+    const a = conTodo(d.versiones.asis) as Actividad & { tareaBpmn: string | null }
+    a.tareaBpmn = 'bpmn:ManualTask'
+    ;(d.versiones.asis.actividades.a_descargar as Actividad & { tareaBpmn: string | null }).tareaBpmn = null
+    d.versiones.asis.diagrama = DIAGRAMA_LIENZO()
     const r = leerDocumento(structuredClone(d))
     expect(r.descartes).toEqual([])
     expect(r.documento).toEqual(d)
@@ -306,5 +316,266 @@ describe('leerDocumento al cargar: cualquier documento malo se abre, y lo leído
       }
     }
     expect(casos).toBeGreaterThan(4000)
+  }, 300_000)
+})
+
+/* ---------- documentos hostiles (revisión adversarial de la 4.6c, spec §5.3) ---------- */
+
+/** Un objeto anidado `n` niveles (como el que colgaba la serialización del RSC). */
+function anidado(n: number): unknown {
+  let x: unknown = 'fondo'
+  for (let i = 0; i < n; i++) x = { a: x }
+  return x
+}
+/** Congela todo el árbol: leer no puede modificar lo que lee (la versión bloqueada se escribe en crudo). */
+function congelar<T>(x: T): T {
+  if (x !== null && typeof x === 'object') { Object.values(x).forEach(congelar); Object.freeze(x) }
+  return x
+}
+/** Una semilla con todo lo que el lector conoce: diagrama, tareaBpmn, ciclo con paralelo, formato con archivo, To-Be. */
+function rica(): ProcesoDoc {
+  const d = conTobe()
+  d.versiones.asis.diagrama = DIAGRAMA_LIENZO()
+  ;(conTodo(d.versiones.asis) as Actividad & { tareaBpmn: string }).tareaBpmn = 'bpmn:SendTask'
+  return d
+}
+/** JSON.parse conserva `"__proto__"` como clave propia, que es lo que trae un PATCH. */
+const conProtoPropio = (json: string): unknown => JSON.parse(json)
+/** Las rutas (con la raíz) de los objetos del documento que no son arrays. */
+const objetosDe = (x: unknown): (string | number)[][] => [[] as (string | number)[], ...rutas(x)].filter(r => {
+  let o: unknown = x
+  for (const k of r) o = (o as Record<string | number, unknown>)[k]
+  return o !== null && typeof o === 'object' && !Array.isArray(o)
+})
+/** Define una clave propia (también `__proto__`) en el objeto de la ruta `r` de una copia de `base`. */
+function conClave(base: unknown, r: (string | number)[], k: string, v: unknown): unknown {
+  const d = structuredClone(base)
+  let o = d as Record<string | number, unknown>
+  for (const p of r) o = o[p] as Record<string | number, unknown>
+  Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true })
+  return conProtoPropio(JSON.stringify(d))
+}
+
+describe('lista blanca: lo que el lector no conoce se descarta (spec §5.3)', () => {
+  it('una clave desconocida en cada objeto del documento es un descarte y no sale', () => {
+    const base = rica()
+    for (const r of objetosDe(base)) {
+      const { documento, descartes } = leerDocumento(conClave(base, r, 'zzz_desconocida', { a: 1 }), true)
+      const donde = r.join('.') || '(raíz)'
+      expect(descartes, donde).not.toEqual([])
+      expect(JSON.stringify(documento), donde).not.toContain('zzz_desconocida')
+    }
+  })
+  it('C1 · tareaBpmn: solo null o un tipo especial de generarBPMN; constructor/__proto__/toString se descartan y el proceso se abre', () => {
+    for (const ok of [null, 'bpmn:ManualTask', 'bpmn:SendTask', 'bpmn:ReceiveTask', 'bpmn:BusinessRuleTask']) {
+      const d = semilla(); (d.versiones.asis.actividades.a_cuadre as Actividad & { tareaBpmn: unknown }).tareaBpmn = ok
+      expect(descartesDe(d), String(ok)).toEqual([])
+    }
+    for (const malo of ['constructor', '__proto__', 'toString', 'bpmn:Task', 'manual', 5, {}]) {
+      const json = JSON.stringify(semilla()).replace('"clave":"a_cuadre",', '"clave":"a_cuadre","tareaBpmn":' + JSON.stringify(malo) + ',')
+      const r = leerDocumento(conProtoPropio(json))
+      expect(r.descartes, String(malo)).not.toEqual([])
+      expect(r.documento.versiones.asis.actividades.a_cuadre, String(malo)).not.toHaveProperty('tareaBpmn')
+      expect(() => abrir(r.documento), String(malo)).not.toThrow()
+    }
+  })
+  it('I1 · __proto__ como clave propia en cualquier nivel es un descarte y no cambia ningún prototipo', () => {
+    const base = rica()
+    for (const r of objetosDe(base)) {
+      const { documento, descartes } = leerDocumento(conClave(base, r, '__proto__', { dx: 1e300, nombre: 'x' }), true)
+      const donde = r.join('.') || '(raíz)'
+      expect(descartes, donde).not.toEqual([])
+      const fuera = JSON.stringify(documento)
+      expect(fuera, donde).not.toContain('__proto__')
+      for (const ruta of objetosDe(JSON.parse(fuera))) {
+        let x: unknown = documento
+        for (const k of ruta) x = (x as Record<string | number, unknown>)[k]
+        expect(Object.getPrototypeOf(x), donde + ' → ' + ruta.join('.')).toBe(Object.prototype)
+      }
+    }
+  })
+  it('C3 · un anidamiento de 2500 niveles (en una clave desconocida o en una conocida) no llega a lo leído', () => {
+    const poner: ((d: Record<string, unknown>) => void)[] = [
+      d => { d.basura = anidado(2500) },
+      d => { (d.versiones as { asis: Record<string, unknown> }).asis.basura = anidado(2500) },
+      d => { d.participantes = [anidado(2500)] },
+      d => { (d.versiones as { asis: Record<string, unknown> }).asis.diagrama = { formas: { X: anidado(2500) } } },
+    ]
+    for (const p of poner) {
+      const d = semilla() as unknown as Record<string, unknown>
+      p(d)
+      const r = leerDocumento(d)
+      expect(r.descartes).not.toEqual([])
+      expect(JSON.stringify(r.documento).length).toBeLessThan(JSON.stringify(semilla()).length + 2000)
+    }
+  })
+  it('I2 · leer no modifica lo que lee (tampoco los ajustes del diagrama con otro tipo)', () => {
+    const d = rica() as unknown as { versiones: { asis: { diagrama: Record<string, unknown> } } }
+    d.versiones.asis.diagrama.formas = { Act_a_descargar: { dx: 'texto', dy: 10 }, Act_a_cargar: { dw: 1e9, zz: 1 } }
+    d.versiones.asis.diagrama.notas = [{ id: 'N', w: 'ancho', h: 1e9, extra: true }]
+    const antes = JSON.stringify(d)
+    expect(() => leerDocumento(congelar(d), true)).not.toThrow()
+    expect(JSON.stringify(d)).toBe(antes)
+  })
+  it('I3 · un texto de más de 50 000 caracteres en un campo conocido es un descarte; 50 000 justos pasan', () => {
+    const justo = 'x'.repeat(50_000), largo = 'x'.repeat(50_001)
+    const casos: [string, (d: ProcesoDoc, t: string) => void][] = [
+      ['objetivo', (d, t) => { d.objetivo = t }],
+      ['actividad.relato', (d, t) => { d.versiones.asis.actividades.a_cuadre.relato = t }],
+      ['sesión.notas', (d, t) => { d.sesiones[0].notas = t }],
+      ['resultados[]', (d, t) => { d.resultados.push(t) }],
+      ['nota del diagrama', (d, t) => { d.versiones.asis.diagrama = { notas: [{ id: 'N', texto: t }] } }],
+    ]
+    for (const [nombre, poner] of casos) {
+      const ok = semilla(); poner(ok, justo)
+      expect(descartesDe(ok), nombre).toEqual([])
+      const malo = semilla(); poner(malo, largo)
+      const r = leerDocumento(malo)
+      expect(r.descartes, nombre).not.toEqual([])
+      expect(JSON.stringify(r.documento), nombre).not.toContain(largo)
+    }
+  })
+  it('un id o una clave de más de 200 caracteres es un descarte', () => {
+    const d = semilla(); d.versiones.asis.fases[0].id = 'f'.repeat(201)
+    expect(descartesDe(d)).not.toEqual([])
+    const e = semilla(); e.versiones.asis.fases[0].id = 'f'.repeat(200)
+    expect(descartesDe(e)).toEqual([])
+  })
+})
+
+describe('menores de la revisión adversarial', () => {
+  it('actividad.clave se fuerza a la clave del mapa (distinta es un descarte)', () => {
+    const d = semilla(); d.versiones.asis.actividades.a_cuadre.clave = 'otra'
+    const r = leerDocumento(d)
+    expect(r.descartes).not.toEqual([])
+    expect(r.documento.versiones.asis.actividades.a_cuadre.clave).toBe('a_cuadre')
+    const p = leerDocumento(conProtoPropio(JSON.stringify(semilla()).replace('"clave":"a_cuadre"', '"clave":"__proto__"')))
+    expect(p.documento.versiones.asis.actividades.a_cuadre.clave).toBe('a_cuadre')
+  })
+  it('verif vacío cuenta como ausente (uno nuevo, sin descarte); uno con otra forma es un descarte', () => {
+    const d = semilla(); d.participantes[0].verif = ''
+    const r = leerDocumento(d)
+    expect(r.descartes).toEqual([])
+    expect(r.documento.participantes[0].verif).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/)
+    for (const malo of ['abc', 'P3G', 'P3GMX', 'P3G0', 5]) {
+      const x = semilla(); (x.participantes[0] as unknown as Record<string, unknown>).verif = malo
+      const rx = leerDocumento(x)
+      expect(rx.descartes, String(malo)).not.toEqual([])
+      expect(rx.documento.participantes[0].verif, String(malo)).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/)
+    }
+  })
+  it('num y numSiguiente: enteros ≥ 0 y razonables (aprobacion_enviar los convierte a int)', () => {
+    for (const malo of [-1, 1.5, 1e308, 2 ** 31, '3']) {
+      const a = semilla(); (a.participantes[0] as unknown as Record<string, unknown>).num = malo
+      expect(descartesDe(a), 'num ' + malo).not.toEqual([])
+      const b = semilla() as unknown as Record<string, unknown>; b.numSiguiente = malo
+      expect(descartesDe(b), 'numSiguiente ' + malo).not.toEqual([])
+    }
+    const ok = semilla(); ok.participantes[0].num = 0; ok.numSiguiente = 1_000_000
+    expect(descartesDe(ok)).toEqual([])
+  })
+})
+
+/** Topes del diagrama (spec §5.3): |dx|, |dy| ≤ 1e5; |dw|, |dh| ≤ 1e4; notas: |x|, |y|, |rx|, |ry| ≤ 1e5 y
+ *  0 ≤ w, h ≤ 1e4, hasta 500; rutas: de 2 a 1000 puntos [x, y] con |x|, |y| ≤ 1e5. */
+describe('C2 · los números del diagrama están acotados', () => {
+  const conDiagrama = (diagrama: unknown) => {
+    const d = semilla() as unknown as { versiones: { asis: { diagrama: unknown } } }
+    d.versiones.asis.diagrama = diagrama
+    return d
+  }
+  const pasan: [string, unknown][] = [
+    ['dx = 1e5', { formas: { A: { dx: 1e5, dy: -1e5 } } }], ['dw = 1e4', { formas: { A: { dw: 1e4, dh: -1e4 } } }],
+    ['etiqueta dx = -1e5', { etiquetas: { A: { dx: -1e5, dy: 1e5 } } }],
+    ['nota 1e4 × 1e4 en 1e5', { notas: [{ id: 'N', w: 1e4, h: 1e4, x: 1e5, y: -1e5, rx: 1e5, ry: -1e5 }] }],
+    ['500 notas', { notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i })) }],
+    ['ruta de 1000 puntos en 1e5', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 1000 }, (_, i) => [i % 2 ? 1e5 : -1e5, i]) } } }],
+  ]
+  const fuera: [string, unknown][] = [
+    ['dx = 1e300', { formas: { Inicio: { dx: 1e300 } } }], ['dx = 100001', { formas: { A: { dx: 100_001 } } }],
+    ['dy = -1e6', { formas: { A: { dy: -1e6 } } }], ['dw = 1e9', { formas: { Act_x: { dw: 1e9 } } }],
+    ['dw = 10001', { formas: { A: { dw: 10_001 } } }], ['dh = 1e6', { formas: { A: { dh: 1e6 } } }],
+    ['etiqueta dy = 2^53', { etiquetas: { A: { dy: 2 ** 53 } } }], ['etiqueta dx en texto', { etiquetas: { A: { dx: '3' } } }],
+    ['nota w = 1e7', { notas: [{ id: 'n', w: 1e7, h: 1e4 }] }], ['nota h = 10001', { notas: [{ id: 'n', h: 10_001 }] }],
+    ['nota w < 0', { notas: [{ id: 'n', w: -1 }] }], ['nota x = 1e300', { notas: [{ id: 'n', x: 1e300 }] }],
+    ['nota rx = -1e6', { notas: [{ id: 'n', rx: -1e6 }] }], ['nota ry = 1e6', { notas: [{ id: 'n', ry: 1e6 }] }],
+    ['nota y = 1e6', { notas: [{ id: 'n', y: 1e6 }] }], ['nota w en texto', { notas: [{ id: 'n', w: '100' }] }],
+    ['nota ancla constructor', { notas: [{ id: 'n', ancla: 'constructor' }] }],
+    ['501 notas', { notas: Array.from({ length: 501 }, (_, i) => ({ id: 'N' + i })) }],
+    ['ruta con un punto fuera', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [1e6, 0]] } } }],
+    ['ruta de 1001 puntos', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 1001 }, (_, i) => [i, 0]) } } }],
+    ['ruta de 1 punto', { rutas: { F: { firma: 'a|b', puntos: [[0, 0]] } } }],
+    ['punto de 3 números', { rutas: { F: { firma: 'a|b', puntos: [[0, 0, 0], [1, 1]] } } }],
+    ['v = 1e300', { v: 1e300 }], ['v = 2.5', { v: 2.5 }],
+  ]
+  it.each(pasan)('pasa: %s', (_, diagrama) => { expect(descartesDe(conDiagrama(diagrama))).toEqual([]) })
+  it.each(fuera)('fuera de rango, descarte: %s', (_, diagrama) => { expect(descartesDe(conDiagrama(diagrama))).not.toEqual([]) })
+})
+
+describe('origenClave: null o una clave de actividad', () => {
+  it('constructor, __proto__ o un número son un descarte', () => {
+    for (const malo of ['constructor', 'toString', 5]) {
+      const d = semilla(); (d.versiones.asis.actividades.a_cuadre as unknown as Record<string, unknown>).origenClave = malo
+      expect(descartesDe(d), String(malo)).not.toEqual([])
+    }
+    const ok = semilla(); ok.versiones.asis.actividades.a_cuadre.origenClave = 'a_algo'
+    expect(descartesDe(ok)).toEqual([])
+  })
+})
+
+/** Documentos hostiles: los de la revisión y los del recorrido de abajo. Abrir cada uno (todo lo que hace
+ *  el editor y el envío) tiene que tardar poco: C2 era un DoS (bloqueaba el event loop del servidor). */
+const TOPE_MS = 1500
+const conAsis = (asis: Record<string, unknown>): unknown => ({ ...semilla(), versiones: { asis: { ...semilla().versiones.asis, ...asis }, tobe: null } })
+
+describe('documentos hostiles: se abren rápido y sin lanzar', () => {
+  it('los casos de la revisión (C1, C2, C3, I1) se leen y abren cada uno en menos de ' + TOPE_MS + ' ms', () => {
+    const casos: [string, unknown][] = [
+      ['tareaBpmn constructor', conProtoPropio(JSON.stringify(semilla()).replace('"clave":"a_cuadre",', '"clave":"a_cuadre","tareaBpmn":"constructor",'))],
+      ['dx 1e300', conAsis({ diagrama: { formas: { Inicio: { dx: 1e300 } } } })],
+      ['nota 1e7 × 1e4', conAsis({ diagrama: { notas: [{ id: 'n', w: 1e7, h: 1e4 }] } })],
+      ['dw 1e9', conAsis({ diagrama: { formas: { Act_a_cuadre: { dw: 1e9 } } } })],
+      ['dw/dh 1e6', conAsis({ diagrama: { formas: { Act_a_cuadre: { dw: 1e6, dh: 1e6 } } } })],
+      ['2500 niveles', conAsis({ basura: anidado(2500) })],
+      ['__proto__ en formas', conProtoPropio('{"versiones":{"asis":{"fases":[],"sinFase":[],"actividades":{},"decisiones":[],"diagrama":{"formas":{"__proto__":{"dx":1e300}}}},"tobe":null}}')],
+      ['todo al tope', conAsis({ diagrama: {
+        formas: Object.fromEntries(Object.keys(semilla().versiones.asis.actividades).map(k => ['Act_' + k, { dx: 1e5, dy: 1e5, dw: 1e4, dh: 1e4 }])),
+        notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i, w: 1e4, h: 1e4, x: (i % 10) * 1e4, y: Math.floor(i / 10) * 1e4 })) } })],
+    ]
+    for (const [nombre, x] of casos) {
+      const t0 = performance.now()
+      const { documento } = leerDocumento(x, false)
+      abrir(documento)
+      const ms = performance.now() - t0
+      console.log('[tiempo] ' + nombre + ': ' + Math.round(ms) + ' ms')
+      expect(ms, nombre + ': ' + Math.round(ms) + ' ms').toBeLessThan(TOPE_MS)
+    }
+  }, 60_000)
+  it('recorrido hostil: claves nuevas en cada objeto y números extremos en cada número del diagrama', () => {
+    const base = JSON.parse(JSON.stringify(rica())) as unknown
+    const valoresClave: [string, unknown][] = [['tareaBpmn', 'constructor'], ['__proto__', { dx: 1e300 }], ['constructor', 1], ['x', anidado(300)]]
+    const extremos = [1e300, -1e300, 2 ** 53, 100_001, 1e6]
+    let lento = 0, casos = 0
+    const medir = (malo: unknown, donde: string) => {
+      const t0 = performance.now()
+      const { documento } = leerDocumento(malo, true)
+      try { abrir(documento) } catch (e) { throw new Error(donde + ': ' + String(e)) }
+      lento = Math.max(lento, performance.now() - t0)
+      expect(leerDocumento(documento).descartes, donde).toEqual([])
+      expect(leerDocumento(documento, true).documento.versiones, donde).toEqual(documento.versiones)
+      casos++
+    }
+    for (const r of objetosDe(base).filter(x => !(x[0] === 'versiones' && x[1] === 'tobe' && x.length > 2))) {
+      for (const [k, v] of valoresClave) medir(conClave(base, r, k, v), (r.join('.') || '(raíz)') + '.' + k)
+    }
+    for (const r of rutas(base).filter(x => x[0] === 'versiones' && x[2] === 'diagrama')) {
+      let o: unknown = base
+      for (const p of r) o = (o as Record<string | number, unknown>)[p]
+      if (typeof o !== 'number') continue
+      for (const v of extremos) medir(conValor(base, r, v), r.join('.') + ' = ' + v)
+    }
+    console.log('[tiempo] recorrido hostil: ' + casos + ' casos, el más lento ' + Math.round(lento) + ' ms')
+    expect(casos).toBeGreaterThan(300)
+    expect(lento, 'el más lento: ' + Math.round(lento) + ' ms').toBeLessThan(TOPE_MS)
   }, 300_000)
 })
