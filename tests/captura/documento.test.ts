@@ -358,12 +358,14 @@ function conClave(base: unknown, r: (string | number)[], k: string, v: unknown):
 
 describe('lista blanca: lo que el lector no conoce se descarta (spec §5.3)', () => {
   it('una clave desconocida en cada objeto del documento es un descarte y no sale', () => {
+    // En los mapas por id (actividades, formas, etiquetas, rutas) una clave nueva es una entrada nueva:
+    // lo que no sale es su campo desconocido.
     const base = rica()
     for (const r of objetosDe(base)) {
-      const { documento, descartes } = leerDocumento(conClave(base, r, 'zzz_desconocida', { a: 1 }), true)
+      const { documento, descartes } = leerDocumento(conClave(base, r, 'zzz_desconocida', { zzz_campo: 1 }), true)
       const donde = r.join('.') || '(raíz)'
       expect(descartes, donde).not.toEqual([])
-      expect(JSON.stringify(documento), donde).not.toContain('zzz_desconocida')
+      expect(JSON.stringify(documento), donde).not.toContain('zzz_campo')
     }
   })
   it('C1 · tareaBpmn: solo null o un tipo especial de generarBPMN; constructor/__proto__/toString se descartan y el proceso se abre', () => {

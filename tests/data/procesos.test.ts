@@ -460,7 +460,8 @@ describe('guardarProceso: versiones bloqueadas', () => {
     const p = await crearProcesoPrueba(adminDb(), { documento: conInfo as never })
     await enviarARevision(p.id, 0)
     const c = (await P.obtenerProceso(db, p.id))!
-    expect(c.documento.versiones.asis).toHaveProperty('numero', 1)
+    // Lista blanca (spec §5.3): al cargar, número y estado guardados dentro de la versión no salen.
+    expect(c.documento.versiones.asis).not.toHaveProperty('numero')
     // El editor quita número y estado antes de guardar (sinInfoDeVersiones): la versión no cambió.
     expect(await guardar(p.id, { ...doc, alcance: 'Otro alcance' }, c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
   })
@@ -625,6 +626,77 @@ describe('guardarProceso: versión bloqueada con basura guardada (Task 4.6c)', (
     vista.alcance = 'Otro alcance'
     expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
     expect(((await filaServidor(p.id)).documento as unknown as ProcesoDoc).versiones.tobe).toBeNull()
+  })
+})
+
+/** Lo que hace el decodificador de React con los argumentos de una acción: borra las claves `__proto__`. */
+const comoLlegaALaAccion = <T>(x: T): T => JSON.parse(JSON.stringify(x), (k, v) => (k === '__proto__' ? undefined : v))
+/** El As-Is guardado, tal cual (jsonb lo devuelve con las claves ordenadas a su manera: se compara parseado). */
+async function asisGuardado(id: string) {
+  const { data, error } = await adminDb().from('procesos').select('documento').eq('id', id).single()
+  if (error) throw error
+  return (data.documento as unknown as { versiones: { asis: unknown } }).versiones.asis
+}
+
+describe('documentos hostiles contra la base (revisión adversarial de la 4.6c)', () => {
+  it('C1 · tareaBpmn "constructor" por la acción es estructura; guardado a mano, el proceso se abre sin él', async () => {
+    const p = await crearProcesoPrueba(); const c = (await P.obtenerProceso(db, p.id))!
+    const malo = structuredClone(c.documento) as unknown as { versiones: { asis: { actividades: Record<string, Record<string, unknown>> } } }
+    malo.versiones.asis.actividades.a_cuadre.tareaBpmn = 'constructor'
+    expect(await guardar(p.id, malo, c.rev)).toEqual({ ok: false, motivo: 'estructura' })
+    await escribirCrudo(p.id, malo)
+    const d = (await P.obtenerProceso(db, p.id))!
+    expect(d.documento.versiones.asis.actividades.a_cuadre).not.toHaveProperty('tareaBpmn')
+    expect(() => abrirEnEditor(d)).not.toThrow()
+  })
+  it('C3 · 2500 niveles de anidamiento guardados a mano: lo cargado no los trae y se serializa', async () => {
+    const p = await crearProcesoPrueba()
+    let hondo: unknown = 'fondo'
+    for (let i = 0; i < 2500; i++) hondo = { a: hondo }
+    const doc = p.documento as unknown as ProcesoDoc
+    await escribirCrudo(p.id, { ...doc, versiones: { asis: { ...doc.versiones.asis, basura: hondo }, tobe: null } })
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.documento.versiones.asis).not.toHaveProperty('basura')
+    expect(JSON.stringify(c.documento).length).toBeLessThan(JSON.stringify(doc).length + 500)
+  })
+  it('I1 · __proto__ propio en una versión en revisión: se guarda la ficha (lo que llega viene sin __proto__) y la versión no cambia', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const doc = p.documento as unknown as ProcesoDoc
+    const crudo = JSON.parse(JSON.stringify(doc).replace('"versiones":{"asis":{', '"versiones":{"asis":{"__proto__":1,'))
+    await escribirCrudo(p.id, crudo)
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.estados.asis).toBe('revision')
+    const vista = abrirEnEditor(c)
+    vista.alcance = 'Otro alcance'
+    expect(await guardar(p.id, comoLlegaALaAccion(M.sinInfoDeVersiones(vista)), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect(await asisGuardado(p.id)).toEqual(crudo.versiones.asis)
+  })
+  it('I2 · versión en revisión con basura en formas: guardar la ficha la deja byte a byte igual', async () => {
+    const p = await crearProcesoPrueba()
+    await enviarARevision(p.id, 0)
+    const doc = p.documento as unknown as ProcesoDoc
+    const asis = { ...doc.versiones.asis, diagrama: { formas: { Act_a_descargar: { dx: 'texto', dy: 10 }, Act_a_cargar: { dw: 1e9, zz: 1 } },
+      notas: [{ id: 'N', w: 'ancho', h: 1e9, extra: true }] } }
+    await escribirCrudo(p.id, { ...doc, versiones: { asis, tobe: null } })
+    const antes = await asisGuardado(p.id)
+    const c = (await P.obtenerProceso(db, p.id))!
+    const vista = abrirEnEditor(c)
+    vista.alcance = 'Otro alcance'
+    expect(await guardar(p.id, M.sinInfoDeVersiones(vista), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
+    expect(JSON.stringify(await asisGuardado(p.id))).toBe(JSON.stringify(antes))
+    expect(antes).toEqual(asis)
+  })
+  it('I3 · un texto de 5 MB guardado a mano: se abre sin él y lo cargado se vuelve a guardar; por la acción es estructura', async () => {
+    const p = await crearProcesoPrueba(); const c0 = (await P.obtenerProceso(db, p.id))!
+    const enorme = 'x'.repeat(5 * 1024 * 1024)
+    expect(await guardar(p.id, { ...c0.documento, objetivo: 'x'.repeat(50_001) }, c0.rev)).toEqual({ ok: false, motivo: 'estructura' })
+    await escribirCrudo(p.id, { ...c0.documento, objetivo: enorme })
+    const c = (await P.obtenerProceso(db, p.id))!
+    expect(c.documento.objetivo).toBe('')
+    // El cuerpo de una acción tiene tope de 4 MB (next.config.ts): lo cargado cabe.
+    expect(JSON.stringify(c.documento).length).toBeLessThan(4 * 1024 * 1024)
+    expect(await guardar(p.id, M.sinInfoDeVersiones(abrirEnEditor(c)), c.rev)).toEqual({ ok: true, rev: c.rev + 1 })
   })
 })
 
