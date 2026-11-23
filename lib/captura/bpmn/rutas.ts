@@ -55,6 +55,19 @@ class Monticulo {
 
 const uniq = (arr: number[]): number[] => Array.from(new Set(arr.map(v => Math.round(v)))).sort((a, b) => a - b)
 
+/** En un array ordenado ascendente: el primer índice con a[i] >= v (a.length si no hay). */
+function primeroMayorIgual(a: number[], v: number): number {
+  let lo = 0, hi = a.length
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] >= v) hi = m; else lo = m + 1 }
+  return lo
+}
+/** En un array ordenado ascendente: el último índice con a[i] <= v (-1 si no hay). */
+function ultimoMenorIgual(a: number[], v: number): number {
+  let lo = 0, hi = a.length
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= v) lo = m + 1; else hi = m }
+  return lo - 1
+}
+
 const esLinea = (h: DestinoRuta): h is MetaLinea => (h as Partial<MetaLinea>).linea != null
 
 /* Punto de anclaje de un lado de una forma (rect o rombo/círculo: mismo punto medio del lado). */
@@ -73,6 +86,9 @@ interface Camino { camino: Punto[]; costo: number }
    area: {x1,y1,x2,y2}. */
 export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre = 36, compartido = 60 }: OpcionesRuteador): Ruteador {
   const usados = new Map<string, number>()
+  /** Las coordenadas de cada tramo usado, ya leídas de su clave (se leían en cada búsqueda). */
+  const tramos = new Map<string, number[]>()
+  const usar = (k: string): void => { if (!tramos.has(k)) tramos.set(k, k.split(',').map(Number)); usados.set(k, (usados.get(k) || 0) + 1) }
   const claveTramo = (x1: number, y1: number, x2: number, y2: number): string => (x1 < x2 || (x1 === x2 && y1 < y2)) ? x1 + ',' + y1 + ',' + x2 + ',' + y2 : x2 + ',' + y2 + ',' + x1 + ',' + y1
   // Índice espacial: celdas de 120 px con los obstáculos que las tocan.
   const CEL = 120
@@ -125,7 +141,7 @@ export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre 
     }
     if (!mejor) return null
     const puntos = mejor.puntos
-    puntos.forEach((p, i) => { if (i) { const q = puntos[i - 1]; const k = claveTramo(q.x, q.y, p.x, p.y); usados.set(k, (usados.get(k) || 0) + 1) } })
+    puntos.forEach((p, i) => { if (i) { const q = puntos[i - 1]; usar(claveTramo(q.x, q.y, p.x, p.y)) } })
     return puntos
   }
 
@@ -180,27 +196,37 @@ export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre 
     const libreNodo = (i: number, j: number): boolean => { const k = j * W + i; if (!nodoE[k]) nodoE[k] = dentro(xs[i], ys[j]) ? 2 : 1; return nodoE[k] === 1 }
     const libreH = (i: number, j: number): boolean => { const k = j * W + i; if (!horE[k]) horE[k] = dentro((xs[i] + xs[i + 1]) / 2, ys[j]) ? 2 : 1; return horE[k] === 1 } // tramo (i,j)→(i+1,j)
     const libreV = (i: number, j: number): boolean => { const k = j * W + i; if (!verE[k]) verE[k] = dentro(xs[i], (ys[j] + ys[j + 1]) / 2) ? 2 : 1; return verE[k] === 1 } // tramo (i,j)→(i,j+1)
-    // Tramos ya usados por otros conectores, llevados a esta rejilla.
+    // Tramos ya usados por otros conectores, llevados a esta rejilla. xs e ys están ordenadas: los i con
+    // xs[i] >= lo y xs[i + 1] <= hi son un rango contiguo, que se halla con dos búsquedas binarias (antes
+    // se recorría toda la fila por cada tramo usado; mismo resultado).
     const usoH = new Uint16Array(W * H), usoV = new Uint16Array(W * H)
     usados.forEach((n, k) => {
-      const [x1, y1, x2, y2] = k.split(',').map(Number)
-      if (y1 === y2) { const j = iy.get(y1); if (j == null) return; for (let i = 0; i < W - 1; i++) if (xs[i] >= Math.min(x1, x2) && xs[i + 1] <= Math.max(x1, x2)) usoH[j * W + i] += n }
-      else if (x1 === x2) { const i = ix.get(x1); if (i == null) return; for (let j = 0; j < H - 1; j++) if (ys[j] >= Math.min(y1, y2) && ys[j + 1] <= Math.max(y1, y2)) usoV[j * W + i] += n }
+      const [x1, y1, x2, y2] = tramos.get(k)!
+      if (y1 === y2) {
+        const j = iy.get(y1); if (j == null) return
+        const desde = primeroMayorIgual(xs, Math.min(x1, x2)), hasta = ultimoMenorIgual(xs, Math.max(x1, x2)) - 1
+        for (let i = desde; i <= Math.min(hasta, W - 2); i++) usoH[j * W + i] += n
+      } else if (x1 === x2) {
+        const i = ix.get(x1); if (i == null) return
+        const desde = primeroMayorIgual(ys, Math.min(y1, y2)), hasta = ultimoMenorIgual(ys, Math.max(y1, y2)) - 1
+        for (let j = desde; j <= Math.min(hasta, H - 2); j++) usoV[j * W + i] += n
+      }
     })
     const h = (i: number, j: number): number => (t ? Math.abs(xs[i] - t.x) + Math.abs(ys[j] - t.y) : Math.abs(ys[j] - (yMeta ?? 0)))
-    const N4 = W * H * 4
-    const g = new Float64Array(N4).fill(Infinity)
-    const desdeDe = new Int32Array(N4).fill(-1)
+    // Costo y predecesor solo de los estados que la búsqueda toca (antes, dos arrays de W·H·4 llenados por
+    // búsqueda: la mayor parte del tiempo en procesos grandes). Sin entrada = Infinity / -1, como antes.
+    const g = new Map<number, number>()
+    const desdeDe = new Map<number, number>()
     const heap = new Monticulo()
     const k0 = (sy * W + sx) * 4 + d0
-    g[k0] = 0
+    g.set(k0, 0)
     heap.push({ f: h(sx, sy), g: 0, k: k0 })
     let fin: { k: number; costo: number } | null = null, visitas = 0
     while (heap.size && visitas < 80000) {
       const cur = heap.pop()
       visitas++
       const gc = cur.g
-      if (gc > g[cur.k] + 0.001) continue
+      if (gc > (g.get(cur.k) ?? Infinity) + 0.001) continue
       const nodo = (cur.k / 4) | 0, dir = cur.k % 4
       const i = nodo % W, j = (nodo / W) | 0
       if (t ? (i === tx && j === ty) : (j === ty)) {
@@ -222,9 +248,9 @@ export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre 
         const largo = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j])
         const costo = gc + largo + (nd !== dir ? quiebre : 0) + uso * compartido
         const nk = (nj * W + ni) * 4 + nd
-        if (costo < g[nk]) {
-          g[nk] = costo
-          desdeDe[nk] = cur.k
+        if (costo < (g.get(nk) ?? Infinity)) {
+          g.set(nk, costo)
+          desdeDe.set(nk, cur.k)
           heap.push({ f: costo + h(ni, nj), g: costo, k: nk })
         }
       }
@@ -232,12 +258,12 @@ export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre 
     if (!fin) return null
     const camino: Punto[] = []
     let k = fin.k
-    while (k >= 0) { const nodo = (k / 4) | 0; camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] }); k = desdeDe[k] }
+    while (k >= 0) { const nodo = (k / 4) | 0; camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] }); k = desdeDe.get(k) ?? -1 }
     camino.reverse()
     return { camino, costo: fin.costo }
   }
 
-  return { ruta, dentro, marcarUsada: pts => pts.forEach((p, i) => { if (i) { const q = pts[i - 1]; const k = claveTramo(Math.round(q.x), Math.round(q.y), Math.round(p.x), Math.round(p.y)); usados.set(k, (usados.get(k) || 0) + 1) } }) }
+  return { ruta, dentro, marcarUsada: pts => pts.forEach((p, i) => { if (i) { const q = pts[i - 1]; usar(claveTramo(Math.round(q.x), Math.round(q.y), Math.round(p.x), Math.round(p.y))) } }) }
 }
 
 /* Quita puntos intermedios alineados y duplicados. */
