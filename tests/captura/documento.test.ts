@@ -503,6 +503,7 @@ describe('C2 · los números del diagrama están acotados', () => {
     ['nota rx = -1e6', { notas: [{ id: 'n', rx: -1e6 }] }], ['nota ry = 1e6', { notas: [{ id: 'n', ry: 1e6 }] }],
     ['nota y = 1e6', { notas: [{ id: 'n', y: 1e6 }] }], ['nota w en texto', { notas: [{ id: 'n', w: '100' }] }],
     ['nota ancla constructor', { notas: [{ id: 'n', ancla: 'constructor' }] }],
+    ['nota con un id que no es un id XML', { notas: [{ id: 'N"><bpmn:x a="' }] }],
     ['501 notas', { notas: Array.from({ length: 501 }, (_, i) => ({ id: 'N' + i })) }],
     ['ruta con un punto fuera', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [1e6, 0]] } } }],
     ['ruta de 1001 puntos', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 1001 }, (_, i) => [i, 0]) } } }],

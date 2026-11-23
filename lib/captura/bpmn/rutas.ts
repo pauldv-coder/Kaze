@@ -33,6 +33,10 @@ export interface Ruteador {
   marcarUsada(pts: Punto[]): void
 }
 
+/** Tope del índice de celdas de `crearRuteador` y rango de celdas que codifica su llave. */
+export const MAX_CELDAS = 100_000
+const LIM_CELDA = 2047
+
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]] // E, S, O, N
 export const PUERTOS: Record<Lado, number> = { E: 0, S: 1, O: 2, N: 3 }
 
@@ -74,9 +78,22 @@ export function crearRuteador({ obstaculos, canales, area, margen = 12, quiebre 
   const CEL = 120
   const celda = (cx: number, cy: number): number => (cx + 2048) * 8192 + (cy + 2048)
   const celdas = new Map<number, Obstaculo[]>()
+  // Con tope (Task 4.6c, C2): las celdas se acotan al rango que la llave puede codificar (±2047, unos
+  // 245 000 px) y el índice entero a MAX_CELDAS. Un obstáculo con coordenadas no finitas, o que ya no
+  // cabe, no se indexa (las rutas pueden pasarle por encima): antes, uno en x ≥ 2^53 dejaba `cx++` sin
+  // avanzar (bucle sin fin) y uno de 1e9 px agotaba la memoria del servidor. Un diagrama normal usa
+  // unos cientos de celdas.
+  let usadas = 0
   obstaculos.forEach(o => {
-    for (let cx = Math.floor(o.x / CEL); cx <= Math.floor((o.x + o.w) / CEL); cx++) {
-      for (let cy = Math.floor(o.y / CEL); cy <= Math.floor((o.y + o.h) / CEL); cy++) {
+    if (![o.x, o.y, o.w, o.h].every(Number.isFinite)) return
+    const x1 = Math.max(-LIM_CELDA, Math.floor(o.x / CEL)), x2 = Math.min(LIM_CELDA, Math.floor((o.x + o.w) / CEL))
+    const y1 = Math.max(-LIM_CELDA, Math.floor(o.y / CEL)), y2 = Math.min(LIM_CELDA, Math.floor((o.y + o.h) / CEL))
+    if (x2 < x1 || y2 < y1) return
+    const n = (x2 - x1 + 1) * (y2 - y1 + 1)
+    if (usadas + n > MAX_CELDAS) return
+    usadas += n
+    for (let cx = x1; cx <= x2; cx++) {
+      for (let cy = y1; cy <= y2; cy++) {
         const k = celda(cx, cy); let l = celdas.get(k); if (!l) celdas.set(k, l = []); l.push(o)
       }
     }

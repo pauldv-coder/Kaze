@@ -129,8 +129,21 @@ const GW_TIPO: Record<string, string> = { exclusiva: 'exclusiveGateway', inclusi
 const TIPO_TAREA: Record<string, string> = { persona: 'userTask', sistema: 'serviceTask', automatizacion: 'scriptTask' }
 const ESPERAS: string[] = ['tiempo', 'fecha', 'mensaje', 'condicion']
 const ESPECIALES: Record<string, string> = { 'bpmn:ManualTask': 'manualTask', 'bpmn:SendTask': 'sendTask', 'bpmn:ReceiveTask': 'receiveTask', 'bpmn:BusinessRuleTask': 'businessRuleTask' }
+/** Los valores que admite `tareaBpmn` (leer.ts los repite como TAREAS_ESPECIALES; un test los cruza). */
+export const ESPECIALES_BPMN: readonly string[] = Object.keys(ESPECIALES)
+/** Spec §5.3: un mapa de búsqueda se lee solo por clave propia. `MAPA[texto]` con un texto del documento
+ *  («constructor», «toString»…) devolvía algo de Object.prototype (C1 de la revisión de la 4.6c). */
+const propio = <T>(m: unknown, k: unknown): T | undefined =>
+  typeof k === 'string' && m !== null && typeof m === 'object' && Object.hasOwn(m, k) ? (m as Record<string, T>)[k] : undefined
 /* El tipo de tarea: el de quién la ejecuta, salvo que en el diagrama se haya elegido uno especial (manual, envío…). */
-const tipoTarea = (a: ActividadBPMN): string => ESPECIALES[String(a.tareaBpmn)] || TIPO_TAREA[a.ejecucion] || 'userTask'
+const tipoTarea = (a: ActividadBPMN): string => propio<string>(ESPECIALES, a.tareaBpmn) || propio<string>(TIPO_TAREA, a.ejecucion) || 'userTask'
+/** Topes de los ajustes del lienzo, los mismos de leerDocumento (TOPES de documento.ts): aquí también, por
+ *  si llegan ajustes que no pasaron por él. Un número fuera de rango se lleva al tope; uno que no es un
+ *  número finito, a 0. Sin esto, uno enorme bloqueaba el servidor al calcular las rutas (C2). */
+const TOPE_DESPLAZAMIENTO = 1e5, TOPE_TAMANO = 1e4
+const acotado = (v: unknown, tope: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-tope, Math.min(tope, v)) : 0)
+const esPuntoGuardado = (p: unknown): p is [number, number] =>
+  Array.isArray(p) && p.length >= 2 && [p[0], p[1]].every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= TOPE_DESPLAZAMIENTO)
 const DEF_BPMN: Record<string, string> = { timer: 'bpmn:TimerEventDefinition', message: 'bpmn:MessageEventDefinition', conditional: 'bpmn:ConditionalEventDefinition', error: 'bpmn:ErrorEventDefinition' }
 const tipoBpmn = (t: string): string => 'bpmn:' + t.charAt(0).toUpperCase() + t.slice(1)
 const esCompuerta = (t: string): boolean => /Gateway$/.test(t)
@@ -154,7 +167,23 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   const op = Object.assign({ fases: true, entregables: true, numeros: true }, opc)
   const aj: AjustesDiagrama = op.ajustes !== undefined ? (op.ajustes || {}) : ((m.diagrama || {}) as AjustesDiagrama)
   // Las etiquetas guardadas antes de la versión 2 medían mal (se corrían en cada guardado): se descartan.
-  const ajFormas = aj.formas || {}, ajEtq = aj.v === 2 ? (aj.etiquetas || {}) : {}, ajRutas = aj.rutas || {}, ajNotas = aj.notas || []
+  // Cada ajuste se lee por clave propia y con sus números acotados (spec §5.3).
+  const ajuste = (grupo: unknown, id: string): AjusteForma | undefined => {
+    const a = propio<unknown>(grupo, id)
+    if (a === null || typeof a !== 'object') return undefined
+    const o = a as Record<string, unknown>
+    return { dx: acotado(o.dx, TOPE_DESPLAZAMIENTO), dy: acotado(o.dy, TOPE_DESPLAZAMIENTO), dw: acotado(o.dw, TOPE_TAMANO), dh: acotado(o.dh, TOPE_TAMANO) }
+  }
+  const ajFormas = (id: string) => ajuste(aj.formas, id)
+  const ajEtq = (id: string) => (aj.v === 2 ? ajuste(aj.etiquetas, id) : undefined)
+  const ajRutas = (id: string): RutaGuardada | undefined => {
+    const r = propio<unknown>(aj.rutas, id)
+    if (r === null || typeof r !== 'object') return undefined
+    const o = r as Record<string, unknown>
+    return typeof o.firma === 'string' && Array.isArray(o.puntos) && o.puntos.every(esPuntoGuardado) ? { firma: o.firma, puntos: o.puntos } : undefined
+  }
+  const ajNotas: NotaDiagrama[] = (Array.isArray(aj.notas) ? aj.notas : [])
+    .filter((n): n is NotaDiagrama => n !== null && typeof n === 'object' && typeof n.id === 'string' && !(n.id in Object.prototype))
   const avisos: AvisoBPMN[] = []
   const seq = secuencia(m).filter((s): s is Paso => s.numero != null)
   if (!seq.length) return { xml: null, avisos: [{ texto: 'Ubica al menos una actividad en una fase para generar el diagrama.' }], marcas: {}, mapa: {}, geo: null }
@@ -178,7 +207,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   // Uniones para decisiones paralelas o inclusivas.
   const joins: Union[] = []; const finDeRama: Record<string, string> = {}
   Object.values(decDe).forEach(d => {
-    if (d.tipo === 'exclusiva') return
+    if (d.tipo !== 'inclusiva' && d.tipo !== 'paralela') return   // otro tipo se dibuja como exclusiva
     const ts = d.salidas.map(s => s.destino).filter((k): k is string => !!k && !!info[k]).map(k => info[k].numero).sort((a, b) => a - b)
     if (ts.length < 2) return
     const jNum = ts[ts.length - 1] + 1
@@ -224,7 +253,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   const externo = (nombre: Texto): Externo => { let e = externos.find(x => normalizarTexto(x.nombre) === normalizarTexto(nombre)); if (!e) { const nuevo: Externo = { id: 'Externo_' + slug(nombre), nombre, x: 0, y: 0, w: 0, h: 0 }; while (externos.some(x => x.id === nuevo.id)) nuevo.id += '_'; externos.push(nuevo); e = nuevo } return e }
   for (let n = 1; n <= N; n++) {
     const k = porNum[n], a = act(k), c = iCarril(k)
-    joins.filter(j => j.antesDe === k).forEach(j => addNodo({ id: j.id, tipo: GW_TIPO[j.tipo], nombre: '', carril: c, union: true }))
+    joins.filter(j => j.antesDe === k).forEach(j => addNodo({ id: j.id, tipo: propio<string>(GW_TIPO, j.tipo) || 'exclusiveGateway', nombre: '', carril: c, union: true }))
     const evs = a.eventos || []
     const ids: string[] = []
     evs.filter(e => e.momento === 'antes' && ESPERAS.indexOf(e.tipo) >= 0).forEach(e => {
@@ -264,7 +293,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     const d = decDe[k]
     if (d) {
       const gid = 'Dec_' + limpio(d.clave)
-      addNodo({ id: gid, tipo: GW_TIPO[d.tipo] || 'exclusiveGateway', nombre: d.pregunta || '', carril: c, decision: d })
+      addNodo({ id: gid, tipo: propio<string>(GW_TIPO, d.tipo) || 'exclusiveGateway', nombre: d.pregunta || '', carril: c, decision: d })
       mapa[gid] = { tipo: 'decision', clave: d.clave }
       cadena[k].gw = gid
       // Un camino que termina el proceso lleva su fin justo al lado, no al extremo del diagrama.
@@ -274,7 +303,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
       finLocal[e.id] = nuevoFin(c, tieneValor(e.texto) ? String(e.texto) : (e.tipo === 'error' ? 'Termina por error' : 'Termina por plazo'), e.id, true)
     })
   }
-  joins.filter(j => !j.antesDe).forEach(j => { const c0 = j.finales[0]; addNodo({ id: j.id, tipo: GW_TIPO[j.tipo], nombre: '', carril: iCarril(c0 || porNum[N]), union: true }) })
+  joins.filter(j => !j.antesDe).forEach(j => { const c0 = j.finales[0]; addNodo({ id: j.id, tipo: propio<string>(GW_TIPO, j.tipo) || 'exclusiveGateway', nombre: '', carril: iCarril(c0 || porNum[N]), union: true }) })
 
   // ---------- flujos entre actividades ----------
   // «siguientes»: qué pasa al terminar cada actividad, para leerlo en el documento igual que en el dibujo.
@@ -381,7 +410,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     n.x = Math.max(xContenido + 4, n.x)
   }
   orden.forEach(n => {
-    const a = ajFormas[n.id]
+    const a = ajFormas(n.id)
     if (!a || n.tipo === 'boundaryEvent') return
     n.x += a.dx || 0; n.y += a.dy || 0
     if (n.tarea) { n.w = Math.max(80, n.w + (a.dw || 0)); n.h = Math.max(50, n.h + (a.dh || 0)) }
@@ -394,20 +423,20 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     n.w = n.h = TAM.evento[0]
     n.x = t.x + t.w - 22 - n.w / 2 - (i - 1) * 42; n.y = t.y + t.h - n.h / 2
     auto[n.id] = { x: n.x, y: n.y, w: n.w, h: n.h }
-    const a = ajFormas[n.id]
+    const a = ajFormas(n.id)
     if (a) { n.x = Math.max(t.x - n.w / 2, Math.min(t.x + t.w - n.w / 2, n.x + (a.dx || 0))) }
   })
   datos.forEach(d => {
     const t = nodos[d.tarea]
     d.w = TAM.dato[0]; d.h = TAM.dato[1]; d.x = t.x + 6; d.y = t.y + t.h + 22
     auto[d.id] = { x: d.x, y: d.y, w: d.w, h: d.h }
-    const a = ajFormas[d.id]
+    const a = ajFormas(d.id)
     if (a) { d.x += a.dx || 0; d.y += a.dy || 0; const c = carriles[d.carril]; d.y = Math.max(c.y + 4, Math.min(d.y, c.y + c.h - d.h - 4)) }
   })
 
   // ---------- etiquetas externas ----------
   const etqAuto: Record<string, Rect> = {}
-  const etiqueta = (id: string, r: Rect): Rect => { etqAuto[id] = r; const a = ajEtq[id]; return a ? { x: r.x + (a.dx || 0), y: r.y + (a.dy || 0), w: r.w, h: r.h } : r }
+  const etiqueta = (id: string, r: Rect): Rect => { etqAuto[id] = r; const a = ajEtq(id); return a ? { x: r.x + (a.dx || 0), y: r.y + (a.dy || 0), w: r.w, h: r.h } : r }
   orden.forEach(n => {
     if (!n.nombre || n.tarea) return
     // Intermedios: etiqueta arriba (abajo salen los flujos de mensaje); inicio y fin: abajo.
@@ -422,12 +451,14 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
 
   // ---------- anotaciones del diagrama ----------
   const notas: Nota[] = ajNotas.map(nt => {
-    const ancla = nt.ancla && (nodos[nt.ancla] || datos.find(d => d.id === nt.ancla))
-    const w = nt.w || 150, h = nt.h || 46
-    const x = ancla ? ancla.x + (nt.rx || 0) : (nt.x || xContenido + 20)
-    const y = ancla ? ancla.y + (nt.ry || 0) : (nt.y || poolY + 10)
-    mapa[nt.id] = { tipo: 'nota', id: nt.id }
-    return { id: nt.id, texto: nt.texto || '', x, y, w, h, ancla: ancla ? nt.ancla : null, asoc: 'AsocNota_' + limpio(nt.id).replace(/^Nota_/, '') }
+    const ancla = typeof nt.ancla === 'string' && nt.ancla ? (propio<Nodo>(nodos, nt.ancla) || datos.find(d => d.id === nt.ancla)) : undefined
+    const w = Math.abs(acotado(nt.w, TOPE_TAMANO)) || 150, h = Math.abs(acotado(nt.h, TOPE_TAMANO)) || 46
+    const x = ancla ? ancla.x + acotado(nt.rx, TOPE_DESPLAZAMIENTO) : (acotado(nt.x, TOPE_DESPLAZAMIENTO) || xContenido + 20)
+    const y = ancla ? ancla.y + acotado(nt.ry, TOPE_DESPLAZAMIENTO) : (acotado(nt.y, TOPE_DESPLAZAMIENTO) || poolY + 10)
+    // El id va al XML: si no es un id XML válido (no lo pasaría leerDocumento), uno limpio.
+    const id = /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(nt.id) ? nt.id : 'Nota_' + limpio(nt.id)
+    mapa[id] = { tipo: 'nota', id }
+    return { id, texto: nt.texto || '', x, y, w, h, ancla: ancla ? nt.ancla : null, asoc: 'AsocNota_' + limpio(id).replace(/^Nota_/, '') }
   })
 
   // ---------- ancho del pool ----------
@@ -504,7 +535,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   const ladoDe = (r: Rect, p: Punto): Lado => (Math.abs(p.x - (r.x + r.w)) < 1 ? 'E' : Math.abs(p.x - r.x) < 1 ? 'O' : Math.abs(p.y - r.y) < 1 ? 'N' : 'S')
   orden2.forEach(f => {
     const a = rectDe(f.src), b = rectDe(f.tgt)
-    const guardada = ajRutas[f.id]
+    const guardada = ajRutas(f.id)
     if (guardada && guardada.firma === firma(a) + '|' + firma(b) && Array.isArray(guardada.puntos) && guardada.puntos.length >= 2) {
       puntosDe[f.id] = guardada.puntos.map(p => ({ x: p[0], y: p[1] }))
       ruteador.marcarUsada(puntosDe[f.id])
@@ -526,7 +557,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   mensajes.forEach(mf => {
     const nodoId = mf.sale ? mf.desde : mf.hacia
     const n = nodos[nodoId]
-    const guardada = ajRutas[mf.id]
+    const guardada = ajRutas(mf.id)
     if (guardada && guardada.firma === firma(n) + '|' + firma(mf.ext) && Array.isArray(guardada.puntos)) { mf.puntos = guardada.puntos.map(p => ({ x: p[0], y: p[1] })); return }
     const ruteadorMsj = crearRuteador({ obstaculos: obstaculos.concat(externos.filter(e => e !== mf.ext).map(e => ({ x: e.x - 8, y: e.y - 8, w: e.w + 16, h: e.h + 16, id: e.id }))), canales, area: Object.assign({}, areaMsj, { x1: mf.ext.x + 6, x2: mf.ext.x + mf.ext.w - 6, y2: mf.ext.y }), margen: MARGEN })
     const pts = ruteadorMsj.ruta({ rect: n, id: n.id, lados: n.tarea ? ['S', 'E'] : ['S'] }, { linea: mf.ext.y })
@@ -554,7 +585,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     for (const c of cand) { const x = { x: c.x, y: c.y, w, h }; if (libre(x)) { r = x; break } }
     if (!r) r = { x: cand[0].x, y: cand[0].y, w, h }
     f.etqAuto = r; etqAuto[f.id] = r
-    const aj2 = ajEtq[f.id]
+    const aj2 = ajEtq(f.id)
     f.etq = aj2 ? { x: r.x + (aj2.dx || 0), y: r.y + (aj2.dy || 0), w, h } : r
     ocupadas.push(f.etq)
   })
@@ -634,8 +665,9 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   datos.forEach(d => { P('    <bpmn:dataObject id="' + d.obj + '"/>'); P('    <bpmn:dataObjectReference id="' + d.id + '" name="' + esc(d.nombre) + '" dataObjectRef="' + d.obj + '"/>') })
   grupos.forEach(g => P('    <bpmn:group id="' + g.id + '" categoryValueRef="' + g.cv + '"/>'))
   notas.forEach(nt => {
-    P('    <bpmn:textAnnotation id="' + nt.id + '"><bpmn:text>' + esc(nt.texto) + '</bpmn:text></bpmn:textAnnotation>')
-    if (nt.ancla) P('    <bpmn:association id="' + nt.asoc + '" associationDirection="None" sourceRef="' + nt.id + '" targetRef="' + nt.ancla + '"/>')
+    // El id y el ancla de una nota vienen del documento: escapados (el resto de ids los arma Kaze).
+    P('    <bpmn:textAnnotation id="' + esc(nt.id) + '"><bpmn:text>' + esc(nt.texto) + '</bpmn:text></bpmn:textAnnotation>')
+    if (nt.ancla) P('    <bpmn:association id="' + nt.asoc + '" associationDirection="None" sourceRef="' + esc(nt.id) + '" targetRef="' + esc(nt.ancla) + '"/>')
   })
   P('  </bpmn:process>')
 
@@ -653,7 +685,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     P('      <bpmndi:BPMNShape id="' + n.id + '_di" bpmnElement="' + n.id + '"' + (n.tipo === 'exclusiveGateway' ? ' isMarkerVisible="true"' : '') + '>' + B(n) + label + '</bpmndi:BPMNShape>')
   })
   datos.forEach(d => P('      <bpmndi:BPMNShape id="' + d.id + '_di" bpmnElement="' + d.id + '">' + B(d) + lbl(d.etq) + '</bpmndi:BPMNShape>'))
-  notas.forEach(nt => P('      <bpmndi:BPMNShape id="' + nt.id + '_di" bpmnElement="' + nt.id + '">' + B(nt) + '</bpmndi:BPMNShape>'))
+  notas.forEach(nt => P('      <bpmndi:BPMNShape id="' + esc(nt.id) + '_di" bpmnElement="' + esc(nt.id) + '">' + B(nt) + '</bpmndi:BPMNShape>'))
   externos.forEach(e => P('      <bpmndi:BPMNShape id="' + e.id + '_di" bpmnElement="' + e.id + '" isHorizontal="true">' + B(e) + '</bpmndi:BPMNShape>'))
   flujos.forEach(f => P('      <bpmndi:BPMNEdge id="' + f.id + '_di" bpmnElement="' + f.id + '">' + wps(puntosDe[f.id]) + (f.etq ? lbl(f.etq) : '') + '</bpmndi:BPMNEdge>'))
   mensajes.forEach(mf => {

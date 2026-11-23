@@ -284,7 +284,8 @@ function leerDiagrama(L: Lector, v: unknown, ruta: string): Diagrama {
     d.notas = L.lista(o.notas, ruta + '.notas', (x, r) => {
       const n = L.objeto(x, r, ['id', 'texto', 'ancla', 'rx', 'ry', 'x', 'y', 'w', 'h'])
       if (!n) return null
-      if (!esId(n.id)) { L.mal(r + '.id', 'nota sin id válido'); return null }
+      // Va al XML del .bpmn como id: tiene que ser un id XML (bpmn-js los escribe así).
+      if (!esId(n.id) || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(n.id)) { L.mal(r + '.id', 'nota sin id válido'); return null }
       const nota: Obj = { id: n.id }
       L.opcional(n, 'texto', r, esCadena, nota)
       L.opcional(n, 'ancla', r, esReferencia, nota)
