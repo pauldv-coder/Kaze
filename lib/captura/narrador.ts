@@ -132,9 +132,17 @@ const PREGUNTAS: [keyof Actividad, string][] = [['descripcion', 'qué se hace'],
 
 /* La frecuencia que más se repite: se dice una vez al inicio y solo se repite en el paso que cambia. */
 export function frecuenciaComun(m: Version, enFase: ActividadSecuenciada[]): string | null {
-  const cuenta: Record<string, { f: string; n: number }> = {}
-  enFase.forEach(s => { const f = texto(m.actividades[s.clave].frecuencia); if (f) { const k = normalizarTexto(f); cuenta[k] = cuenta[k] || { f, n: 0 }; cuenta[k].n += 1 } })
-  const top = Object.values(cuenta).sort((a, b) => b.n - a.n)[0]
+  // Map y no un objeto: la llave es texto del documento (spec §5.3, «constructor» es una frecuencia posible).
+  const cuenta = new Map<string, { f: string; n: number }>()
+  enFase.forEach(s => {
+    const f = texto(m.actividades[s.clave].frecuencia)
+    if (!f) return
+    const k = normalizarTexto(f)
+    const c = cuenta.get(k) ?? { f, n: 0 }
+    c.n += 1
+    cuenta.set(k, c)
+  })
+  const top = [...cuenta.values()].sort((a, b) => b.n - a.n)[0]
   return top && top.n >= 2 && top.n >= enFase.length / 2 ? top.f : null
 }
 
@@ -265,8 +273,8 @@ function narrarPaso(ctx: Contexto, k: string): PasoNarrado {
   // Apoyo, herramientas, formatos, documentos.
   if (tieneValor(a.apoyo)) oracionRuns([R('Cuenta con el apoyo ' + conPrep('de', lista(listaNominal(a.apoyo, 'rol'))) + '.')])
   const herr = tieneValor(a.herramientas) ? listaNominal(a.herramientas, 'herramienta') : []
-  const vistos: Record<string, boolean> = {}
-  const formatos = (a.formatos || []).filter(f => { const ll = normalizarTexto(f.codigo || f.nombre); if (!ll || vistos[ll]) return false; vistos[ll] = true; return true })
+  const vistos = new Set<string>()   // la llave es texto del documento (spec §5.3)
+  const formatos = (a.formatos || []).filter(f => { const ll = normalizarTexto(f.codigo || f.nombre); if (!ll || vistos.has(ll)) return false; vistos.add(ll); return true })
   const fRuns = formatos.map(f => {
     const n = ctx.anexoDe ? ctx.anexoDe(f) : null
     const nombre = [texto(f.codigo), texto(f.nombre) ? cita(f.nombre) : ''].filter(Boolean).join(' ')

@@ -66,7 +66,7 @@ describe('narrador y fotografía con esas palabras en nombres, responsables, ver
     const parrafos = r.fases.flatMap(f => f.pasos.flatMap(x => x.parrafos.map(plano)))
     expect(parrafos.join(' ')).not.toMatch(SIN_CODIGO)
     const P = p.charAt(0).toUpperCase() + p.slice(1)
-    expect(parrafos.some(l => l.includes('«' + p + '»') && l.includes('«' + P + '»')), 'los dos formatos son uno').toBe(false)
+    if (P !== p) expect(parrafos.some(l => l.includes('«' + p + '»') && l.includes('«' + P + '»')), 'los dos formatos son uno').toBe(false)
     expect(parrafos.some(l => l.includes('«' + p + '»') || l.includes('«' + P + '»')), 'el formato se nombra').toBe(true)
     const publico = JSON.stringify(contenidoPublico(armarFotografia(d, 'asis', 1)))
     expect(publico).not.toMatch(SIN_CODIGO)

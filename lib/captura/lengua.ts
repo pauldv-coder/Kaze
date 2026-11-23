@@ -16,6 +16,11 @@ const bajo = (s: string | null | undefined): string => String(s || '').toLowerCa
 
 /* ---------- verbos ---------- */
 // Formas de tercera persona que no salen de una regla.
+/** Spec §5.3: los diccionarios se leen solo por clave propia. Con un texto del documento como llave,
+ *  `DICC[texto]` devolvía lo de Object.prototype («constructor» es una palabra española real: el relato
+ *  decía «Participan function Object() { [native code] } Constructor de obra»). */
+const de = <T>(dicc: Record<string, T>, k: string): T | undefined => (Object.hasOwn(dicc, k) ? dicc[k] : undefined)
+
 const IRREG: Record<string, string> = {
   ser: 'es', estar: 'está', ir: 'va', dar: 'da', ver: 've', haber: 'hay', saber: 'sabe', caber: 'cabe', poder: 'puede',
   querer: 'quiere', hacer: 'hace', tener: 'tiene', poner: 'pone', decir: 'dice', venir: 'viene', traer: 'trae', caer: 'cae',
@@ -105,9 +110,11 @@ export function tercera(infinitivo: string | null | undefined, plural?: boolean)
 }
 function terceraSing(infinitivo: string | null | undefined): string | null {
   const v = bajo(infinitivo).trim()
-  if (IRREG[v]) return IRREG[v]
+  const irregular = de(IRREG, v)
+  if (irregular) return irregular
   if (!/^[a-záéíóúüñ]+(ar|er|ir|ír)$/.test(v) || v.length < 3) return null
-  if (TILDE_RAIZ[v]) return TILDE_RAIZ[v]
+  const conTilde = de(TILDE_RAIZ, v)
+  if (conTilde) return conTilde
   for (const f of PREFIJOS_TODOS) {
     if (v === f.base) return f.forma
     if (v.endsWith(f.base)) {
@@ -222,7 +229,8 @@ export function generoNumero(palabra: string | null | undefined, modo?: Modo): G
     else if (/(anes|enes|ines|ones|unes)$/.test(w)) w = quitarTildes(w.slice(0, -2))
     else w = w.slice(0, -1)
   }
-  if (SIGLAS_COMUNES[w]) return { g: SIGLAS_COMUNES[w], n, a: false }
+  const gSigla = de(SIGLAS_COMUNES, w)
+  if (gSigla) return { g: gSigla, n, a: false }
   let g: 'm' | 'f' = 'm'
   if (en(MASC_A, MASC_A_ST, w) || en(MASC_CONSONANTE, MASC_C_ST, w)) g = 'm'
   else if (en(FEM_O, FEM_O_ST, w) || en(FEM_E, FEM_E_ST, w) || en(FEM_CONSONANTE, FEM_C_ST, w)) g = 'f'
@@ -320,9 +328,11 @@ export function conArticulo(texto: string | null | undefined, modo?: Modo): stri
   const b0 = bajo(w0)
   if (/^[«"“(¿¡]/.test(t)) return t
   if (DET.has(b0) || PREP.has(b0) || NUMERALES.test(b0)) return minus1(t, modo)
-  if (ACRONIMO_ROL[b0] != null) return (ACRONIMO_ROL[b0] ? ACRONIMO_ROL[b0] + ' ' : '') + t
-  const sigla = SIGLAS_COMUNES[b0.replace(/s$/, '')] && esAcronimo(w0.replace(/s$/, ''))
-  if (sigla) { const g = SIGLAS_COMUNES[b0.replace(/s$/, '')]; const pl = /[a-z]s$/.test(w0); return (pl ? (g === 'f' ? 'las ' : 'los ') : (g === 'f' ? 'la ' : 'el ')) + t }
+  const acronimo = de(ACRONIMO_ROL, b0)
+  if (acronimo != null) return (acronimo ? acronimo + ' ' : '') + t
+  const gSigla = de(SIGLAS_COMUNES, b0.replace(/s$/, ''))
+  const sigla = gSigla && esAcronimo(w0.replace(/s$/, ''))
+  if (sigla) { const g = gSigla; const pl = /[a-z]s$/.test(w0); return (pl ? (g === 'f' ? 'las ' : 'los ') : (g === 'f' ? 'la ' : 'el ')) + t }
   if (esNombrePropio(t, modo)) return t
   const { g, n, a } = generoNumero(w0, modo)
   const art = n === 'p' ? (g === 'f' ? 'las' : 'los') : (g === 'f' && !a ? 'la' : 'el')
@@ -436,7 +446,7 @@ export function accionDe(nombre: string | null | undefined, plural?: boolean): A
   if (resto) {
     const base = verbos[verbos.length - 1].inf
     const w0 = bajo(resto.split(' ')[0])
-    const sinArt = (SIN_ARTICULO[base] || []).indexOf(w0) >= 0
+    const sinArt = (de(SIN_ARTICULO, base) || []).indexOf(w0) >= 0
     resto = sinArt ? minus1(resto) : conArticulo(resto, 'comun')
     resto = coordinadas(resto, plural)
   }
