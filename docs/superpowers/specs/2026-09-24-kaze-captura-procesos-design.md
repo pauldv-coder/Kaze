@@ -553,11 +553,19 @@ copia, cambia, apila para deshacer y programa el guardado.
     basta, uno enorme bloquea el servidor entero al calcular las rutas. Fuera de rango es descarte.
   - **Los mapas de búsqueda se leen solo por clave propia** (`Object.hasOwn` o `Map`), nunca `MAPA[texto]`.
     Vale también para los diccionarios de la gramática (`lengua.ts`): «constructor» es una palabra española real.
-  - **Las cantidades también están acotadas** (actividades, eventos y formatos por actividad, decisiones, salidas,
-    fases, contactos…): el cálculo del diagrama crece más que linealmente, y 2000 actividades de 147 KB bloqueaban
-    el servidor 14 s por apertura. Los topes se eligen **midiendo**: un documento con todo al tope abre en menos de
-    1 s en el servidor, y quedan holgados frente al mayor ejemplo real (`grande.json`: 35 actividades). Fuera de
-    tope es `estructura` al guardar y se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»).
+  - **El tiempo del diagrama está acotado por el algoritmo, no por los topes de cantidad.** Medido en la 4.6c: el
+    enrutado (`crearRuteador` y su A*) crece más que linealmente; procesos reales de 150–200 pasos tardaban 1–4 s, y
+    100 actividades con eventos y decisiones, 41–74 s. Un tope por cantidad no lo acota, y uno lo bastante bajo
+    dejaría fuera procesos reales. Por eso:
+    - el enrutado tiene un **presupuesto de trabajo determinista** por generación (tope de nodos expandidos); agotado,
+      las rutas que faltan salen ortogonales simples (sin esquivar) y `revisarDiagrama` lo marca. El ruteador se
+      construye **una vez** por generación (no por cada flujo de mensaje). En los casos normales el resultado no cambia;
+    - **el editor no calcula el diagrama en el render del servidor**: solo en el cliente y diferido, para no bloquear
+      el event loop del servidor ni congelar la escritura;
+    - las cantidades llevan **topes holgados contra el abuso** (del orden de 1000 actividades, 50 eventos y formatos por
+      actividad, 20 salidas por decisión), lejos de cualquier proceso real. Fuera de tope es `estructura` al guardar y
+      se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»);
+    - objetivo medido: cualquier documento dentro de los topes genera el diagrama en **menos de 1 s**.
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
