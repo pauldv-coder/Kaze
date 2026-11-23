@@ -528,7 +528,7 @@ describe('origenClave: null o una clave de actividad', () => {
 
 /** Documentos hostiles: los de la revisión y los del recorrido de abajo. Abrir cada uno (todo lo que hace
  *  el editor y el envío) tiene que tardar poco: C2 era un DoS (bloqueaba el event loop del servidor). */
-const TOPE_MS = 1500
+const TOPE_MS = 500
 const conAsis = (asis: Record<string, unknown>): unknown => ({ ...semilla(), versiones: { asis: { ...semilla().versiones.asis, ...asis }, tobe: null } })
 
 describe('documentos hostiles: se abren rápido y sin lanzar', () => {

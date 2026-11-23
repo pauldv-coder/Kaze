@@ -12,7 +12,7 @@ import { semillaPrototipo } from './_fixtures'
    aquí, para que aunque entre algo raro no lance ni bloquee el servidor. */
 
 const semilla = (): ProcesoDoc => documentoDesdePrototipo(semillaPrototipo(), {})
-const TOPE_MS = 1500
+const TOPE_MS = 500
 /** Genera y mide; devuelve el XML. */
 function generarMedido(d: ProcesoDoc, m: Version, ajustes?: AjustesDiagrama, nombre = ''): string {
   const t0 = performance.now()
