@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
-import { generarBPMN } from '@/lib/captura/bpmn/generar'
+import { generarBPMN, PRESUPUESTO_RUTAS } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { procesoHostil, procesoRealista } from './_procesos-grandes'
 
@@ -45,4 +45,25 @@ describe('el enrutado tiene un presupuesto de trabajo determinista por generaciÃ
     // Determinista: nada depende del reloj.
     expect(huella(generarBPMN(hostil(), hostil().versiones.asis).xml)).toBe(huella(g.xml))
   }, 120_000)
+})
+
+describe('presupuesto agotado (forzado con presupuestoRutas)', () => {
+  it('lo que falta sale ortogonal simple, se marca en avisos y revisiÃ³n, y es determinista', () => {
+    const d = procesoRealista(100)
+    const g = generarBPMN(d, d.versiones.asis, { presupuestoRutas: 300_000 })
+    if (!g.xml) throw new Error('sin diagrama')
+    expect(g.sinEsquivar.length).toBeGreaterThan(0)
+    expect(g.trabajoRutas).toBeGreaterThanOrEqual(300_000)
+    const r = revisarDiagrama(d, d.versiones.asis, g)
+    const aviso = r.avisos.find(a => /sin esquivar/.test(a.texto))
+    expect(aviso?.ids).toEqual(g.sinEsquivar)
+    expect(aviso?.ir).toEqual({ tab: 'diagrama' })
+    const otra = generarBPMN(procesoRealista(100), procesoRealista(100).versiones.asis, { presupuestoRutas: 300_000 })
+    expect(huella(otra.xml)).toBe(huella(g.xml))
+    // Con el presupuesto de siempre, ese mismo proceso no agota nada.
+    const normal = generarBPMN(d, d.versiones.asis)
+    if (!normal.xml) throw new Error('sin diagrama')
+    expect(normal.sinEsquivar).toEqual([])
+    expect(normal.trabajoRutas).toBeLessThan(PRESUPUESTO_RUTAS)
+  })
 })

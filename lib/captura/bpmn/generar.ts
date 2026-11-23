@@ -50,6 +50,8 @@ export interface OpcionesBPMN {
   fases?: boolean; entregables?: boolean; numeros?: boolean
   /** Ajustes a usar en lugar de `m.diagrama` (`null` = ninguno). */
   ajustes?: AjustesDiagrama | null
+  /** Presupuesto del enrutado; por defecto PRESUPUESTO_RUTAS (las pruebas lo bajan para agotarlo). */
+  presupuestoRutas?: number
 }
 
 export interface AvisoBPMN { texto: string }
@@ -90,6 +92,11 @@ export interface ResultadoSinDiagrama {
 export interface ResultadoBPMNCompleto {
   xml: string; avisos: AvisoBPMN[]; marcas: Marcas; mapa: Record<string, EntradaMapa>; geo: GeoBPMN
   siguientes: Record<string, Siguiente>; cadena: Record<string, CadenaActividad>; info: string[]; resumen: ResumenBPMN
+  /** Conectores trazados ortogonales simples, sin esquivar formas, porque se agotó el presupuesto del
+   *  enrutado (spec §5.3). `revisarDiagrama` los avisa. */
+  sinEsquivar: string[]
+  /** Trabajo que gastó el enrutado, en las unidades de PRESUPUESTO_RUTAS. */
+  trabajoRutas: number
 }
 export type ResultadoBPMN = ResultadoSinDiagrama | ResultadoBPMNCompleto
 
@@ -141,6 +148,10 @@ const tipoTarea = (a: ActividadBPMN): string => propio<string>(ESPECIALES, a.tar
  *  si llegan ajustes que no pasaron por él. Un número fuera de rango se lleva al tope; uno que no es un
  *  número finito, a 0. Sin esto, uno enorme bloqueaba el servidor al calcular las rutas (C2). */
 const TOPE_DESPLAZAMIENTO = 1e5, TOPE_TAMANO = 1e4
+/** Presupuesto de trabajo del enrutado por generación (spec §5.3), en las unidades de `crearRuteador`
+ *  (nodos expandidos más obstáculos y tramos recorridos al armar cada rejilla). Elegido midiendo: ver
+ *  tests/captura/bpmn-grandes.test.ts. */
+export const PRESUPUESTO_RUTAS = 3_000_000
 const acotado = (v: unknown, tope: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-tope, Math.min(tope, v)) : 0)
 const esPuntoGuardado = (p: unknown): p is [number, number] =>
   Array.isArray(p) && p.length >= 2 && [p[0], p[1]].every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= TOPE_DESPLAZAMIENTO)
@@ -517,7 +528,13 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   colX.forEach((c, i) => { if (i) canales.xs.push(c.x - G.gap / 2) })
   carriles.forEach(c => { canales.ys.push(c.y + 14, c.y + c.h - 12) })
   const area = { x1: xContenido + 4, y1: poolY + 4, x2: G.x0 + poolW - 4, y2: poolY + poolH - 4 }
-  const ruteador = crearRuteador({ obstaculos, canales, area, margen: MARGEN })
+  // Un solo ruteador por generación (antes, uno más por cada flujo de mensaje, que rehacía el índice
+  // entero): los pools externos van en él, y cada ruta dice cuáles la estorban. Con presupuesto de
+  // trabajo (spec §5.3): agotado, lo que falta sale ortogonal simple y queda marcado (`sinEsquivar`).
+  const obstaculosExternos = externos.map(e => ({ x: e.x - 8, y: e.y - 8, w: e.w + 16, h: e.h + 16, id: e.id }))
+  const idsExternos: ReadonlySet<string> = new Set(externos.map(e => e.id))
+  const ruteador = crearRuteador({ obstaculos: obstaculos.concat(obstaculosExternos), canales, area, margen: MARGEN, presupuesto: op.presupuestoRutas ?? PRESUPUESTO_RUTAS })
+  const sinEsquivar: string[] = []
   const rectDe = (id: string): Nodo => nodos[id]
   const orientacion = (f: Flujo): { d: Lado[]; h: Lado[] } => {
     const a = nodos[f.src], b = nodos[f.tgt]
@@ -546,11 +563,11 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     if (esCompuerta(a.tipo) && ladosUsados[a.id]) { const libres = o.d.filter(l => ladosUsados[a.id].indexOf(l) < 0); if (libres.length) lados = libres }
     // Dos flujos que llegan a la misma forma entran por lados distintos cuando se puede.
     if (llegadasUsadas[b.id]) { const libres = o.h.filter(l => llegadasUsadas[b.id].indexOf(l) < 0); if (libres.length) llegadas = libres }
-    const pts = ruteador.ruta({ rect: a, id: a.id, lados }, { rect: b, id: b.id, lados: llegadas })
+    const pts = ruteador.ruta({ rect: a, id: a.id, lados }, { rect: b, id: b.id, lados: llegadas }, { excluir: idsExternos })
     if (pts && esCompuerta(a.tipo)) (ladosUsados[a.id] = ladosUsados[a.id] || []).push(ladoDe(a, pts[0]))
     if (pts) (llegadasUsadas[b.id] = llegadasUsadas[b.id] || []).push(ladoDe(b, pts[pts.length - 1]))
     if (pts) puntosDe[f.id] = pts
-    else { sinRuta.push(f.id); puntosDe[f.id] = simplificar([{ x: a.x + a.w, y: a.y + a.h / 2 }, { x: a.x + a.w + 10, y: a.y + a.h / 2 }, { x: a.x + a.w + 10, y: b.y + b.h / 2 }, { x: b.x, y: b.y + b.h / 2 }]) }
+    else { (ruteador.agotado() ? sinEsquivar : sinRuta).push(f.id); puntosDe[f.id] = simplificar([{ x: a.x + a.w, y: a.y + a.h / 2 }, { x: a.x + a.w + 10, y: a.y + a.h / 2 }, { x: a.x + a.w + 10, y: b.y + b.h / 2 }, { x: b.x, y: b.y + b.h / 2 }]) }
   })
   // Flujos de mensaje: bajan hasta el pool externo sin cruzar formas.
   const areaMsj = { x1: G.x0, y1: area.y1, x2: G.x0 + poolW, y2: externos.length ? Math.max(...externos.map(e => e.y)) : area.y2 }
@@ -559,11 +576,13 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     const n = nodos[nodoId]
     const guardada = ajRutas(mf.id)
     if (guardada && guardada.firma === firma(n) + '|' + firma(mf.ext) && Array.isArray(guardada.puntos)) { mf.puntos = guardada.puntos.map(p => ({ x: p[0], y: p[1] })); return }
-    const ruteadorMsj = crearRuteador({ obstaculos: obstaculos.concat(externos.filter(e => e !== mf.ext).map(e => ({ x: e.x - 8, y: e.y - 8, w: e.w + 16, h: e.h + 16, id: e.id }))), canales, area: Object.assign({}, areaMsj, { x1: mf.ext.x + 6, x2: mf.ext.x + mf.ext.w - 6, y2: mf.ext.y }), margen: MARGEN })
-    const pts = ruteadorMsj.ruta({ rect: n, id: n.id, lados: n.tarea ? ['S', 'E'] : ['S'] }, { linea: mf.ext.y })
+    const pts = ruteador.ruta({ rect: n, id: n.id, lados: n.tarea ? ['S', 'E'] : ['S'] }, { linea: mf.ext.y },
+      { excluir: new Set([mf.ext.id]), area: Object.assign({}, areaMsj, { x1: mf.ext.x + 6, x2: mf.ext.x + mf.ext.w - 6, y2: mf.ext.y }), aparte: true })
+    if (!pts && ruteador.agotado()) sinEsquivar.push(mf.id)
     mf.puntos = pts || [{ x: n.x + n.w / 2, y: n.y + n.h }, { x: n.x + n.w / 2, y: mf.ext.y }]
     if (!mf.sale) mf.puntos = mf.puntos.slice().reverse()
   })
+  if (sinEsquivar.length) avisos.push({ texto: sinEsquivar.length + (sinEsquivar.length === 1 ? ' conector se trazó' : ' conectores se trazaron') + ' sin esquivar formas: el diagrama es demasiado grande para calcular todas las rutas. Revísalas en el lienzo.' })
   if (sinRuta.length) avisos.push({ texto: sinRuta.length + (sinRuta.length === 1 ? ' conector no encontró un camino limpio' : ' conectores no encontraron un camino limpio') + ': mueve alguna forma para darle espacio.' })
 
   // Etiquetas de las salidas de una decisión: junto al primer tramo, sin pisar formas.
@@ -729,7 +748,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     porDefecto: orden.reduce<Record<string, string>>((o, n) => { if (n.porDefecto) o[n.id] = n.porDefecto; return o }, {}) }
 
   return {
-    xml: doc.join('\n'), avisos, marcas, mapa, geo, siguientes, cadena, info: Object.keys(info),
+    xml: doc.join('\n'), avisos, marcas, mapa, geo, siguientes, cadena, info: Object.keys(info), sinEsquivar, trabajoRutas: ruteador.trabajo(),
     resumen: { tareas: N, compuertas: Object.keys(decDe).length + joins.length, carriles: carriles.length, fases: grupos.length, externos: externos.length, eventos: orden.filter(n => n.evento).length },
   }
 }

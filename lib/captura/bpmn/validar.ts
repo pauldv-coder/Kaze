@@ -147,5 +147,9 @@ export function revisarDiagrama(proc: ProcesoValidar, m: Version, gen?: Resultad
       err('El conector de ' + nombreDe(f.src) + ' a ' + nombreDe(f.tgt) + ' pasa por encima de ' + pisa.map(nombreDe).join(' y ') + ': mueve una forma o restablece esa ruta.', ir, [f.id])
     })
   }
-  return { errores, avisos, resumen: errores.length ? plural(errores.length, 'error', 'errores') : 'sin errores' }
+  // Presupuesto del enrutado agotado (spec §5.3): esos conectores salieron rectos, sin esquivar formas.
+  if (gen && esDiagramaCompleto(gen) && gen.sinEsquivar.length) {
+    av(plural(gen.sinEsquivar.length, 'conector se trazó', 'conectores se trazaron') + ' sin esquivar formas: el diagrama es demasiado grande para calcular todas sus rutas. Revísalos en el lienzo.', { tab: 'diagrama' }, gen.sinEsquivar)
+  }
+    return { errores, avisos, resumen: errores.length ? plural(errores.length, 'error', 'errores') : 'sin errores' }
 }
