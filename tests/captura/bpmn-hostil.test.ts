@@ -38,6 +38,8 @@ describe('generarBPMN: los mapas se leen solo por clave propia', () => {
       const xml = generarMedido(d, d.versiones.asis, undefined, k)
       expect(xml).toContain('<bpmn:userTask id="Act_a_cuadre"')
       expect(xml).toContain('<bpmn:exclusiveGateway')
+      // Un tipo de decisión desconocido se dibuja como exclusiva: sin compuerta de unión.
+      expect(xml).not.toContain('Union_')
     }
   })
   it('una nota anclada a un nombre de Object.prototype queda suelta (sin NaN en el XML)', () => {
@@ -71,11 +73,30 @@ describe('C2 · números enormes en los ajustes no bloquean ni matan el proceso'
       notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i, w: 1e4, h: 1e4, x: (i % 10) * 1e4, y: Math.floor(i / 10) * 1e4 })),
     }],
   ]
+  /** Cada número de geometría del XML (Bounds y waypoints) es finito y está dentro del lienzo acotado. */
+  const coordenadas = (xml: string) => [...xml.matchAll(/ (?:x|y|width|height)="([^"]*)"/g)].map(m => Number(m[1]))
   it.each(casos)('%s', (nombre, ajustes) => {
     const d = semilla()
     const xml = generarMedido(d, d.versiones.asis, ajustes, nombre)
     expect(xml).not.toContain('NaN')
     expect(xml).not.toContain('Infinity')
+    const fuera = coordenadas(xml).filter(v => !Number.isFinite(v) || Math.abs(v) > 2e6)
+    expect(fuera, nombre).toEqual([])
+  })
+  it('una ruta guardada con su firma vigente pero puntos enormes no se usa', () => {
+    const d = semilla()
+    const g0 = generarBPMN(d, d.versiones.asis, {})
+    if (!g0.geo) throw new Error('sin diagrama')
+    const geo = g0.geo
+    const fr = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map(Math.round).join(',')
+    const [id, c] = Object.entries(geo.conectores).find(([, k]) => !k.mensaje && geo.final[k.src] && geo.final[k.tgt])!
+    const firma = fr(geo.final[c.src]) + '|' + fr(geo.final[c.tgt])
+    // Con puntos válidos, la ruta guardada sí se usa (la firma está bien calculada)...
+    const usada = generarMedido(d, d.versiones.asis, { rutas: { [id]: { firma, puntos: [[11, 22], [33, 22]] } } }, 'ruta válida')
+    expect(usada).toContain('<di:waypoint x="11" y="22"/><di:waypoint x="33" y="22"/>')
+    // ...y con puntos enormes, no.
+    const xml = generarMedido(d, d.versiones.asis, { rutas: { [id]: { firma, puntos: [[1e300, 0], [0, 1e300]] } } }, 'ruta enorme')
+    expect(coordenadas(xml).filter(v => !Number.isFinite(v) || Math.abs(v) > 2e6)).toEqual([])
   })
 })
 
