@@ -2929,6 +2929,11 @@ export default async function ProcesoPage({ params, searchParams }: {
 >   latencia normal es un ida y vuelta; decidir si no se deja editar hasta conciliar, o documentarlo.
 > - Sin cobertura automática todavía: la conciliación al montar, el foco inicial del `Modal`, el `aria-hidden` de
 >   «· hace N» y el texto para lector del «!» de las pestañas. Que los e2e de esta tarea los fijen.
+> - **Topes del documento en la interfaz (de la 4.6c, para 4.7–4.11):** el lector acota cada texto a 50 000
+>   caracteres y las cantidades (actividades, eventos, decisiones…; ver `TOPES` en `lib/captura/documento.ts`). Sin
+>   `maxLength` ni topes en la interfaz, pegar una transcripción larga da `estructura` («el documento no es válido», sin
+>   decir qué campo) y **todos** los cambios siguientes se rechazan hasta recortarlo. Cada campo y cada «agregar» de
+>   estas tareas respeta los topes (`maxLength`, deshabilitar al llegar) y el aviso dice qué campo pasa del tope.
 
 **Files:** Create `.../_components/tab-resumen.tsx` · Test `e2e/resumen.spec.ts`
 
