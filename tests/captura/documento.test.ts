@@ -582,3 +582,23 @@ describe('documentos hostiles: se abren rápido y sin lanzar', () => {
     expect(lento, 'el más lento: ' + Math.round(lento) + ' ms').toBeLessThan(TOPE_MS)
   }, 300_000)
 })
+
+describe('ronda 3 de la revisión adversarial', () => {
+  it('N-I2 · un texto demasiado largo o un número fuera de rango se rotula «fuera de tope», no «otro tipo»', () => {
+    const d = semilla(); d.objetivo = 'x'.repeat(50_001)
+    const r = leerDocumento(d).descartes
+    expect(r.join(' | ')).toMatch(/objetivo: fuera de tope/)
+    expect(r.join(' | ')).not.toMatch(/otro tipo/)
+    const e = semilla() as unknown as { versiones: { asis: { diagrama: unknown } } }
+    e.versiones.asis.diagrama = { formas: { A: { dx: 1e300 } } }
+    expect(leerDocumento(e).descartes.join(' | ')).toMatch(/dx: fuera de tope/)
+    const f = semilla(); (f as unknown as Record<string, unknown>).objetivo = 5
+    expect(leerDocumento(f).descartes.join(' | ')).toMatch(/objetivo: otro tipo/)
+  })
+  it('una fase con id «__sin» (el de la columna «Sin fase») es un descarte', () => {
+    const d = semilla(); d.versiones.asis.fases[0].id = '__sin'
+    const r = leerDocumento(d)
+    expect(r.descartes).not.toEqual([])
+    expect(r.documento.versiones.asis.fases[0].id).not.toBe('__sin')
+  })
+})

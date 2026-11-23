@@ -112,3 +112,12 @@ describe('crearRuteador: el índice de celdas tiene tope', () => {
     expect(typeof r.dentro(100, 100)).toBe('boolean')
   })
 })
+
+describe('crearRuteador: un obstáculo con NaN no desactiva el tope de celdas', () => {
+  it('NaN primero y después obstáculos que llenan el rango entero de la llave', () => {
+    const t0 = performance.now()
+    const enormes = Array.from({ length: 20 }, (_, i) => ({ x: -2e5, y: -2e5, w: 4e5, h: 4e5, id: 'g' + i }))
+    crearRuteador({ obstaculos: [{ x: NaN, y: NaN, w: 10, h: 10, id: 'nan' }, ...enormes], canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 } })
+    expect(performance.now() - t0).toBeLessThan(TOPE_MS)
+  })
+})
