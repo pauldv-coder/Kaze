@@ -6,6 +6,7 @@ import { seleccionInicial } from '@/lib/captura/aprobacion'
 import * as M from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { armarFotografia } from '@/lib/captura/fotografia'
+import { TOPES } from '@/lib/captura/documento'
 import { hashCodigo } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { Contacto, ProcesoDoc } from '@/lib/captura/tipos'
@@ -281,7 +282,21 @@ describe('enviarARevision: límites de aprobacion_enviar con código propio (en 
     const conFotografia = async (mas: number) => {
       const p = await crearProcesoPrueba()
       const doc = (await obtenerProceso(db, p.id))!.documento
-      doc.objetivo += 'x'.repeat(A.MAX_FOTOGRAFIA_JSON + mas - bytesJson(armarFotografia(doc, 'asis', 1)))
+      // Repartido en textos de las actividades: un solo campo ya no pasa de 50 000 caracteres (TOPES de
+      // lib/captura/documento.ts, Task 4.6c), y al releerlo se descartaría.
+      const meta = A.MAX_FOTOGRAFIA_JSON + mas
+      const campos = ['descripcion', 'reglas', 'problemas', 'criterio', 'entradas', 'herramientas', 'documentos', 'frecuencia', 'apoyo', 'receptor', 'fuente', 'relato'] as const
+      const acts = Object.values(doc.versiones.asis.actividades)
+      // Primero los textos vacíos (null), con holgura; después se completa al byte añadiendo a los que ya son texto.
+      for (const a of acts) for (const c of campos) {
+        const falta = meta - bytesJson(armarFotografia(doc, 'asis', 1))
+        if (a[c] === null && falta > 1000) a[c] = 'x'.repeat(Math.min(falta - 1000, TOPES.texto))
+      }
+      for (const a of acts) for (const c of campos) {
+        const v = a[c], falta = meta - bytesJson(armarFotografia(doc, 'asis', 1))
+        if (falta > 0 && typeof v === 'string' && v !== 'desconocido' && v !== 'na') a[c] = v + 'x'.repeat(Math.min(falta, TOPES.texto - v.length))
+      }
+      expect(bytesJson(armarFotografia(doc, 'asis', 1))).toBe(meta)
       await guardarComoServidor(p.id, doc)
       expect(bytesJson(armarFotografia((await obtenerProceso(db, p.id))!.documento, 'asis', 1))).toBe(A.MAX_FOTOGRAFIA_JSON + mas)
       return p
