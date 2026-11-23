@@ -22,7 +22,7 @@
      expresan con `!`. */
 
 import { secuencia, tieneValor, mostrarTexto, nombreEvento, duracionISO, fraseEvento, fraseCiclo, normalizarTexto } from '../modelo'
-import { crearRuteador, simplificar } from './rutas'
+import { crearRuteador, indiceRects, simplificar } from './rutas'
 import type { Lado, Obstaculo, Punto, Rect } from './rutas'
 import type { ActividadSecuenciada } from '../secuencia'
 import type { Actividad, Decision, Evento, ProcesoDoc, Texto, Version } from '../tipos'
@@ -590,7 +590,11 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   orden.forEach(n => { ocupadas.push(n); if (n.etq) ocupadas.push(n.etq) })
   datos.forEach(d => { ocupadas.push(d); ocupadas.push(d.etq) })
   notas.forEach(nt => ocupadas.push(nt))
-  const libre = (r: Rect): boolean => !ocupadas.some(o => r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y)
+  // Índice por celdas de lo ocupado (antes, cada etiqueta recorría todo: cuadrático en procesos grandes).
+  // Mismo resultado que `ocupadas.some(...)`: dos rectángulos que se solapan comparten alguna celda.
+  const ocupado = indiceRects()
+  ocupadas.forEach(ocupado.meter)
+  const libre = (r: Rect): boolean => !ocupado.alguno(r, o => r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y)
   flujos.forEach(f => {
     if (!f.nombre) return
     const pts = puntosDe[f.id]
@@ -606,7 +610,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     f.etqAuto = r; etqAuto[f.id] = r
     const aj2 = ajEtq(f.id)
     f.etq = aj2 ? { x: r.x + (aj2.dx || 0), y: r.y + (aj2.dy || 0), w, h } : r
-    ocupadas.push(f.etq)
+    ocupado.meter(f.etq)
   })
 
   // ---------- XML ----------
@@ -631,14 +635,22 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   P('  <bpmn:process id="Proceso" name="' + esc(proc.nombre) + '" isExecutable="false">')
   if (tieneValor(proc.objetivo)) P('    <bpmn:documentation>' + esc(proc.objetivo) + '</bpmn:documentation>')
   P('    <bpmn:laneSet id="Carriles">')
+  // Agrupados una vez, en el mismo orden (antes, un filter por carril y dos por nodo: cuadrático).
+  const porCarril = new Map<number, Nodo[]>()
+  orden.forEach(n => { const l = porCarril.get(n.carril); if (l) l.push(n); else porCarril.set(n.carril, [n]) })
   carriles.forEach((c, i) => {
     P('      <bpmn:lane id="' + c.id + '" name="' + esc(c.nombre) + '">')
-    orden.filter(n => n.carril === i).forEach(n => P('        <bpmn:flowNodeRef>' + n.id + '</bpmn:flowNodeRef>'))
+    ;(porCarril.get(i) ?? []).forEach(n => P('        <bpmn:flowNodeRef>' + n.id + '</bpmn:flowNodeRef>'))
     P('      </bpmn:lane>')
   })
   P('    </bpmn:laneSet>')
-  const salidasDe = (id: string): string[] => flujos.filter(f => f.src === id).map(f => f.id)
-  const entradasDe = (id: string): string[] => flujos.filter(f => f.tgt === id).map(f => f.id)
+  const salenDe = new Map<string, string[]>(), entranA = new Map<string, string[]>()
+  flujos.forEach(f => {
+    const s1 = salenDe.get(f.src); if (s1) s1.push(f.id); else salenDe.set(f.src, [f.id])
+    const e1 = entranA.get(f.tgt); if (e1) e1.push(f.id); else entranA.set(f.tgt, [f.id])
+  })
+  const salidasDe = (id: string): string[] => salenDe.get(id) ?? []
+  const entradasDe = (id: string): string[] => entranA.get(id) ?? []
   const refs = (id: string): string[] => entradasDe(id).map(f => '      <bpmn:incoming>' + f + '</bpmn:incoming>').concat(salidasDe(id).map(f => '      <bpmn:outgoing>' + f + '</bpmn:outgoing>'))
   const rotuloDestino = (k: string): string => k === '__fin' ? 'terminar el proceso' : info[k] ? info[k].codigo + ' ' + act(k).nombre : 'una actividad eliminada'
   orden.forEach(n => {

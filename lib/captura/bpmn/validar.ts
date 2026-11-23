@@ -14,7 +14,7 @@
      original daba por hechas (una actividad de `enFase` siempre tiene `codigo`) se expresan
      con `!`. */
 import { secuencia, tieneValor, TIPOS_EVENTO } from '../modelo'
-import { cruces } from './rutas'
+import { indiceCruces } from './rutas'
 import type { ConectorGeo, EntradaMapa, ResultadoBPMN, ResultadoBPMNCompleto } from './generar'
 import type { ProcesoDoc, Version } from '../tipos'
 
@@ -125,6 +125,8 @@ export function revisarDiagrama(proc: ProcesoValidar, m: Version, gen?: Resultad
     if (atrapadas.length) err('Desde ' + atrapadas.map(s => s.codigo).join(', ') + ' el proceso nunca llega a un fin: revisa las salidas de las decisiones.', irA(atrapadas[0].clave), atrapadas.map(s => idTarea(s.clave)))
     // Diagrama limpio: ningún conector pasa por encima de una forma.
     const formas = Object.keys(gen.geo.final).map(id => Object.assign({ id }, gen.geo.final[id]))
+    // Indexadas una vez (antes, cada tramo de cada conector recorría todas las formas); mismo resultado.
+    const crucesDe = indiceCruces(formas)
     const adj = gen.geo.adjuntos || {}
     const nombreDe = (id: string): string => {
       const r: EntradaMapa | undefined = (gen.mapa || {})[id]
@@ -140,7 +142,7 @@ export function revisarDiagrama(proc: ProcesoValidar, m: Version, gen?: Resultad
       const ign = [f.src, f.tgt]
       if (adj[f.src]) ign.push(adj[f.src])
       if (adj[f.tgt]) ign.push(adj[f.tgt])
-      const pisa = Array.from(new Set(cruces(f.puntos || [], formas, ign)))
+      const pisa = Array.from(new Set(crucesDe(f.puntos || [], ign)))
       if (!pisa.length) return
       const r = (gen.mapa || {})[f.id]
       const ir: Ir = r && r.tipo === 'salida' ? (() => { const d = m.decisiones.find(x => x.clave === r.decision); return d && d.origen ? irA(d.origen) : { tab: 'diagrama' } })() : { tab: 'diagrama' }

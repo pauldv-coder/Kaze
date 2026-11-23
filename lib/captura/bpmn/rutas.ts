@@ -330,3 +330,76 @@ export function cruces(puntos: Punto[], formas: (Rect & { id: string })[], ignor
   }
   return out
 }
+
+/** Índice por celdas de rectángulos para preguntar «¿alguno cumple?» sin recorrerlos todos. Da lo mismo
+ *  que recorrerlos todos (`some`) para cualquier predicado que solo pueda cumplirse si el rectángulo se
+ *  solapa con el de la consulta: dos rectángulos que se solapan comparten alguna celda. Uno que no es
+ *  finito o que cubre demasiadas celdas va a una lista aparte que siempre se recorre. */
+export function indiceRects(cel = 240) {
+  const celdas = new Map<number, Rect[]>()
+  const aparte: Rect[] = []
+  const llave = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768)
+  const rango = (r: Rect): [number, number, number, number] | null => {
+    if (![r.x, r.y, r.w, r.h].every(Number.isFinite)) return null
+    // Con min/max: un ancho o alto negativo también se indexa donde está.
+    const x1 = Math.floor(Math.min(r.x, r.x + r.w) / cel), x2 = Math.floor(Math.max(r.x, r.x + r.w) / cel)
+    const y1 = Math.floor(Math.min(r.y, r.y + r.h) / cel), y2 = Math.floor(Math.max(r.y, r.y + r.h) / cel)
+    if (x1 < -32000 || y1 < -32000 || x2 > 32000 || y2 > 32000 || (x2 - x1 + 1) * (y2 - y1 + 1) > 256) return null
+    return [x1, x2, y1, y2]
+  }
+  return {
+    meter(r: Rect): void {
+      const g = rango(r)
+      if (!g) { aparte.push(r); return }
+      for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const k = llave(cx, cy); const l = celdas.get(k); if (l) l.push(r); else celdas.set(k, [r]) }
+    },
+    alguno(r: Rect, cumple: (o: Rect) => boolean): boolean {
+      if (aparte.some(cumple)) return true
+      const g = rango(r)
+      if (!g) return [...celdas.values()].some(l => l.some(cumple))
+      for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const l = celdas.get(llave(cx, cy)); if (l && l.some(cumple)) return true }
+      return false
+    },
+  }
+}
+
+/** `cruces` para muchos conectores contra las mismas formas: indexa las formas una vez por celdas y, por
+ *  cada tramo, solo prueba las de sus celdas, en el orden de `formas`. Devuelve exactamente lo mismo que
+ *  `cruces(puntos, formas, ignorar)` (mismo contenido y orden). */
+export function indiceCruces(formas: (Rect & { id: string })[], cel = 240): (puntos: Punto[], ignorar?: string[] | null) => string[] {
+  const celdas = new Map<number, number[]>()
+  const siempre: number[] = []
+  const llave = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768)
+  const rango = (xa: number, xb: number, ya: number, yb: number, max: number): [number, number, number, number] | null => {
+    if (![xa, xb, ya, yb].every(Number.isFinite)) return null
+    const x1 = Math.floor(Math.min(xa, xb) / cel), x2 = Math.floor(Math.max(xa, xb) / cel), y1 = Math.floor(Math.min(ya, yb) / cel), y2 = Math.floor(Math.max(ya, yb) / cel)
+    if (x1 < -32000 || y1 < -32000 || x2 > 32000 || y2 > 32000 || (x2 - x1 + 1) * (y2 - y1 + 1) > max) return null
+    return [x1, x2, y1, y2]
+  }
+  formas.forEach((f, i) => {
+    const g = rango(f.x, f.x + f.w, f.y, f.y + f.h, 256)
+    if (!g) { siempre.push(i); return }
+    for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const k = llave(cx, cy); const l = celdas.get(k); if (l) l.push(i); else celdas.set(k, [i]) }
+  })
+  return (puntos, ignorar) => {
+    const out: string[] = []
+    for (let p = 1; p < puntos.length; p++) {
+      const a = puntos[p - 1], b = puntos[p]
+      const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x), y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y)
+      const g = rango(x1, x2, y1, y2, 4096)
+      let candidatas: number[]
+      if (!g) candidatas = formas.map((_, i) => i)
+      else {
+        const vistas = new Set<number>(siempre)
+        for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const l = celdas.get(llave(cx, cy)); if (l) l.forEach(i => vistas.add(i)) }
+        candidatas = [...vistas].sort((m, n) => m - n)
+      }
+      for (const i of candidatas) {
+        const f = formas[i]
+        if (ignorar && ignorar.indexOf(f.id) >= 0) continue
+        if (x2 > f.x + 1 && x1 < f.x + f.w - 1 && y2 > f.y + 1 && y1 < f.y + f.h - 1) out.push(f.id)
+      }
+    }
+    return out
+  }
+}
