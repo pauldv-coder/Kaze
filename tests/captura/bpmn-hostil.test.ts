@@ -1,0 +1,93 @@
+import { describe, it, expect } from 'vitest'
+import BpmnModdle from 'bpmn-moddle'
+import { generarBPMN, ESPECIALES_BPMN, type AjustesDiagrama } from '@/lib/captura/bpmn/generar'
+import { crearRuteador } from '@/lib/captura/bpmn/rutas'
+import { TAREAS_ESPECIALES } from '@/lib/captura/leer'
+import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import type { ProcesoDoc, Version } from '@/lib/captura/tipos'
+import { semillaPrototipo } from './_fixtures'
+
+/* generarBPMN con entradas hostiles que NO pasaron por leerDocumento (revisión adversarial de la 4.6c,
+   spec §5.3): los mapas se leen solo por clave propia y los números del diagrama se acotan también
+   aquí, para que aunque entre algo raro no lance ni bloquee el servidor. */
+
+const semilla = (): ProcesoDoc => documentoDesdePrototipo(semillaPrototipo(), {})
+const TOPE_MS = 1500
+/** Genera y mide; devuelve el XML. */
+function generarMedido(d: ProcesoDoc, m: Version, ajustes?: AjustesDiagrama, nombre = ''): string {
+  const t0 = performance.now()
+  const g = generarBPMN(d, m, ajustes === undefined ? {} : { ajustes })
+  const ms = performance.now() - t0
+  console.log('[tiempo] generarBPMN ' + nombre + ': ' + Math.round(ms) + ' ms')
+  expect(ms, nombre + ': ' + Math.round(ms) + ' ms').toBeLessThan(TOPE_MS)
+  expect(g.xml, nombre).not.toBeNull()
+  return g.xml ?? ''
+}
+
+describe('generarBPMN: los mapas se leen solo por clave propia', () => {
+  it('ESPECIALES de generar.ts y TAREAS_ESPECIALES de leer.ts son los mismos', () => {
+    expect([...ESPECIALES_BPMN].sort()).toEqual([...TAREAS_ESPECIALES].sort())
+  })
+  it('C1 · tareaBpmn, ejecucion o tipo de decisión con nombres de Object.prototype no lanzan', () => {
+    for (const k of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const d = semilla()
+      const a = d.versiones.asis.actividades.a_cuadre as unknown as Record<string, unknown>
+      a.tareaBpmn = k
+      a.ejecucion = k
+      ;(d.versiones.asis.decisiones[0] as unknown as Record<string, unknown>).tipo = k
+      const xml = generarMedido(d, d.versiones.asis, undefined, k)
+      expect(xml).toContain('<bpmn:userTask id="Act_a_cuadre"')
+      expect(xml).toContain('<bpmn:exclusiveGateway')
+    }
+  })
+  it('una nota anclada a un nombre de Object.prototype queda suelta (sin NaN en el XML)', () => {
+    const d = semilla()
+    const xml = generarMedido(d, d.versiones.asis, { notas: [{ id: 'N1', texto: 'x', ancla: 'constructor', rx: 5, ry: 5 }, { id: 'N2', ancla: 'toString' }] }, 'ancla')
+    expect(xml).not.toContain('NaN')
+    expect(xml).not.toContain('targetRef="constructor"')
+  })
+  it('el id de una nota va escapado al XML', async () => {
+    const d = semilla()
+    const xml = generarMedido(d, d.versiones.asis, { notas: [{ id: 'N"><bpmn:x a="', texto: 'ojo' }] }, 'id de nota')
+    expect(xml).not.toContain('N"><bpmn:x')
+    const { warnings } = await new BpmnModdle().fromXML(xml)
+    expect(warnings.filter(w => /unparsable|unclosed|attribute/i.test(String(w.message)))).toEqual([])
+  })
+})
+
+describe('C2 · números enormes en los ajustes no bloquean ni matan el proceso', () => {
+  const casos: [string, AjustesDiagrama][] = [
+    ['dx 1e300 en Inicio', { formas: { Inicio: { dx: 1e300 } } }],
+    ['dx -1e300 en una tarea', { formas: { Act_a_cuadre: { dx: -1e300, dy: 1e300 } } }],
+    ['nota 1e7 × 1e4', { notas: [{ id: 'n', w: 1e7, h: 1e4 }] }],
+    ['nota en x 1e300', { notas: [{ id: 'n', x: 1e300, y: 1e300 }] }],
+    ['dw 1e9', { formas: { Act_a_cuadre: { dw: 1e9 } } }],
+    ['dw/dh 1e6', { formas: { Act_a_cuadre: { dw: 1e6, dh: 1e6 } } }],
+    ['etiqueta 2^53', { v: 2, etiquetas: { Gw_d_cuadra: { dx: 2 ** 53, dy: 2 ** 53 } } }],
+    ['ruta con puntos 1e300', { rutas: { Flujo_x: { firma: 'a|b', puntos: [[1e300, 0], [0, 1e300]] } } }],
+    ['__proto__ en formas', JSON.parse('{"formas":{"__proto__":{"dx":1e300,"dw":1e9}}}') as AjustesDiagrama],
+    ['todo al tope (lo que deja pasar leerDocumento)', {
+      formas: Object.fromEntries(Object.keys(semilla().versiones.asis.actividades).map(k => ['Act_' + k, { dx: 1e5, dy: 1e5, dw: 1e4, dh: 1e4 }])),
+      notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i, w: 1e4, h: 1e4, x: (i % 10) * 1e4, y: Math.floor(i / 10) * 1e4 })),
+    }],
+  ]
+  it.each(casos)('%s', (nombre, ajustes) => {
+    const d = semilla()
+    const xml = generarMedido(d, d.versiones.asis, ajustes, nombre)
+    expect(xml).not.toContain('NaN')
+    expect(xml).not.toContain('Infinity')
+  })
+})
+
+describe('crearRuteador: el índice de celdas tiene tope', () => {
+  it('obstáculos gigantes o en 1e300 no cuelgan ni agotan la memoria', () => {
+    const t0 = performance.now()
+    const r = crearRuteador({
+      obstaculos: [{ x: 1e300, y: 0, w: 10, h: 10, id: 'a' }, { x: 0, y: 0, w: 1e9, h: 1e9, id: 'b' }, { x: -1e300, y: -1e300, w: 1e300, h: 1e300, id: 'c' },
+        { x: NaN, y: 0, w: 10, h: 10, id: 'd' }],
+      canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 },
+    })
+    expect(performance.now() - t0).toBeLessThan(TOPE_MS)
+    expect(typeof r.dentro(100, 100)).toBe('boolean')
+  })
+})
