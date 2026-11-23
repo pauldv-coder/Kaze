@@ -602,3 +602,44 @@ describe('ronda 3 de la revisión adversarial', () => {
     expect(r.documento.versiones.asis.fases[0].id).not.toBe('__sin')
   })
 })
+
+/** Topes de cantidad (spec §5.3): holgados, lejos de cualquier proceso real. Al guardar, pasarse es
+ *  estructura; al cargar, se recorta a los primeros, y el aviso dice que es un tope. */
+describe('las cantidades tienen tope', () => {
+  const casos: [string, number, (d: ProcesoDoc, n: number) => void, (d: ProcesoDoc) => number][] = [
+    ['actividades', 1000, (d, n) => {
+      const m = d.versiones.asis
+      for (let i = Object.keys(m.actividades).length; i < n; i++) { const k = 'a_x' + i; m.actividades[k] = M.nuevaActividad('X', { clave: k }); m.sinFase.push(k) }
+    }, d => Object.keys(d.versiones.asis.actividades).length],
+    ['eventos de una actividad', 50, (d, n) => { const a = d.versiones.asis.actividades.a_cuadre; a.eventos = Array.from({ length: n }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e' + i })) },
+      d => d.versiones.asis.actividades.a_cuadre.eventos.length],
+    ['eventos de una versión', 2000, (d, n) => {
+      const m = d.versiones.asis
+      Object.values(m.actividades).forEach(a => { a.eventos = [] })
+      for (let i = 0; i < Math.ceil(n / 50); i++) { const k = 'a_e' + i; m.actividades[k] = M.nuevaActividad('E', { clave: k, eventos: Array.from({ length: Math.min(50, n - i * 50) }, (_, j) => ({ ...M.nuevoEvento('aviso'), id: 'e' + j })) }); m.sinFase.push(k) }
+    }, d => Object.values(d.versiones.asis.actividades).reduce((t, a) => t + a.eventos.length, 0)],
+    ['formatos de una actividad', 50, (d, n) => { d.versiones.asis.actividades.a_cuadre.formatos = Array.from({ length: n }, (_, i) => M.nuevoFormato({ id: 'fm' + i, nombre: 'F' + i })) },
+      d => d.versiones.asis.actividades.a_cuadre.formatos.length],
+    ['decisiones', 1000, (d, n) => { d.versiones.asis.decisiones = Array.from({ length: n }, (_, i) => M.nuevaDecision({ clave: 'd' + i, origen: 'a_cuadre' })) },
+      d => d.versiones.asis.decisiones.length],
+    ['salidas de una decisión', 20, (d, n) => { d.versiones.asis.decisiones[0].salidas = Array.from({ length: n }, () => ({ condicion: 'c', destino: null, porDefecto: false, clase: null })) },
+      d => d.versiones.asis.decisiones[0].salidas.length],
+    ['fases', 1000, (d, n) => { const m = d.versiones.asis; for (let i = m.fases.length; i < n; i++) m.fases.push({ ...M.nuevaFase(M.nuevoModelo()), id: 'f' + i }) },
+      d => d.versiones.asis.fases.length],
+    ['contactos', 1000, (d, n) => { d.participantes = Array.from({ length: n }, (_, i) => ({ ...M.nuevoContacto(d), id: 'u' + i, num: i + 1 })); d.numSiguiente = n + 1 },
+      d => d.participantes.length],
+    ['sesiones', 1000, (d, n) => { d.sesiones = Array.from({ length: n }, (_, i) => ({ id: 's' + i, fecha: '', participantes: [], notas: '' })) }, d => d.sesiones.length],
+    ['preguntas', 1000, (d, n) => { d.preguntas = Array.from({ length: n }, (_, i) => ({ id: 'q' + i, texto: '', origen: '', resuelta: false, fecha: '' })) }, d => d.preguntas.length],
+    ['referencias', 1000, (d, n) => { d.referencias = Array.from({ length: n }, (_, i) => ({ id: 'r' + i, codigo: null, nombre: '', tipo: 'otra', enlace: null })) }, d => d.referencias.length],
+    ['resultados', 1000, (d, n) => { d.resultados = Array.from({ length: n }, (_, i) => 'r' + i) }, d => d.resultados.length],
+    ['departamentos', 1000, (d, n) => { d.departamentos = Array.from({ length: n }, (_, i) => 'd' + i) }, d => d.departamentos.length],
+  ]
+  it.each(casos)('%s: %i pasan; uno más es «fuera de tope» y al cargar se recorta', (_, tope, poner, contar) => {
+    const ok = semilla(); poner(ok, tope)
+    expect(descartesDe(ok)).toEqual([])
+    const malo = semilla(); poner(malo, tope + 1)
+    const r = leerDocumento(malo)
+    expect(r.descartes.join(' | ')).toMatch(/fuera de tope/)
+    expect(contar(r.documento)).toBe(tope)
+  })
+})

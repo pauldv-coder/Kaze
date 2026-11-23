@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { generarBPMN, PRESUPUESTO_RUTAS } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
-import { procesoHostil, procesoRealista } from './_procesos-grandes'
+import { procesoHostil, procesoRealista, type CantidadesHostiles } from './_procesos-grandes'
+import { leerDocumento } from '@/lib/captura/documento'
 
 /* El tiempo del diagrama está acotado por el algoritmo (spec §5.3, Task 4.6c). Los procesos realistas de
    las medidas de la ronda 3 dan EXACTAMENTE el mismo XML que antes de acotar el enrutado (huellas tomadas
@@ -66,4 +67,23 @@ describe('presupuesto agotado (forzado con presupuestoRutas)', () => {
     expect(normal.sinEsquivar).toEqual([])
     expect(normal.trabajoRutas).toBeLessThan(PRESUPUESTO_RUTAS)
   })
+})
+
+describe('el documento más hostil dentro de los topes genera el diagrama en menos de 1 s (spec §5.3)', () => {
+  const casos: [string, CantidadesHostiles][] = [
+    ['1000 actividades en 1000 fases, 1000 carriles, 2000 eventos, 1000 decisiones de 20 salidas lejanas',
+      { actividades: 1000, eventosPorActividad: 2, decisiones: 1000, salidasPorDecision: 20, roles: 1000, actividadesPorFase: 1 }],
+    ['1000 actividades en una sola fase', { actividades: 1000, eventosPorActividad: 2, decisiones: 1000, salidasPorDecision: 20, roles: 1000, actividadesPorFase: 1000 }],
+    ['40 actividades con 50 eventos cada una', { actividades: 40, eventosPorActividad: 50, decisiones: 40, salidasPorDecision: 20, roles: 40, actividadesPorFase: 1 }],
+  ]
+  it.each(casos)('%s', (_, c) => {
+    const d = procesoHostil(c)
+    expect(leerDocumento(d).descartes).toEqual([])          // está dentro de los topes
+    const t0 = performance.now()
+    const g = generarBPMN(d, d.versiones.asis)
+    revisarDiagrama(d, d.versiones.asis, g)
+    const ms = performance.now() - t0
+    console.log('[tiempo] al tope · ' + _ + ': ' + Math.round(ms) + ' ms')
+    expect(ms).toBeLessThan(TOPE_MS)
+  }, 120_000)
 })

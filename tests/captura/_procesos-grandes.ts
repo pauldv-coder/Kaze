@@ -38,7 +38,7 @@ export function procesoRealista(n: number): ProcesoDoc {
   return d
 }
 
-export interface CantidadesHostiles { actividades: number; eventosPorActividad: number; decisiones: number; salidasPorDecision: number; roles: number }
+export interface CantidadesHostiles { actividades: number; eventosPorActividad: number; decisiones: number; salidasPorDecision: number; roles: number; actividadesPorFase?: number }
 /** El documento más hostil para el diagrama: cada actividad con su propio rol (un carril cada una),
  *  eventos de todos los tipos (mensajes externos y límites que saltan lejos) y decisiones con salidas
  *  lejanas, hacia atrás y hacia adelante. */
@@ -57,7 +57,7 @@ export function procesoHostil(c: CantidadesHostiles): ProcesoDoc {
         destino: t === 'limite' || t === 'error' ? clave((i * 37 + j * 101 + 13) % n) : null })
     })
     actividades[k] = a
-    const f = Math.floor(i / 10)
+    const f = Math.floor(i / (c.actividadesPorFase ?? 10))
     if (!fases[f]) fases[f] = { id: 'f_' + pad(f), nombre: 'Fase ' + (f + 1), objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] }
     fases[f].actividades.push(k)
   }
