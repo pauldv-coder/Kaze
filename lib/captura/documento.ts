@@ -73,9 +73,18 @@ export const esClaveActividad = (k: unknown): k is string => esId(k) && k !== DE
 /** Lo que apunta a una actividad (destinos, origen, origenClave): null o un id. Que no exista se
  *  tolera: la revisión del diagrama lo marca para corregir. `__fin` vale como destino. */
 const esReferencia = (v: unknown): v is string | null => v === null || esId(v)
-const entre = (min: number, max: number) => (v: unknown): v is number => finito(v) && v >= min && v <= max
-const enteroEntre = (min: number, max: number) => (v: unknown): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max
+/** Un predicado de rango numérico lleva la marca `rango`: un número que no lo cumple está «fuera de tope». */
+type Rango = ((v: unknown) => v is number) & { rango: true }
+const entre = (min: number, max: number): Rango => Object.assign((v: unknown): v is number => finito(v) && v >= min && v <= max, { rango: true as const })
+const enteroEntre = (min: number, max: number): Rango =>
+  Object.assign((v: unknown): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max, { rango: true as const })
 const esVerif = (v: unknown): v is string => typeof v === 'string' && /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/.test(v)
+
+/** Por qué se descarta un valor: si tiene el tipo pero se pasa de un tope (un texto de más de
+ *  TOPES.texto caracteres, un número fuera de su rango), lo dice; si no, «otro tipo». */
+const motivo = (v: unknown, ok: unknown): string =>
+  (typeof v === 'string' && v.length > TOPES.texto) ? 'fuera de tope (más de ' + TOPES.texto + ' caracteres)'
+    : (typeof v === 'number' && Number.isFinite(v) && typeof ok === 'function' && 'rango' in ok) ? 'fuera de tope' : 'otro tipo'
 
 /** Anota lo descartado y lee valores con un tipo y un valor por defecto. Nunca modifica lo que lee. */
 class Lector {
@@ -89,7 +98,7 @@ class Lector {
   valor<T>(v: unknown, ruta: string, ok: (x: unknown) => x is T, d: T): T {
     if (v === undefined) return d
     if (ok(v)) return v
-    this.mal(ruta)
+    this.mal(ruta, motivo(v, ok))
     return d
   }
   /** Una clave opcional (`?` en tipos.ts): ausente → no está; con otro tipo → no está, anotado. */
@@ -97,20 +106,20 @@ class Lector {
     const v = o[clave]
     if (v === undefined) return
     if (ok(v)) destino[clave] = v
-    else this.mal(ruta + '.' + clave)
+    else this.mal(ruta + '.' + clave, motivo(v, ok))
   }
   /** Ausente → []. Otra cosa que un array (o más de `max` elementos) → [], anotado. `leer` devuelve
    *  null para descartar un elemento (y lo anota él). */
   lista<T>(v: unknown, ruta: string, leer: (x: unknown, ruta: string, i: number) => T | null, max = Infinity): T[] {
     if (v === undefined) return []
     if (!Array.isArray(v)) { this.mal(ruta); return [] }
-    if (v.length > max) { this.mal(ruta, 'más de ' + max); return [] }
+    if (v.length > max) { this.mal(ruta, 'fuera de tope (más de ' + max + ')'); return [] }
     const out: T[] = []
     v.forEach((x, i) => { const r = leer(x, ruta + '[' + i + ']', i); if (r !== null) out.push(r) })
     return out
   }
   cadenas(v: unknown, ruta: string): string[] {
-    return this.lista(v, ruta, (x, r) => { if (esCadena(x)) return x; this.mal(r); return null })
+    return this.lista(v, ruta, (x, r) => { if (esCadena(x)) return x; this.mal(r, motivo(x, null)); return null })
   }
   /** Un objeto del documento con sus claves conocidas: si no lo es, se descarta (null) y se anota. */
   objeto(v: unknown, ruta: string, conocidas: readonly string[]): Obj | null {
@@ -298,6 +307,8 @@ function leerDiagrama(L: Lector, v: unknown, ruta: string): Diagrama {
 }
 
 const ESTRUCTURA = ['fases', 'sinFase', 'actividades', 'decisiones'] as const
+/** El id de una fase: no puede ser `__sin`, el de la columna «Sin fase» del tablero (modelo.ts). */
+const esIdFase = (v: unknown): v is string => esId(v) && v !== '__sin'
 const CAMPOS_FASE = ['id', 'nombre', 'objetivo', 'entrada', 'entregables', 'salida', 'actividades'] as const
 
 function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
@@ -334,7 +345,7 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
     const f = L.objeto(x, r, CAMPOS_FASE)
     if (!f) return null
     return {
-      id: L.valor(f.id, r + '.id', esId, 'f_sin_id_' + i), nombre: L.valor(f.nombre, r + '.nombre', esCadena, ''),
+      id: L.valor(f.id, r + '.id', esIdFase, 'f_sin_id_' + i), nombre: L.valor(f.nombre, r + '.nombre', esCadena, ''),
       objetivo: L.valor(f.objetivo, r + '.objetivo', esTexto, null), entrada: L.valor(f.entrada, r + '.entrada', esTexto, null),
       entregables: L.cadenas(f.entregables, r + '.entregables'), salida: L.valor(f.salida, r + '.salida', esTexto, null),
       actividades: claves(f.actividades, r + '.actividades'),
