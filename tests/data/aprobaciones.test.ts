@@ -6,7 +6,8 @@ import { seleccionInicial } from '@/lib/captura/aprobacion'
 import * as M from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { armarFotografia } from '@/lib/captura/fotografia'
-import { TOPES } from '@/lib/captura/documento'
+import { TOPES, leerDocumento } from '@/lib/captura/documento'
+import { procesoHostil } from '../captura/_procesos-grandes'
 import { hashCodigo } from '@/lib/aprobar/hash'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { Contacto, ProcesoDoc } from '@/lib/captura/tipos'
@@ -72,6 +73,21 @@ async function aprobarTodo(sol: string) {
   for (const c of [CODIGOS.marta, CODIGOS.carlos, CODIGOS.rosa, CODIGOS.laura]) await responder(sol, c, 'aprobado')
   expect((await solicitud(sol)).estado).toBe('aprobada')
 }
+
+describe('enviarARevision con el documento más hostil dentro de los topes (Task 4.6c, spec §5.3)', () => {
+  it('re-revisa el diagrama en el servidor en menos de 1,5 s (generarBPMN con presupuesto)', async () => {
+    const doc = procesoHostil({ actividades: 1000, eventosPorActividad: 2, decisiones: 1000, salidasPorDecision: 20, roles: 1000, actividadesPorFase: 1 })
+    doc.nombre = 'TEST · Hostil al tope'
+    expect(leerDocumento(doc).descartes).toEqual([])
+    const p = await crearProcesoPrueba(admin, { documento: doc as never })
+    const t0 = performance.now()
+    const r = await enviar(p)
+    const ms = performance.now() - t0
+    console.log('[tiempo] enviarARevision, hostil al tope: ' + Math.round(ms) + ' ms → ' + JSON.stringify(r).slice(0, 120))
+    expect(ms).toBeLessThan(1500)
+    expect(await solicitudesDe(p.id)).toBe(r.ok ? 1 : 0)
+  }, 60_000)
+})
 
 describe('enviarARevision', () => {
   it('crea la solicitud con lo GUARDADO, sube el rev y deja la versión en revisión', async () => {
