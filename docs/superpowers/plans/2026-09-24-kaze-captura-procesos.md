@@ -2929,6 +2929,10 @@ export default async function ProcesoPage({ params, searchParams }: {
 >   latencia normal es un ida y vuelta; decidir si no se deja editar hasta conciliar, o documentarlo.
 > - Sin cobertura automática todavía: la conciliación al montar, el foco inicial del `Modal`, el `aria-hidden` de
 >   «· hace N» y el texto para lector del «!» de las pestañas. Que los e2e de esta tarea los fijen.
+> - **El diagrama no puede congelar la escritura (de la 4.6c):** `useDeferredValue` difiere el render pero el `useMemo` de
+>   `generarBPMN` + `revisarDiagrama` es síncrono: un proceso realista de 200 pasos bloquea ~550 ms tras cada cambio. En
+>   cuanto haya campos editables, ese cálculo va a un **Web Worker** (o troceado cediendo el hilo, o con debounce), y un
+>   e2e lo mide escribiendo en un proceso grande.
 > - **Topes del documento en la interfaz (de la 4.6c, para 4.7–4.11):** el lector acota cada texto a 50 000
 >   caracteres y las cantidades (actividades, eventos, decisiones…; ver `TOPES` en `lib/captura/documento.ts`). Sin
 >   `maxLength` ni topes en la interfaz, pegar una transcripción larga da `estructura` («el documento no es válido», sin

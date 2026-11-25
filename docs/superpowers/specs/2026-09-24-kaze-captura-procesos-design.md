@@ -568,6 +568,12 @@ copia, cambia, apila para deshacer y programa el guardado.
       formatos por actividad, 2000 eventos por versión, 20 salidas por decisión, 1000 en las demás listas), lejos de cualquier proceso real. Fuera de tope es `estructura` al guardar y
       se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»);
     - objetivo medido: cualquier documento dentro de los topes genera el diagrama en **menos de 1 s**.
+  - **Todo lo que consume el documento es lineal en su tamaño, o está acotado**, no solo el enrutado: el diagrama
+    (`generarBPMN`, `revisarDiagrama`), el relato y el SIPOC (`narrarProceso`, `sipocDe`), la fotografía y su contenido
+    público (`armarFotografia`, `contenidoPublico`, que corre en el servidor en **cada** vista de `/aprobar`), los anexos y
+    la secuencia. Nada de deduplicar con `lista.some(x => normalizar(x) === normalizar(v))` (normalizar una vez y un
+    `Set`/`Map`). Lo vigila un **corpus de documentos hostiles dentro de los topes** con un test de tiempo por consumidor
+    (menos de 1 s cada uno), para que un camino superlineal lo encuentre un test y no una revisión.
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
