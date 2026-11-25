@@ -148,6 +148,21 @@ const tipoTarea = (a: ActividadBPMN): string => propio<string>(ESPECIALES, a.tar
  *  si llegan ajustes que no pasaron por él. Un número fuera de rango se lleva al tope; uno que no es un
  *  número finito, a 0. Sin esto, uno enorme bloqueaba el servidor al calcular las rutas (C2). */
 const TOPE_DESPLAZAMIENTO = 1e5, TOPE_TAMANO = 1e4
+/** Pools externos distintos por diagrama. Un proceso real habla con pocas organizaciones (el cliente, un
+ *  banco, un proveedor…); 30 es holgado, y cada pool es una franja más bajo el diagrama y más trabajo
+ *  para las rutas de los mensajes. Pasado el tope, los mensajes con las demás se dibujan sin pool. */
+export const TOPE_POOLS = 30
+/** El primer id libre de la serie base, base_, base__… (lo que hacía `while (usados[id]) id += '_'`), sin
+ *  recorrer la serie cada vez: se sigue desde donde quedó la última de esa base. Todos los anteriores de
+ *  la serie ya estaban ocupados (el conjunto de usados solo crece), así que da el mismo id. */
+function idLibre(base: string, usados: Set<string>, siguiente: Map<string, number>, sufijo = '_'): string {
+  let n = siguiente.get(base) ?? 0
+  let id = base + sufijo.repeat(n)
+  while (usados.has(id)) { n++; id = base + sufijo.repeat(n) }
+  siguiente.set(base, n + 1)
+  usados.add(id)
+  return id
+}
 /** Presupuesto de trabajo del enrutado por generación (spec §5.3), en las unidades de `crearRuteador`
  *  (nodos expandidos más obstáculos y tramos recorridos al armar cada rejilla). Elegido midiendo: ver
  *  tests/captura/bpmn-grandes.test.ts. */
@@ -234,18 +249,20 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   // ---------- carriles ----------
   const carriles: Carril[] = []
   const nombreCarril = (k: string): string => { const a = act(k); return a && tieneValor(a.responsable) ? String(a.responsable) : 'Sin responsable' }
-  seq.forEach(s => { const c = nombreCarril(s.clave); if (!carriles.some(x => x.nombre === c)) carriles.push({ nombre: c, id: '', y: 0, h: 0 }) })
-  const usadosIds: Record<string, boolean> = {}
-  carriles.forEach(c => { let id = 'Carril_' + slug(c.nombre); while (usadosIds[id]) id += '_'; usadosIds[id] = true; c.id = id; mapa[id] = { tipo: 'carril', rol: c.nombre } })
-  const iCarril = (k: string): number => carriles.findIndex(c => c.nombre === nombreCarril(k))
+  // El índice de cada carril por nombre, en un Map (antes, `some`/`findIndex` por actividad: cuadrático, y
+  // con nombres largos casi iguales cada comparación recorría el nombre entero).
+  const indiceCarril = new Map<string, number>()
+  seq.forEach(s => { const c = nombreCarril(s.clave); if (!indiceCarril.has(c)) { indiceCarril.set(c, carriles.length); carriles.push({ nombre: c, id: '', y: 0, h: 0 }) } })
+  const idsCarriles = new Set<string>(), siguienteCarril = new Map<string, number>()
+  carriles.forEach(c => { const id = idLibre('Carril_' + slug(c.nombre), idsCarriles, siguienteCarril); c.id = id; mapa[id] = { tipo: 'carril', rol: c.nombre } })
+  const iCarril = (k: string): number => indiceCarril.get(nombreCarril(k)) ?? -1
 
   // ---------- nodos ----------
-  const nodos: Record<string, Nodo> = {}; const orden: Nodo[] = []; const flujos: Flujo[] = []; const idsFlujo: Record<string, boolean> = {}
+  const nodos: Record<string, Nodo> = {}; const orden: Nodo[] = []; const flujos: Flujo[] = []
+  const idsFlujo = new Set<string>(), siguienteFlujo = new Map<string, number>()
   const addNodo = (datosNodo: NodoNuevo): Nodo => { const n: Nodo = Object.assign(datosNodo, { x: 0, y: 0, w: 0, h: 0 }); nodos[n.id] = n; orden.push(n); return n }
   const flujo = (src: string, tgt: string, extra?: Pick<Flujo, 'nombre' | 'condicion' | 'salida'>): Flujo => {
-    let id = 'Flujo_' + limpio(src) + '__' + limpio(tgt)
-    while (idsFlujo[id]) id += '_b'
-    idsFlujo[id] = true
+    const id = idLibre('Flujo_' + limpio(src) + '__' + limpio(tgt), idsFlujo, siguienteFlujo, '_b')
     const f: Flujo = Object.assign({ id, src, tgt }, extra || {}); flujos.push(f); return f
   }
   const idTarea = (k: string): string => 'Act_' + limpio(k)
@@ -261,7 +278,22 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   const fines: Nodo[] = []
   const nuevoFin = (carril: number, nombre: string, base: string, local?: boolean): Nodo => { const e = addNodo({ id: 'Fin_' + limpio(base), tipo: 'endEvent', nombre: nombre || '', carril, fin: true, local: !!local }); fines.push(e); return e }
   const finLocal: Record<string, Nodo> = {}
-  const externo = (nombre: Texto): Externo => { let e = externos.find(x => normalizarTexto(x.nombre) === normalizarTexto(nombre)); if (!e) { const nuevo: Externo = { id: 'Externo_' + slug(nombre), nombre, x: 0, y: 0, w: 0, h: 0 }; while (externos.some(x => x.id === nuevo.id)) nuevo.id += '_'; externos.push(nuevo); e = nuevo } return e }
+  // Un pool por organización (mismo nombre normalizado), buscado en un Map: antes, `find` normalizaba
+  // todos los nombres en cada mensaje (cuadrático), y los ids que chocaban al recortar el slug a 40
+  // caracteres se resolvían de a un «_» por vez (cúbico). Pasado TOPE_POOLS, los mensajes con las
+  // demás organizaciones se dibujan sin pool (null) y se avisa.
+  const externoDe = new Map<string, Externo>()
+  const idsPools = new Set<string>(), siguientePool = new Map<string, number>()
+  let sinPool = 0
+  const externo = (nombre: Texto): Externo | null => {
+    const llave = normalizarTexto(nombre)
+    const ya = externoDe.get(llave)
+    if (ya) return ya
+    if (externos.length >= TOPE_POOLS) { sinPool++; return null }
+    const nuevo: Externo = { id: idLibre('Externo_' + slug(nombre), idsPools, siguientePool), nombre, x: 0, y: 0, w: 0, h: 0 }
+    externos.push(nuevo); externoDe.set(llave, nuevo)
+    return nuevo
+  }
   for (let n = 1; n <= N; n++) {
     const k = porNum[n], a = act(k), c = iCarril(k)
     joins.filter(j => j.antesDe === k).forEach(j => addNodo({ id: j.id, tipo: propio<string>(GW_TIPO, j.tipo) || 'exclusiveGateway', nombre: '', carril: c, union: true }))
@@ -295,11 +327,12 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     evs.forEach(e => {
       if ((e.tipo === 'mensaje' || e.tipo === 'aviso') && e.externo && tieneValor(e.quien) && e.momento !== 'durante') {
         const ex = externo(e.quien); const id = 'Ev_' + limpio(e.id)
+        if (!ex) return
         if (e.tipo === 'aviso') mensajes.push({ id: 'Mensaje_' + limpio(id) + '__' + ex.id, desde: id, hacia: ex.id, ext: ex, nombre: tieneValor(e.texto) ? e.texto : '', sale: true, puntos: [] })
         else mensajes.push({ id: 'Mensaje_' + ex.id + '__' + limpio(id), desde: ex.id, hacia: id, ext: ex, nombre: tieneValor(e.texto) ? e.texto : '', sale: false, puntos: [] })
       }
     })
-    if (a.receptorExterno && tieneValor(a.receptor)) { const ex = externo(a.receptor); mensajes.push({ id: 'Mensaje_' + tid + '__' + ex.id, desde: tid, hacia: ex.id, ext: ex, nombre: tieneValor(a.entregable) ? a.entregable : '', sale: true, puntos: [] }) }
+    if (a.receptorExterno && tieneValor(a.receptor)) { const ex = externo(a.receptor); if (ex) mensajes.push({ id: 'Mensaje_' + tid + '__' + ex.id, desde: tid, hacia: ex.id, ext: ex, nombre: tieneValor(a.entregable) ? a.entregable : '', sale: true, puntos: [] }) }
     cadena[k] = { entrada: ids[0], salida: ids[ids.length - 1], tarea: tid }
     const d = decDe[k]
     if (d) {
@@ -481,9 +514,11 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   // Pools externos: debajo de lo que conectan, tan anchos como hace falta; si dos se traslapan,
   // el segundo baja una fila. Así ningún flujo de mensaje atraviesa otro pool.
   const filas: Externo[][] = []
+  const mensajesDe = new Map<Externo, Mensaje[]>()
+  mensajes.forEach(mf => { const l = mensajesDe.get(mf.ext); if (l) l.push(mf); else mensajesDe.set(mf.ext, [mf]) })
   externos.forEach(e => {
     const xs: number[] = []
-    mensajes.filter(mf => mf.ext === e).forEach(mf => { const n = nodos[mf.sale ? mf.desde : mf.hacia]; if (n) xs.push(n.x + n.w / 2) })
+    ;(mensajesDe.get(e) ?? []).forEach(mf => { const n = nodos[mf.sale ? mf.desde : mf.hacia]; if (n) xs.push(n.x + n.w / 2) })
     const x1 = Math.max(G.x0, Math.min(...(xs.length ? xs : [G.x0 + 150])) - 130)
     const x2 = Math.min(G.x0 + poolW, Math.max(...(xs.length ? xs : [G.x0 + 400])) + 130)
     e.w = Math.max(260, x2 - x1); e.x = Math.min(x1, G.x0 + poolW - e.w); e.h = G.extH
@@ -591,6 +626,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
     mf.puntos = pts || [{ x: n.x + n.w / 2, y: n.y + n.h }, { x: n.x + n.w / 2, y: mf.ext.y }]
     if (!mf.sale) mf.puntos = mf.puntos.slice().reverse()
   })
+  if (sinPool) avisos.push({ texto: 'Hay más de ' + TOPE_POOLS + ' organizaciones externas: ' + sinPool + (sinPool === 1 ? ' mensaje se dibuja' : ' mensajes se dibujan') + ' sin su pool.' })
   if (sinEsquivar.length) avisos.push({ texto: sinEsquivar.length + (sinEsquivar.length === 1 ? ' conector se trazó' : ' conectores se trazaron') + ' sin esquivar formas: el diagrama es demasiado grande para calcular todas las rutas. Revísalas en el lienzo.' })
   if (sinRuta.length) avisos.push({ texto: sinRuta.length + (sinRuta.length === 1 ? ' conector no encontró un camino limpio' : ' conectores no encontraron un camino limpio') + ': mueve alguna forma para darle espacio.' })
 
