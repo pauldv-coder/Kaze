@@ -60,7 +60,14 @@ export interface LecturaVersion { version: Version; descartes: string[] }
  *    la posición automática. Un proceso de 200 actividades mide unos 40 000 px de ancho: |dx|, |dy| y los
  *    puntos de ruta y de notas hasta 100 000 px; los cambios de tamaño (dw, dh) y el tamaño de una nota,
  *    hasta 10 000 px. Hasta 500 notas y rutas de 2 a 1000 puntos (bpmn-js deja pocas decenas). */
-export const TOPES = { texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 1000, contactos: 1_000_000 } as const
+export const TOPES = {
+  texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 1000, numContacto: 1_000_000,
+  /** Cantidades (spec §5.3): holgadas, lejos de cualquier proceso real (el ejemplo más grande, grande.json,
+   *  tiene 35 actividades; uno de 200 pasos es ya excepcional), y medidas: el documento más hostil dentro
+   *  de ellas genera el diagrama en ~0,75 s (tests/captura/bpmn-grandes.test.ts). Toda lista sin tope
+   *  propio (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
+  lista: 1000, actividades: 1000, eventosPorActividad: 50, eventosPorVersion: 2000, formatosPorActividad: 50, salidasPorDecision: 20,
+} as const
 
 /** Los nombres de Object.prototype (con `__proto__`): ni claves ni ids, en ningún nivel. */
 const DE_OBJECT = new Set<string>([...Object.getOwnPropertyNames(Object.prototype), '__proto__'])
@@ -110,12 +117,13 @@ class Lector {
   }
   /** Ausente → []. Otra cosa que un array (o más de `max` elementos) → [], anotado. `leer` devuelve
    *  null para descartar un elemento (y lo anota él). */
-  lista<T>(v: unknown, ruta: string, leer: (x: unknown, ruta: string, i: number) => T | null, max = Infinity): T[] {
+  lista<T>(v: unknown, ruta: string, leer: (x: unknown, ruta: string, i: number) => T | null, max: number = TOPES.lista): T[] {
     if (v === undefined) return []
     if (!Array.isArray(v)) { this.mal(ruta); return [] }
-    if (v.length > max) { this.mal(ruta, 'fuera de tope (más de ' + max + ')'); return [] }
+    // Más de la cuenta: se leen los primeros (al guardar, el descarte ya es estructura).
+    const xs = v.length > max ? (this.mal(ruta, 'fuera de tope (más de ' + max + ')'), v.slice(0, max)) : v
     const out: T[] = []
-    v.forEach((x, i) => { const r = leer(x, ruta + '[' + i + ']', i); if (r !== null) out.push(r) })
+    xs.forEach((x, i) => { const r = leer(x, ruta + '[' + i + ']', i); if (r !== null) out.push(r) })
     return out
   }
   cadenas(v: unknown, ruta: string): string[] {
@@ -215,8 +223,8 @@ function leerActividad(L: Lector, clave: string, o: Obj, ruta: string): Activida
     tProceso: L.valor(o.tProceso, ruta + '.tProceso', esNumero, null), tEspera: L.valor(o.tEspera, ruta + '.tEspera', esNumero, null),
     unidad: L.valor(o.unidad, ruta + '.unidad', esCadena, 'h'), frecuencia: t('frecuencia'), herramientas: t('herramientas'),
     documentos: t('documentos'), reglas: t('reglas'), problemas: t('problemas'),
-    formatos: L.lista(o.formatos, ruta + '.formatos', (x, r, i) => leerFormato(L, x, r, i)),
-    eventos: L.lista(o.eventos, ruta + '.eventos', (x, r, i) => leerEvento(L, x, r, i)),
+    formatos: L.lista(o.formatos, ruta + '.formatos', (x, r, i) => leerFormato(L, x, r, i), TOPES.formatosPorActividad),
+    eventos: L.lista(o.eventos, ruta + '.eventos', (x, r, i) => leerEvento(L, x, r, i), TOPES.eventosPorActividad),
     ciclo: leerCiclo(L, o.ciclo, ruta + '.ciclo'), relato: t('relato'), fuente: t('fuente'), evidencia: t('evidencia'),
     estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'),
     origenClave: L.valor(o.origenClave, ruta + '.origenClave', esReferencia, null),
@@ -245,7 +253,7 @@ function leerDecision(L: Lector, x: unknown, ruta: string, i: number): Decision 
     clave: L.valor(o.clave, ruta + '.clave', esId, 'd_sin_clave_' + i), pregunta: L.valor(o.pregunta, ruta + '.pregunta', esCadena, ''),
     origen: L.valor(o.origen, ruta + '.origen', esReferencia, null), decide: L.valor(o.decide, ruta + '.decide', esTexto, null),
     tipo: L.valor(o.tipo, ruta + '.tipo', esUna(TIPOS_DECISION), 'exclusiva'),
-    salidas: L.lista(o.salidas, ruta + '.salidas', (s, r) => leerSalida(L, s, r)),
+    salidas: L.lista(o.salidas, ruta + '.salidas', (s, r) => leerSalida(L, s, r), TOPES.salidasPorDecision),
     estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'),
     contexto: { faseOrigen: L.valor(ctx.faseOrigen, ruta + '.contexto.faseOrigen', esReferencia, null) },
     aceptados: L.cadenas(o.aceptados, ruta + '.aceptados'),
@@ -322,12 +330,22 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
     if (!esObj(o.actividades)) L.mal(ruta + '.actividades', 'no es un objeto')
     else {
       const acts = o.actividades
+      let n = 0, eventos = 0
       for (const k of Object.keys(acts)) {
         const r = ruta + '.actividades.' + (k.length > 40 ? k.slice(0, 40) + '…' : k)
         if (!esClaveActividad(k)) { L.mal(r, 'clave reservada'); continue }
+        if (n >= TOPES.actividades) { L.mal(r, 'fuera de tope (más de ' + TOPES.actividades + ' actividades)'); continue }
         const a = acts[k]
         if (!esObj(a)) { L.mal(r, 'no es un objeto'); continue }
-        actividades[k] = leerActividad(L, k, a, r)
+        const leida = leerActividad(L, k, a, r)
+        // También los eventos de toda la versión (cada uno es una forma más del diagrama).
+        if (eventos + leida.eventos.length > TOPES.eventosPorVersion) {
+          L.mal(r + '.eventos', 'fuera de tope (más de ' + TOPES.eventosPorVersion + ' eventos en la versión)')
+          leida.eventos = leida.eventos.slice(0, Math.max(0, TOPES.eventosPorVersion - eventos))
+        }
+        eventos += leida.eventos.length
+        actividades[k] = leida
+        n++
       }
     }
   }
@@ -374,7 +392,7 @@ function leerContacto(L: Lector, x: unknown, ruta: string, i: number): Contacto 
   const s = (c: string) => L.valor(o[c], ruta + '.' + c, esCadena, '')
   return {
     // `num` va en el código de aprobación y aprobacion_enviar lo convierte a int: entero, ≥ 0 y razonable.
-    id: L.valor(o.id, ruta + '.id', esId, 'u_sin_id_' + i), num: L.valor(o.num, ruta + '.num', enteroEntre(0, TOPES.contactos), 0),
+    id: L.valor(o.id, ruta + '.id', esId, 'u_sin_id_' + i), num: L.valor(o.num, ruta + '.num', enteroEntre(0, TOPES.numContacto), 0),
     nombre: s('nombre'), rol: s('rol'), departamento: s('departamento'), correo: s('correo'),
     papel: L.valor(o.papel, ruta + '.papel', esUna(PAPELES), ''),
     // Va en su código de aprobación (PREFIJO-NN-VERIF): si falta (o está vacío), uno nuevo, como
@@ -443,7 +461,7 @@ export function leerDocumento(x: unknown, conTobe?: boolean): LecturaDocumento {
     departamentos: L.cadenas(o.departamentos, 'departamentos'), proveedores: L.cadenas(o.proveedores, 'proveedores'),
     participantes,
     // Solo crece (§4.3): si falta, el siguiente al mayor que ya salió. Entero y razonable, como `num`.
-    numSiguiente: L.valor(o.numSiguiente, 'numSiguiente', enteroEntre(0, TOPES.contactos), mayor + 1),
+    numSiguiente: L.valor(o.numSiguiente, 'numSiguiente', enteroEntre(0, TOPES.numContacto), mayor + 1),
     sesiones: L.lista(o.sesiones, 'sesiones', (x2, r, i) => leerSesion(L, x2, r, i)),
     preguntas: L.lista(o.preguntas, 'preguntas', (x2, r, i) => leerPregunta(L, x2, r, i)),
     versiones: { asis, tobe },
