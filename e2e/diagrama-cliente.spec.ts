@@ -1,0 +1,35 @@
+import { test, expect } from '@playwright/test'
+import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E } from './_datos'
+
+/* Spec §5.3 (Task 4.6c): el editor no calcula el diagrama en el render del servidor. generarBPMN y
+   revisarDiagrama corren solo en el cliente, diferidos: el HTML del servidor llega sin la alerta de la
+   pestaña Diagrama, y la alerta aparece cuando el cliente termina de revisar. */
+
+let id: string
+test.beforeAll(async () => {
+  id = await crearProcesoE2E('E2E · Diagrama en el cliente')
+  // La semilla con una actividad sin nombre: un error del diagrama («ACT-01 no tiene nombre»), y
+  // ninguna alerta en Actividades (las decisiones están bien).
+  const crudo = JSON.parse(readFileSync(path.resolve(process.cwd(), 'reference/captura/ejemplos/semilla.json'), 'utf8'))
+  const doc = documentoDesdePrototipo(crudo, {})
+  doc.nombre = 'E2E · Diagrama en el cliente'
+  doc.versiones.asis.actividades.a_descargar.nombre = ''
+  await escribirDocumentoE2E(id, doc)
+})
+test.afterAll(async () => { if (id) await borrarProcesoE2E(id) })
+
+test('el HTML del servidor no trae la revisión del diagrama; el cliente la pinta al terminar', async ({ page }) => {
+  const r = await page.request.get(`/procesos/${id}`)
+  expect(r.status()).toBe(200)
+  const html = await r.text()
+  expect(html).toContain('E2E · Diagrama en el cliente')
+  expect(html).not.toContain('tab__alerta')
+
+  await page.goto(`/procesos/${id}`)
+  const diagrama = page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: /^Diagrama/ })
+  await expect(diagrama.locator('.tab__alerta')).toBeVisible()
+  await expect(diagrama).toHaveAccessibleName(/hay algo por revisar/)
+})
