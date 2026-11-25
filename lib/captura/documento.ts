@@ -64,9 +64,10 @@ export const TOPES = {
   texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 1000, numContacto: 1_000_000,
   /** Cantidades (spec §5.3): holgadas, lejos de cualquier proceso real (el ejemplo más grande, grande.json,
    *  tiene 35 actividades; uno de 200 pasos es ya excepcional), y medidas: el documento más hostil dentro
-   *  de ellas genera el diagrama en ~0,75 s (tests/captura/bpmn-grandes.test.ts). Toda lista sin tope
-   *  propio (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
-  lista: 1000, actividades: 1000, eventosPorActividad: 50, eventosPorVersion: 2000, formatosPorActividad: 50, salidasPorDecision: 20,
+   *  de ellas genera el diagrama en ~0,6 s (tests/captura/bpmn-grandes.test.ts). Con 1000 actividades
+   *  medía 0,73–1,0 s según la carga de la máquina: sin holgura frente a 1 s. Toda lista sin tope propio
+   *  (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
+  lista: 1000, actividades: 500, decisiones: 500, eventosPorActividad: 50, eventosPorVersion: 2000, formatosPorActividad: 50, salidasPorDecision: 20,
 } as const
 
 /** Los nombres de Object.prototype (con `__proto__`): ni claves ni ids, en ningún nivel. */
@@ -371,7 +372,7 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
   })
   return {
     fases, sinFase: claves(o.sinFase, ruta + '.sinFase'), actividades,
-    decisiones: L.lista(o.decisiones, ruta + '.decisiones', (x, r, i) => leerDecision(L, x, r, i)),
+    decisiones: L.lista(o.decisiones, ruta + '.decisiones', (x, r, i) => leerDecision(L, x, r, i), TOPES.decisiones),
     diagrama: leerDiagrama(L, o.diagrama, ruta + '.diagrama'),
   }
 }
