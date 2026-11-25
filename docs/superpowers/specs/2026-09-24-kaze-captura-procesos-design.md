@@ -558,12 +558,14 @@ copia, cambia, apila para deshacer y programa el guardado.
     100 actividades con eventos y decisiones, 41–74 s. Un tope por cantidad no lo acota, y uno lo bastante bajo
     dejaría fuera procesos reales. Por eso:
     - el enrutado tiene un **presupuesto de trabajo determinista** por generación (tope de nodos expandidos); agotado,
-      las rutas que faltan salen ortogonales simples (sin esquivar) y `revisarDiagrama` lo marca. El ruteador se
+      las rutas que faltan salen ortogonales simples (sin esquivar) y `revisarDiagrama` lo marca con **un solo aviso**
+      que las lista y **no bloquea** exportar ni enviar (revisar sus cruces una a una costaba segundos). Ningún proceso
+      realista de hasta 200 pasos agota el presupuesto (`PRESUPUESTO_RUTAS`, medido en la 4.6c). El ruteador se
       construye **una vez** por generación (no por cada flujo de mensaje). En los casos normales el resultado no cambia;
     - **el editor no calcula el diagrama en el render del servidor**: solo en el cliente y diferido, para no bloquear
       el event loop del servidor ni congelar la escritura;
-    - las cantidades llevan **topes holgados contra el abuso** (del orden de 1000 actividades, 50 eventos y formatos por
-      actividad, 20 salidas por decisión), lejos de cualquier proceso real. Fuera de tope es `estructura` al guardar y
+    - las cantidades llevan **topes holgados contra el abuso** (500 actividades y 500 decisiones —2,5 veces un proceso excepcional de 200 pasos—, 50 eventos y
+      formatos por actividad, 2000 eventos por versión, 20 salidas por decisión, 1000 en las demás listas), lejos de cualquier proceso real. Fuera de tope es `estructura` al guardar y
       se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»);
     - objetivo medido: cualquier documento dentro de los topes genera el diagrama en **menos de 1 s**.
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
