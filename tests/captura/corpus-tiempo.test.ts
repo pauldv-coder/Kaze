@@ -7,7 +7,7 @@ import { flujoDelModelo, narrarActividad, narrarProceso, sipocDe } from '@/lib/c
 import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
 import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
-import { corpusHostil } from './_corpus-hostil'
+import { corpusHostil, todoUsaTodo } from './_corpus-hostil'
 
 /* Spec §5.3 (Task 4.6c): todo lo que consume el documento es lineal. Cada documento del corpus hostil
    (dentro de los topes) pasa por cada consumidor en menos de 1 s: el mejor de dos intentos (el trabajo
@@ -61,4 +61,12 @@ describe('corpus hostil: cada consumidor en menos de 1 s', () => {
     const lentos = Object.entries(tiempos).filter(([, v]) => v >= TOPE_MS).map(([k, v]) => k + ' ' + Math.round(v) + ' ms')
     expect(lentos).toEqual([])
   }, 900_000)
+})
+
+describe('avisos de orden de los entregables', () => {
+  it('cuando todo usa todo, como mucho TOPE_AVISOS_ORDEN avisos (cada uno repite el entregable)', () => {
+    const d = todoUsaTodo()
+    const orden = M.avisos(d, d.versiones.asis).filter(a => /que entrega ACT-\d+ más adelante/.test(a.texto))
+    expect(orden).toHaveLength(M.TOPE_AVISOS_ORDEN)
+  })
 })

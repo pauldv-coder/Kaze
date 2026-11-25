@@ -137,6 +137,7 @@ describe('pools externos (C1 de la 2.ª re-revisión de la 4.6c)', () => {
     Object.values(d.versiones.asis.actividades).slice(0, 3).forEach((a, i) => { a.eventos = [{ ...M.nuevoEvento('mensaje'), id: 'e_' + i, externo: true, quien: nombres[i] }] })
     const g = generarBPMN(d, d.versiones.asis)
     if (!g.xml) throw new Error('sin diagrama')
-    expect(g.resumen.externos).toBe(1)
+    // (El proceso realista ya habla con «Cliente»: ese es otro pool.)
+    expect(g.geo.externos.map(e => e.id).filter(x => /banco/.test(x))).toEqual(['Externo_banco_de_bogota'])
   })
 })

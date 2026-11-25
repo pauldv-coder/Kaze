@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { conArticulo, tercera, aTercera, generoNumero } from '@/lib/captura/lengua'
+import { conArticulo, tercera, aTercera, generoNumero, elementos, TOPE_ELEMENTOS } from '@/lib/captura/lengua'
 import { narrarProceso, frecuenciaComun, plano } from '@/lib/captura/narrador'
 import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia, contenidoPublico } from '@/lib/captura/fotografia'
@@ -70,5 +70,18 @@ describe('narrador y fotografía con esas palabras en nombres, responsables, ver
     expect(parrafos.some(l => l.includes('«' + p + '»') || l.includes('«' + P + '»')), 'el formato se nombra').toBe(true)
     const publico = JSON.stringify(contenidoPublico(armarFotografia(d, 'asis', 1)))
     expect(publico).not.toMatch(SIN_CODIGO)
+  })
+})
+
+describe('elementos: una lista larga se lee hasta TOPE_ELEMENTOS', () => {
+  it('pasado el tope, los primeros y «otros N»; hasta el tope, tal cual', () => {
+    const muchos = Array.from({ length: 80 }, (_, i) => 'Informe ' + i).join(', ')
+    const xs = elementos(muchos)
+    expect(xs).toHaveLength(TOPE_ELEMENTOS + 1)
+    expect(xs[TOPE_ELEMENTOS - 1]).toBe('Informe ' + (TOPE_ELEMENTOS - 1))
+    expect(xs[TOPE_ELEMENTOS]).toBe('otros ' + (80 - TOPE_ELEMENTOS))
+    expect(conArticulo(xs[TOPE_ELEMENTOS])).toBe('otros ' + (80 - TOPE_ELEMENTOS))
+    const justos = Array.from({ length: TOPE_ELEMENTOS }, (_, i) => 'Informe ' + i).join('; ')
+    expect(elementos(justos)).toHaveLength(TOPE_ELEMENTOS)
   })
 })

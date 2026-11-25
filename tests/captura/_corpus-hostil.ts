@@ -92,5 +92,16 @@ export function corpusHostil(): [string, ProcesoDoc][] {
     Object.values(m.actividades).forEach((a, i) => a.eventos.forEach((e, j) => { e.tipo = tipos[j % 4]; e.texto = casiIgual('Espera', 4000, i * 4 + j); e.quien = casiIgual('Externo', 2000, i) }))
     corpus.push(['decisiones y eventos con textos largos casi iguales', d])
   }
+  // 9. Todo usa todo: cada actividad usa (en sus entradas) lo que entregan todas las demás.
+  corpus.push(['500 actividades que usan lo que entregan todas', todoUsaTodo()])
   return corpus
+}
+
+/** 500 actividades: cada una entrega «Informe i» y en sus entradas usa los informes de todas. */
+export function todoUsaTodo(): ProcesoDoc {
+  const d = procesoRealista(TOPES.actividades)
+  const acts = Object.values(d.versiones.asis.actividades)
+  const todos = acts.map((_, i) => 'Informe ' + i).join(', ')
+  acts.forEach((a, i) => { a.entregable = 'Informe ' + i; a.entradas = todos })
+  return d
 }
