@@ -156,16 +156,20 @@ export interface FormatoDelModelo {
 export function formatosDelModelo(m: Version): FormatoDelModelo[] {
   const seq = secuencia(m)
   const out: FormatoDelModelo[] = []
+  // Por llave en un Map y las actividades de cada formato en un Set (antes, `find` e `indexOf`:
+  // cuadrático con miles de formatos). Mismo orden y mismo resultado.
+  const porLlave = new Map<string, FormatoDelModelo>(), usosDe = new Map<FormatoDelModelo, Set<string>>()
   seq.forEach(s => {
     const a = m.actividades[s.clave]
     ;(a && a.formatos || []).forEach(f => {
       const llave = normalizarTexto(f.codigo || f.nombre)
       if (!llave) return
-      let x = out.find(y => y.llave === llave)
-      if (!x) { x = { llave, codigo: f.codigo, nombre: f.nombre, version: f.version, archivo: f.archivo, enlace: f.enlace, actividades: [] }; out.push(x) }
+      let x = porLlave.get(llave)
+      if (!x) { x = { llave, codigo: f.codigo, nombre: f.nombre, version: f.version, archivo: f.archivo, enlace: f.enlace, actividades: [] }; out.push(x); porLlave.set(llave, x); usosDe.set(x, new Set()) }
       if (!x.archivo && f.archivo) x.archivo = f.archivo
       if (!x.enlace && f.enlace) x.enlace = f.enlace
-      if (x.actividades.indexOf(s.clave) < 0) x.actividades.push(s.clave)
+      const usos = usosDe.get(x)!
+      if (!usos.has(s.clave)) { usos.add(s.clave); x.actividades.push(s.clave) }
     })
   })
   return out
@@ -471,6 +475,8 @@ export const bloqueada = (estado: EstadoVersion): boolean => estado === 'revisio
 
 /* ---------- revisión (avisos) ---------- */
 
+/** Avisos de «usa lo que entrega una actividad posterior»: más no ayudan a nadie a corregir. */
+export const TOPE_AVISOS_ORDEN = 50
 const norm = (s: unknown): string => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
 
 /** Un aviso de la revisión: a qué pestaña (y sub-paso, ficha o fase) lleva, y qué dice. */
@@ -511,16 +517,28 @@ export function avisos(proc: Pick<ProcesoDoc, 'disparador' | 'dueno'>, m: Versio
   enOrden.forEach(a => (a.eventos || []).forEach(e => {
     if ((e.tipo === 'limite' || e.tipo === 'error') && e.destino && e.destino !== '__fin' && !num[e.destino]) out.push({ nivel: 'alerta', tab: 'actividades', sub: 'caracterizar', clave: a.clave, texto: (num[a.clave]?.codigo || '«' + a.nombre + '»') + ': «' + TIPOS_EVENTO[e.tipo].corto + '» lleva a una actividad eliminada o sin fase.' })
   }))
-  // Entregables: si B usa lo que entrega A, A debería ir antes.
+  // Entregables: si B usa lo que entrega A, A debería ir antes. Cada texto se normaliza una vez (antes,
+  // en cada par: con 500 actividades y textos largos eran minutos), se mira el orden antes que el texto,
+  // y van como mucho TOPE_AVISOS_ORDEN avisos (cada uno repite el entregable: sin tope, un documento
+  // donde todo usa todo daba cientos de miles).
+  const normal = new Map<Actividad, string>()
+  const normalDe = (a: Actividad, t: Texto): string => { let v = normal.get(a); if (v === undefined) { v = norm(t); normal.set(a, v) } return v }
+  const entradasNorm = new Map<Actividad, string>()
+  acts.forEach(b => { if (tieneValor(b.entradas)) entradasNorm.set(b, norm(b.entradas)) })
+  let avisosOrden = 0
   acts.forEach(a => {
-    if (!tieneValor(a.entregable) || norm(a.entregable).length < 4) return
+    if (avisosOrden >= TOPE_AVISOS_ORDEN) return
+    if (!tieneValor(a.entregable) || normalDe(a, a.entregable).length < 4) return
+    const ea = normalDe(a, a.entregable)
+    const na = num[a.clave]
     acts.forEach(b => {
+      if (avisosOrden >= TOPE_AVISOS_ORDEN) return
       if (a === b || !tieneValor(b.entradas)) return
-      if (norm(b.entradas).indexOf(norm(a.entregable)) < 0) return
-      const na = num[a.clave], nb = num[b.clave]
-      if (na && nb && na.numero != null && nb.numero != null && nb.numero < na.numero) {
-        out.push({ nivel: 'alerta', tab: 'actividades', sub: 'listar', texto: nb.codigo + ' «' + b.nombre + '» usa «' + a.entregable + '», que entrega ' + na.codigo + ' más adelante. ¿Va antes?' })
-      }
+      const nb = num[b.clave]
+      if (!(na && nb && na.numero != null && nb.numero != null && nb.numero < na.numero)) return
+      if (entradasNorm.get(b)!.indexOf(ea) < 0) return
+      out.push({ nivel: 'alerta', tab: 'actividades', sub: 'listar', texto: nb.codigo + ' «' + b.nombre + '» usa «' + a.entregable + '», que entrega ' + na.codigo + ' más adelante. ¿Va antes?' })
+      avisosOrden++
     })
   })
   m.fases.forEach(f => { if (!tieneValor(f.salida) && f.actividades.length) out.push({ nivel: 'info', tab: 'fases', fase: f.id, texto: 'La fase «' + f.nombre + '» no tiene criterio de salida: ¿cuándo termina?' }) })

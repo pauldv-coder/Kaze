@@ -331,7 +331,7 @@ function narrarPaso(ctx: Contexto, k: string): PasoNarrado {
   else if (tp) oracionRuns([R('Toma ' + tp + '.')])
   else if (te) oracionRuns([R('Puede esperar ' + te + ' antes de empezar.')])
   const fr = texto(a.frecuencia)
-  if (fr && (!ctx.frecuencia || normalizarTexto(fr) !== normalizarTexto(ctx.frecuencia))) oracionRuns([R(fraseFrecuencia(fr, plural))])
+  if (fr && (!ctx.frecuencia || normalizarTexto(fr) !== normalizada(ctx.frecuencia))) oracionRuns([R(fraseFrecuencia(fr, plural))])
   const finCuerpo = main.length
   // Qué sigue.
   const sig: Siguiente = flujo.siguientes[k] || {}
@@ -425,8 +425,19 @@ export interface Relato {
   frecuencia: string | null; flujo: Flujo
 }
 
-const anexoDeCon = (anexos: Pick<Anexo, 'llave' | 'n'>[]) => (f: Formato): number | null => {
-  const x = anexos.find(y => y.llave === normalizarTexto(f.codigo || f.nombre)); return x ? x.n : null
+/** normalizarTexto del último texto pedido: la frecuencia común se comparaba normalizándola de nuevo en
+ *  cada paso (con textos largos, el texto entero por cada actividad). */
+let ultimaNormalizada: { t: string; n: string } | null = null
+const normalizada = (t: string): string => {
+  if (!ultimaNormalizada || ultimaNormalizada.t !== t) ultimaNormalizada = { t, n: normalizarTexto(t) }
+  return ultimaNormalizada.n
+}
+
+const anexoDeCon = (anexos: Pick<Anexo, 'llave' | 'n'>[]) => {
+  // El primero de cada llave, en un Map (antes, `find` por formato: cuadrático).
+  const n = new Map<string, number>()
+  anexos.forEach(y => { if (!n.has(y.llave)) n.set(y.llave, y.n) })
+  return (f: Formato): number | null => n.get(normalizarTexto(f.codigo || f.nombre)) ?? null
 }
 
 export function narrarProceso(proc: ProcesoNarrable, m: Version, op?: OpcionesRelato | null): Relato {
@@ -463,7 +474,8 @@ export function narrarProceso(proc: ProcesoNarrable, m: Version, op?: OpcionesRe
 
   /* En pocas palabras */
   const roles: string[] = []
-  enFase.forEach(s => { const r = m.actividades[s.clave].responsable; if (tieneValor(r) && !roles.some(x => normalizarTexto(x) === normalizarTexto(r))) roles.push(String(r).trim()) })
+  const rolesVistos = new Set<string>()   // normalizado una vez (antes, `some` normalizaba todos: cuadrático)
+  enFase.forEach(s => { const r = m.actividades[s.clave].responsable; if (!tieneValor(r)) return; const k = normalizarTexto(r); if (!rolesVistos.has(k)) { rolesVistos.add(k); roles.push(String(r).trim()) } })
   const resumen: Parrafo[] = []
   const r1 = [R('Este procedimiento cuenta cómo se hace el proceso ' + cita(proc.nombre || 'sin nombre') + ': quién hace cada paso, con qué y qué entrega. ')].concat(limitesProceso(proc))
   const nF = fases.length, nP = enFase.length
@@ -509,7 +521,24 @@ export function sipocDe(proc: ProcesoNarrable, m: Version, flujo?: Flujo | null)
   const fl = flujo || flujoDelModelo(m)
   const { enFase } = fl
   const acts = enFase.map(s => m.actividades[s.clave])
-  const agregar = (xs: ItemSipoc[], t: string | null, extra?: { externo: boolean }) => { const v = sinPunto(t); if (!v) return; if (!xs.some(x => normalizarTexto(x.t) === normalizarTexto(v))) xs.push(Object.assign({ t: mayus1(v) }, extra || {})) }
+  // Sin repetir: cada texto se normaliza una vez y se busca en un Set por lista (antes, `some` normalizaba
+  // toda la lista en cada agregado: cuadrático, y con textos al tope bloqueaba /aprobar/[token]).
+  // Se guarda la llave de lo que queda en la lista (mayus1(v)) y se busca la del nuevo (v): lo mismo que
+  // comparaba `some`.
+  const vistos = new Map<ItemSipoc[], Set<string>>()
+  // `llave`: normalizarTexto(t) si ya se calculó; vale si sinPunto no cambió el texto (casi siempre: los
+  // elementos ya vienen sin punto final).
+  const agregar = (xs: ItemSipoc[], t: string | null, extra?: { externo: boolean }, llave?: string) => {
+    const v = sinPunto(t); if (!v) return
+    let s = vistos.get(xs); if (!s) vistos.set(xs, s = new Set())
+    const n = llave !== undefined && v === t ? llave : normalizarTexto(v)
+    if (s.has(n)) return
+    const t2 = mayus1(v), c = v.charAt(0)
+    // mayus1 solo cambia la primera letra; si al volver a minúscula queda igual (casi siempre), la llave
+    // es la misma y no hace falta normalizar el texto entero otra vez.
+    s.add(c.toUpperCase().toLowerCase() === c.toLowerCase() ? n : normalizarTexto(t2))
+    xs.push(Object.assign({ t: t2 }, extra || {}))
+  }
   const producidos = new Set<string>()
   acts.forEach(a => { if (tieneValor(a.entregable)) elementos(a.entregable).forEach(x => producidos.add(normalizarTexto(x))) })
   const consumidos = new Set<string>()
@@ -520,7 +549,7 @@ export function sipocDe(proc: ProcesoNarrable, m: Version, flujo?: Flujo | null)
   acts.forEach(a => (a.eventos || []).forEach(e => { if (e.tipo === 'mensaje' && e.externo && tieneValor(e.quien)) agregar(proveedores, e.quien, { externo: true }) }))
 
   const entradas: ItemSipoc[] = []
-  acts.forEach(a => { if (tieneValor(a.entradas)) elementos(a.entradas).forEach(x => { if (!producidos.has(normalizarTexto(x))) agregar(entradas, x) }) })
+  acts.forEach(a => { if (tieneValor(a.entradas)) elementos(a.entradas).forEach(x => { const n = normalizarTexto(x); if (!producidos.has(n)) agregar(entradas, x, undefined, n) }) })
   acts.forEach(a => (a.eventos || []).forEach(e => { if (e.tipo === 'mensaje' && tieneValor(e.texto) && (e.externo || tieneValor(e.quien))) agregar(entradas, e.texto) }))
 
   const proceso: Sipoc['proceso'] = []
@@ -533,7 +562,7 @@ export function sipocDe(proc: ProcesoNarrable, m: Version, flujo?: Flujo | null)
 
   const salidas: ItemSipoc[] = []
   ;(proc.resultados || []).forEach(r => agregar(salidas, r))
-  acts.forEach(a => { if (tieneValor(a.entregable)) elementos(a.entregable).forEach(x => { if (tieneValor(a.receptor) || !consumidos.has(normalizarTexto(x))) agregar(salidas, x) }) })
+  acts.forEach(a => { if (tieneValor(a.entregable)) elementos(a.entregable).forEach(x => { const n = normalizarTexto(x); if (tieneValor(a.receptor) || !consumidos.has(n)) agregar(salidas, x, undefined, n) }) })
 
   const clientes: ItemSipoc[] = []
   if (tieneValor(proc.cliente)) agregar(clientes, proc.cliente, { externo: !!proc.clienteExterno })
