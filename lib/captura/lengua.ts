@@ -292,24 +292,41 @@ const capitalizada = (w: string): boolean => /^[A-ZÁÉÍÓÚÑ]/.test(w)
 
 /* ¿El texto es un nombre propio (una persona, una marca, un sistema con nombre)? */
 export function esNombrePropio(texto: string | null | undefined, modo?: Modo): boolean {
-  const ps = String(texto || '').trim().split(/\s+/).filter(Boolean)
-  if (!ps.length) return false
-  const w0 = ps[0].replace(/[.,;:]+$/, '')
+  // Palabra a palabra y solo hasta donde hace falta (antes se partía y se pasaba a minúsculas el texto
+  // entero en cada llamada: con textos de 50 000 caracteres, segundos por relato). Mismo resultado:
+  // basta saber si hay más palabras y si todas las que no son conectores van con mayúscula.
+  const palabras = /\S+/g
+  const p0 = palabras.exec(String(texto || ''))
+  if (!p0) return false
+  const w0 = p0[0].replace(/[.,;:]+$/, '')
   if (esAcronimo(w0) || mayusInterna(w0)) return true
   if (MARCAS.has(bajo(w0))) return true
-  const sig = ps.slice(1).filter(w => !CONECTORES_NOMBRE.has(bajo(w)))
-  if (sig.length && sig.every(w => capitalizada(w))) return !ROLES.has(bajo(w0)) && !(modo === 'herramienta' && SUST_COMUNES_HERRAMIENTA.has(bajo(w0)))
-  if (!sig.length && ps.length === 1 && modo === 'herramienta') return capitalizada(w0) && !SUST_COMUNES_HERRAMIENTA.has(bajo(w0))
-  if (!sig.length && ps.length === 1 && modo === 'rol') return capitalizada(w0) && !ROLES.has(bajo(w0)) && !/(ción|sión|dad|ía|ista|nte|or|ora|ero|era|ario|aria|ado|ada)$/i.test(w0)
+  let hayMas = false, nSig = 0, todasCapitalizadas = true
+  for (let p = palabras.exec(String(texto || '')); p; p = palabras.exec(String(texto || ''))) {
+    hayMas = true
+    if (CONECTORES_NOMBRE.has(bajo(p[0]))) continue
+    nSig++
+    if (!capitalizada(p[0])) { todasCapitalizadas = false; break }
+  }
+  if (nSig && todasCapitalizadas) return !ROLES.has(bajo(w0)) && !(modo === 'herramienta' && SUST_COMUNES_HERRAMIENTA.has(bajo(w0)))
+  if (!nSig && !hayMas && modo === 'herramienta') return capitalizada(w0) && !SUST_COMUNES_HERRAMIENTA.has(bajo(w0))
+  if (!nSig && !hayMas && modo === 'rol') return capitalizada(w0) && !ROLES.has(bajo(w0)) && !/(ción|sión|dad|ía|ista|nte|or|ora|ero|era|ario|aria|ado|ada)$/i.test(w0)
   return false
 }
+/** La primera palabra de un texto ya recortado (lo que daba `t.split(/\s+/)[0]`, sin partirlo entero). */
+const primera = (t: string): string => (/^\S*/.exec(t) as RegExpExecArray)[0]
 
 /* Primera letra en minúscula, salvo siglas, marcas o nombres propios. */
 export function minus1(texto: string | null | undefined, modo?: Modo): string {
   const t = String(texto || '').trim()
   if (!t) return t
-  if (esNombrePropio(t, modo)) return t
-  const w0 = t.split(/\s+/)[0]
+  return minus1Sabiendo(t, modo, esNombrePropio(t, modo))
+}
+/** minus1 de un texto ya recortado del que ya se sabe si es nombre propio (conArticulo lo preguntaba dos
+ *  veces, y con textos largos cada pregunta recorre el texto). */
+function minus1Sabiendo(t: string, modo: Modo | undefined, propio: boolean): string {
+  if (propio) return t
+  const w0 = primera(t)
   if (esAcronimo(w0) || mayusInterna(w0)) return t
   return t.charAt(0).toLowerCase() + t.slice(1)
 }
@@ -323,8 +340,7 @@ export const cita = (t: string | null | undefined): string => '«' + sinPunto(t)
 export function conArticulo(texto: string | null | undefined, modo?: Modo): string {
   const t = String(texto || '').trim().replace(/\s+/g, ' ')
   if (!t) return t
-  const ps = t.split(' ')
-  const w0 = ps[0].replace(/[.,;:]+$/, '')
+  const w0 = primera(t).replace(/[.,;:]+$/, '')
   const b0 = bajo(w0)
   if (/^[«"“(¿¡]/.test(t)) return t
   if (DET.has(b0) || PREP.has(b0) || NUMERALES.test(b0)) return minus1(t, modo)
@@ -336,7 +352,8 @@ export function conArticulo(texto: string | null | undefined, modo?: Modo): stri
   if (esNombrePropio(t, modo)) return t
   const { g, n, a } = generoNumero(w0, modo)
   const art = n === 'p' ? (g === 'f' ? 'las' : 'los') : (g === 'f' && !a ? 'la' : 'el')
-  return art + ' ' + minus1(t, modo)
+  // Aquí ya se sabe que no es nombre propio (y `t` ya está recortado): minus1 no lo vuelve a preguntar.
+  return art + ' ' + minus1Sabiendo(t, modo, false)
 }
 /* Preposición + frase: contrae «de el» y «a el». */
 export function conPrep(prep: string, frase: string | null | undefined): string {
@@ -359,6 +376,11 @@ export function lista(items: string[] | null | undefined, conj?: string): string
   return xs.slice(0, -1).join(', ') + ' ' + c + ' ' + ult
 }
 /* Parte un campo de texto en elementos: por líneas, punto y coma o comas (si no hay más). */
+/** Elementos de una lista que se leen (spec §5.3): un campo puede traer miles («a; b; c…» en 50 000
+ *  caracteres), y el relato los recorre todos con la gramática por cada paso. Un procedimiento real
+ *  lista unos pocos; pasado el tope, los primeros y «otros N» (un determinante: se narra tal cual). */
+export const TOPE_ELEMENTOS = 50
+
 export function elementos(texto: string | null | undefined): string[] {
   const t = String(texto || '').trim()
   if (!t) return []
@@ -366,6 +388,7 @@ export function elementos(texto: string | null | undefined): string[] {
   if (xs.length === 1 && /,/.test(xs[0]) && !/\b(que|si|cuando|porque|pero)\b/i.test(xs[0]) && xs[0].split(',').every(s => s.trim().split(/\s+/).length <= 5)) {
     xs = xs[0].split(/,|\s+y\s+/).map(s => s.trim()).filter(Boolean)
   }
+  if (xs.length > TOPE_ELEMENTOS) return xs.slice(0, TOPE_ELEMENTOS).map(sinPunto).concat(['otros ' + (xs.length - TOPE_ELEMENTOS)])
   return xs.map(sinPunto)
 }
 
