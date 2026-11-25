@@ -11,8 +11,9 @@
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11.
-   - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie. */
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+   - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
+   - El diagrama (generarBPMN y revisarDiagrama) se calcula solo en el cliente y diferido (spec §5.3). */
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
@@ -52,7 +53,8 @@ export interface ComunPestana {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; bloq: boolean
   cambiar: Cambiar; seleccion: string | null; setSeleccion: (clave: string | null) => void; ir: Ir
   extRev: number; sub: Subvista | null; focoFase: string | null; avisar: (texto: string) => void
-  revision: ResultadoRevision; deshacer: () => void; rehacer: () => void
+  /** La revisión del diagrama; null mientras el cliente la calcula (no se calcula en el servidor). */
+  revision: ResultadoRevision | null; deshacer: () => void; rehacer: () => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
 }
@@ -69,6 +71,9 @@ export interface EditorProps {
 /** Una excepción que no es de red (la navegación de Next con la sesión caducada, un bug) se relanza
  *  FUERA de la cola y de cualquier promesa: Next escucha `error`/`unhandledrejection` y navega con el
  *  `NEXT_REDIRECT` (node_modules/next/dist/client/components/app-router.js:181-197). */
+/** Para `useSyncExternalStore`: «¿estamos en el cliente?» no cambia nunca, no hay a qué suscribirse. */
+const sinSuscripcion = (): (() => void) => () => {}
+
 const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
 
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
@@ -330,7 +335,17 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const nRev = modelo.decisiones.filter(d => revisarDecision(d, seq).length || !d.origen || !modelo.actividades[d.origen]).length
   const etiqueta = (version === 'tobe' ? 'To-Be' : 'As-Is') + ' v' + modelo.numero
   // La revisión del diagrama (con las opciones por defecto): bloquea las exportaciones si hay errores.
-  const revision = useMemo(() => revisarDiagrama(local, modelo, generarBPMN(local, modelo)), [local, modelo])
+  // Spec §5.3: solo en el cliente y diferida. En el servidor (y en el render de hidratación) no se
+  // calcula: bloqueaba el event loop con procesos grandes. Con `useDeferredValue`, escribir no espera al
+  // diagrama: React pinta primero con la revisión anterior y la recalcula en segundo plano.
+  const enCliente = useSyncExternalStore(sinSuscripcion, () => true, () => false)
+  const localDiferido = useDeferredValue(local)
+  const versionDiferida = useDeferredValue(version)
+  const revision = useMemo(() => {
+    if (!enCliente) return null
+    const m = localDiferido.versiones[versionDiferida] ?? localDiferido.versiones.asis
+    return revisarDiagrama(localDiferido, m, generarBPMN(localDiferido, m))
+  }, [enCliente, localDiferido, versionDiferida])
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo }
   const versiones: VersionSelector[] = [{ id: 'asis', tipo: 'asis', version: local.versiones.asis.numero, estado: local.versiones.asis.estado }]
@@ -349,7 +364,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           onCrearTobe={local.versiones.tobe ? undefined : () => setConfTobe(true)}
           tab={vista.tab} onCambiarTab={t => ir(t)}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
-          alertaActividades={nRev > 0} alertaDiagrama={revision.errores.length > 0} />
+          alertaActividades={nRev > 0} alertaDiagrama={!!revision && revision.errores.length > 0} />
         <div className="contenido">
           {confTobe && (
             // Crear el To-Be es una server action (4.12): el botón ocupa su sitio desde ya.
