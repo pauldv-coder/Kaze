@@ -87,3 +87,29 @@ describe('el documento más hostil dentro de los topes genera el diagrama en men
     expect(ms).toBeLessThan(TOPE_MS)
   }, 120_000)
 })
+
+describe('las partes que dejaron de ser cuadráticas dan lo mismo que antes', () => {
+  it('un proceso hostil con el presupuesto agotado a propósito: mismo XML que con los recorridos completos', () => {
+    // Huella tomada antes de indexar etiquetas, XML y fases (f9195b0, bef1c43), con el mismo presupuesto.
+    const d = procesoHostil({ actividades: 120, eventosPorActividad: 3, decisiones: 60, salidasPorDecision: 4, roles: 40 })
+    expect(huella(generarBPMN(d, d.versiones.asis, { presupuestoRutas: 500_000 }).xml)).toBe('e095f6e6e96ff54c')
+  })
+  it('un conector guardado que pasa por encima de una forma es un error de la revisión, con sus nombres', () => {
+    const d = procesoRealista(35)
+    const g0 = generarBPMN(d, d.versiones.asis)
+    if (!g0.geo) throw new Error('sin diagrama')
+    const geo = g0.geo
+    const fr = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map(Math.round).join(',')
+    // El conector que sale de ACT-02, guardado recto hasta muy a la derecha: cruza las formas de por medio.
+    const [id, c] = Object.entries(geo.conectores).find(([, k]) => k.src === 'Act_a_0001' && !k.mensaje)!
+    const a = geo.final[c.src], b = geo.final[c.tgt], lejos = geo.final['Act_a_0020']
+    const y = a.y + a.h / 2
+    const puntos: [number, number][] = [[a.x + a.w, y], [lejos.x + lejos.w + 20, y], [lejos.x + lejos.w + 20, b.y + b.h / 2], [b.x + b.w, b.y + b.h / 2]]
+    const g = generarBPMN(d, d.versiones.asis, { ajustes: { rutas: { [id]: { firma: fr(a) + '|' + fr(b), puntos } } } })
+    const r = revisarDiagrama(d, d.versiones.asis, g)
+    const pisa = r.errores.filter(e => /pasa por encima de/.test(e.texto))
+    expect(pisa).toHaveLength(1)
+    expect(pisa[0].ids).toEqual([id])
+    expect(pisa[0].texto).toMatch(/^El conector de ACT-02 a .+ pasa por encima de .*ACT-\d\d/)
+  })
+})
