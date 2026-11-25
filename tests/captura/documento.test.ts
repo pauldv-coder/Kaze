@@ -607,7 +607,7 @@ describe('ronda 3 de la revisión adversarial', () => {
  *  estructura; al cargar, se recorta a los primeros, y el aviso dice que es un tope. */
 describe('las cantidades tienen tope', () => {
   const casos: [string, number, (d: ProcesoDoc, n: number) => void, (d: ProcesoDoc) => number][] = [
-    ['actividades', 1000, (d, n) => {
+    ['actividades', 500, (d, n) => {
       const m = d.versiones.asis
       for (let i = Object.keys(m.actividades).length; i < n; i++) { const k = 'a_x' + i; m.actividades[k] = M.nuevaActividad('X', { clave: k }); m.sinFase.push(k) }
     }, d => Object.keys(d.versiones.asis.actividades).length],
@@ -620,7 +620,7 @@ describe('las cantidades tienen tope', () => {
     }, d => Object.values(d.versiones.asis.actividades).reduce((t, a) => t + a.eventos.length, 0)],
     ['formatos de una actividad', 50, (d, n) => { d.versiones.asis.actividades.a_cuadre.formatos = Array.from({ length: n }, (_, i) => M.nuevoFormato({ id: 'fm' + i, nombre: 'F' + i })) },
       d => d.versiones.asis.actividades.a_cuadre.formatos.length],
-    ['decisiones', 1000, (d, n) => { d.versiones.asis.decisiones = Array.from({ length: n }, (_, i) => M.nuevaDecision({ clave: 'd' + i, origen: 'a_cuadre' })) },
+    ['decisiones', 500, (d, n) => { d.versiones.asis.decisiones = Array.from({ length: n }, (_, i) => M.nuevaDecision({ clave: 'd' + i, origen: 'a_cuadre' })) },
       d => d.versiones.asis.decisiones.length],
     ['salidas de una decisión', 20, (d, n) => { d.versiones.asis.decisiones[0].salidas = Array.from({ length: n }, () => ({ condicion: 'c', destino: null, porDefecto: false, clase: null })) },
       d => d.versiones.asis.decisiones[0].salidas.length],
