@@ -86,6 +86,20 @@ function ultimoMenorIgual(a: number[], v: number): number {
   return lo - 1
 }
 
+/** Los valores de `base` (redondeados, únicos, ordenados) dentro de [lo - 0.5, hi + 0.5], con los de
+ *  `extra` (se redondean) que también caigan ahí: únicos y ordenados, como `uniq(todo).filter(enV)`. */
+function ventana(base: number[], extra: number[], lo: number, hi: number): number[] {
+  const desde = primeroMayorIgual(base, lo - 0.5), hasta = ultimoMenorIgual(base, hi + 0.5)
+  const ex = uniq(extra).filter(v => v >= lo - 0.5 && v <= hi + 0.5)
+  const out: number[] = []
+  let i = desde, j = 0
+  while (i <= hasta || j < ex.length) {
+    const v = j >= ex.length || (i <= hasta && base[i] <= ex[j]) ? base[i++] : ex[j++]
+    if (!out.length || out[out.length - 1] !== v) out.push(v)
+  }
+  return out
+}
+
 const esLinea = (h: DestinoRuta): h is MetaLinea => (h as Partial<MetaLinea>).linea != null
 
 /* Punto de anclaje de un lado de una forma (rect o rombo/círculo: mismo punto medio del lado). */
@@ -194,6 +208,27 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     return null
   }
 
+  /** Bordes redondeados, únicos y ordenados de los obstáculos no excluidos, con los canales. */
+  const bordes = new Map<string, { xs: number[]; ys: number[] }>()
+  function bordesPara(excluir: ReadonlySet<string> | undefined): { xs: number[]; ys: number[] } {
+    const clave = excluir ? [...excluir].sort().join(' ') : ''
+    let b = bordes.get(clave)
+    if (!b) {
+      const xs: number[] = [], ys: number[] = []
+      obstaculos.forEach(o => {
+        if (excluir && excluir.has(o.id)) return
+        // Como antes: con un número que no es finito, la condición de la ventana nunca se cumplía.
+        if (Number.isFinite(o.x) && Number.isFinite(o.w)) xs.push(o.x, o.x + o.w)
+        if (Number.isFinite(o.y) && Number.isFinite(o.h)) ys.push(o.y, o.y + o.h)
+      })
+      ;(canales.xs || []).forEach(x => xs.push(x))
+      ;(canales.ys || []).forEach(y => ys.push(y))
+      b = { xs: uniq(xs).filter(Number.isFinite), ys: uniq(ys).filter(Number.isFinite) }
+      bordes.set(clave, b)
+    }
+    return b
+  }
+
   function buscar(s: Punto, d0: number, t: Punto | null, dF: number, linea: number | null, holgura: number, op: OpcionesRuta, tope: number): Camino | null {
     if (gastado >= presupuesto) return null
     const area = op.area ?? areaRuteador
@@ -203,19 +238,17 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     const minX = Math.max(area.x1, Math.min(s.x, t ? t.x : s.x) - holgura), maxX = Math.min(area.x2, Math.max(s.x, t ? t.x : s.x) + holgura)
     const yMeta = linea != null ? linea : null
     const minY = Math.max(area.y1, Math.min(s.y, t ? t.y : yMeta ?? 0) - holgura), maxY = Math.min(yMeta != null ? Math.max(area.y2, yMeta) : area.y2, Math.max(s.y, t ? t.y : yMeta ?? 0) + holgura)
-    const enV = (v: number, a: number, b: number): boolean => v >= a - 0.5 && v <= b + 0.5
-    let xs = [s.x, minX, maxX], ys = [s.y, minY, maxY]
-    if (t) { xs.push(t.x); ys.push(t.y) }
-    if (yMeta != null) ys.push(yMeta)
-    obstaculos.forEach(o => {
-      if (excluir && excluir.has(o.id)) return
-      if (o.x + o.w >= minX - 1 && o.x <= maxX + 1) xs.push(o.x, o.x + o.w)
-      if (o.y + o.h >= minY - 1 && o.y <= maxY + 1) ys.push(o.y, o.y + o.h)
-    })
-    ;(canales.xs || []).forEach(x => xs.push(x))
-    ;(canales.ys || []).forEach(y => ys.push(y))
-    xs = uniq(xs).filter(x => enV(x, minX, maxX))
-    ys = uniq(ys).filter(y => enV(y, minY, maxY))
+    // Las líneas candidatas: los bordes de los obstáculos y los canales que caen en la ventana, más los
+    // extremos. Los bordes vienen ya redondeados y ordenados (`bordesPara`, una vez por juego de
+    // excluidos); aquí solo se toma la ventana con dos búsquedas binarias (antes, cada búsqueda recorría
+    // y ordenaba todos los obstáculos). Mismo conjunto: un borde redondeado dentro de la ventana es de un
+    // obstáculo que la toca, y lo de fuera la condición de la ventana lo quitaba igual.
+    const b = bordesPara(excluir)
+    const xsExtra = [s.x, minX, maxX], ysExtra = [s.y, minY, maxY]
+    if (t) { xsExtra.push(t.x); ysExtra.push(t.y) }
+    if (yMeta != null) ysExtra.push(yMeta)
+    const xs = ventana(b.xs, xsExtra, minX, maxX)
+    const ys = ventana(b.ys, ysExtra, minY, maxY)
     const W = xs.length, H = ys.length
     const ix = new Map(xs.map((x, i): [number, number] => [x, i])), iy = new Map(ys.map((y, i): [number, number] => [y, i]))
     const sx = ix.get(Math.round(s.x)), sy = iy.get(Math.round(s.y))
