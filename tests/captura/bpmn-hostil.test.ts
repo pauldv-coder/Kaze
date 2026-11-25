@@ -121,3 +121,16 @@ describe('crearRuteador: un obstáculo con NaN no desactiva el tope de celdas', 
     expect(performance.now() - t0).toBeLessThan(TOPE_MS)
   })
 })
+
+describe('crearRuteador: lo que recorre `dentro` cuenta para el presupuesto (M2)', () => {
+  it('consultar una celda con 3000 obstáculos gasta 3000, y con presupuesto chico la ruta se agota', () => {
+    const muchos = Array.from({ length: 3000 }, (_, i) => ({ x: 10 + (i % 50), y: 10 + Math.floor(i / 50), w: 1, h: 1, id: 'o' + i }))
+    const r = crearRuteador({ obstaculos: muchos, canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 } })
+    const antes = r.trabajo()
+    r.dentro(60, 60)
+    expect(r.trabajo() - antes).toBe(3000)
+    const chico = crearRuteador({ obstaculos: muchos, canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 }, presupuesto: 20_000 })
+    chico.ruta({ rect: { x: 0, y: 0, w: 5, h: 5 }, lados: ['E'] }, { rect: { x: 100, y: 100, w: 5, h: 5 }, lados: ['O'] })
+    expect(chico.agotado()).toBe(true)
+  })
+})

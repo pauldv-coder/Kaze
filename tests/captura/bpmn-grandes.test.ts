@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
-import { generarBPMN, PRESUPUESTO_RUTAS } from '@/lib/captura/bpmn/generar'
+import { generarBPMN, PRESUPUESTO_RUTAS, TOPE_POOLS } from '@/lib/captura/bpmn/generar'
+import * as M from '@/lib/captura/modelo'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { procesoHostil, procesoRealista, type CantidadesHostiles } from './_procesos-grandes'
 import { leerDocumento } from '@/lib/captura/documento'
@@ -114,5 +115,28 @@ describe('las partes que dejaron de ser cuadráticas dan lo mismo que antes', ()
     expect(pisa).toHaveLength(1)
     expect(pisa[0].ids).toEqual([id])
     expect(pisa[0].texto).toMatch(/^El conector de ACT-02 a .+ pasa por encima de .*ACT-\d\d/)
+  })
+})
+
+describe('pools externos (C1 de la 2.ª re-revisión de la 4.6c)', () => {
+  it('pasado el tope de pools distintos, los mensajes con los demás salen sin pool y se avisa', () => {
+    const d = procesoRealista(40)
+    Object.values(d.versiones.asis.actividades).forEach((a, i) => {
+      a.eventos = [{ ...M.nuevoEvento('mensaje'), id: 'e_' + i, externo: true, quien: 'Proveedor externo de servicios generales ' + i }]
+    })
+    const g = generarBPMN(d, d.versiones.asis)
+    if (!g.xml) throw new Error('sin diagrama')
+    expect(g.resumen.externos).toBe(TOPE_POOLS)
+    expect(g.avisos.map(a => a.texto).join(' ')).toMatch(new RegExp('más de ' + TOPE_POOLS + ' organizaciones externas'))
+    // Dos nombres que solo difieren después del carácter 40 son dos pools, con ids distintos.
+    expect(new Set(g.geo.externos.map(e => e.id)).size).toBe(TOPE_POOLS)
+  })
+  it('el mismo nombre (sin tildes ni mayúsculas que lo distingan) es el mismo pool', () => {
+    const d = procesoRealista(35)
+    const nombres = ['Banco de Bogotá', 'banco de bogota', 'BANCO DE BOGOTÁ ']
+    Object.values(d.versiones.asis.actividades).slice(0, 3).forEach((a, i) => { a.eventos = [{ ...M.nuevoEvento('mensaje'), id: 'e_' + i, externo: true, quien: nombres[i] }] })
+    const g = generarBPMN(d, d.versiones.asis)
+    if (!g.xml) throw new Error('sin diagrama')
+    expect(g.resumen.externos).toBe(1)
   })
 })
