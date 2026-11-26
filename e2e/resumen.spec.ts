@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import {
   crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E, crearSolicitudRetiradaE2E, guardarComoOtroE2E,
 } from './_datos'
@@ -20,6 +20,16 @@ const cambiarPrefijo = (page: Page) => page.getByRole('button', { name: 'Cambiar
 const objetivo = (page: Page) => page.getByLabel('Objetivo', { exact: true })
 const indicador = (page: Page) => page.locator('.kz-head .kz-save__txt')
 const doc = async () => (await leerProcesoE2E(id)).documento
+const vinculosDe = (page: Page) => {
+  const v = page.getByRole('region', { name: 'Vínculos' })
+  return { cliente: v.getByLabel('Cliente', { exact: true }), a3: v.getByLabel('Proyecto A3', { exact: true }) }
+}
+const valorDe = async (sel: Locator, texto: string): Promise<string> => {
+  const v = await sel.locator('option', { hasText: texto }).getAttribute('value')
+  if (!v) throw new Error('Sin la opción ' + texto)
+  return v
+}
+const esAccion = (m: string, h: Record<string, string>) => m === 'POST' && !!h['next-action']
 
 async function abrir(page: Page) {
   await page.goto(`/procesos/${id}`)
@@ -75,6 +85,8 @@ test('C4 · el prefijo cambia los códigos y se guarda', async ({ page }) => {
   await cambiarPrefijo(page).click()
   await expect(codigos(page).first()).toHaveText('CBX-01-P3GM')
   await expect(prefijo(page)).toHaveValue('CBX')
+  // Sin nada que cambiar, el botón queda apagado pero no suelta el foco.
+  await expect(cambiarPrefijo(page)).toBeFocused()
   await expect.poll(async () => (await leerProcesoE2E(id)).prefijo).toBe('CBX')
   await page.reload()
   await expect(codigos(page).first()).toHaveText('CBX-01-P3GM')
@@ -113,7 +125,6 @@ test('C4 · lo que se edita mientras viaja el prefijo sale después, con el rev 
   const orden: string[] = []
   let soltar!: () => void
   const suelto = new Promise<void>(r => { soltar = r })
-  const esAccion = (m: string, h: Record<string, string>) => m === 'POST' && !!h['next-action']
   await page.route(`**/procesos/${id}**`, async route => {
     const req = route.request()
     const cuerpo = req.postData() ?? ''
@@ -129,6 +140,10 @@ test('C4 · lo que se edita mientras viaja el prefijo sale después, con el rev 
   await prefijo(page).fill('CBY')
   await cambiarPrefijo(page).click()
   await expect.poll(() => orden).toEqual(['prefijo sale'])
+  // Mientras viaja, el botón queda apagado sin soltar el foco, y el campo no se puede editar.
+  await expect(cambiarPrefijo(page)).toBeFocused()
+  await expect(cambiarPrefijo(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(prefijo(page)).toHaveAttribute('readonly', '')
   await objetivo(page).fill('Durante el prefijo')
   await objetivo(page).press('Tab')
   // Más que la demora del guardado: la cola lo retiene mientras la acción tiene el rev.
@@ -171,6 +186,58 @@ test('C4 · si lo pendiente choca con otra persona, el prefijo no sale', async (
   expect((await leerProcesoE2E(id)).prefijo).toBe('CBM')
 })
 
+test('C4 · con Enter, el prefijo no pierde el foco, y su error queda ligado al campo', async ({ page }) => {
+  await abrir(page)
+  await prefijo(page).fill('x')
+  await prefijo(page).press('Enter')
+  await expect(page.getByText('El prefijo lleva de 2 a 4 letras o números.')).toBeVisible()
+  await expect(prefijo(page)).toBeFocused()
+  await expect(prefijo(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(prefijo(page)).toHaveAccessibleDescription(/El prefijo lleva de 2 a 4 letras o números\./)
+  let sale = false
+  let soltar!: () => void
+  const suelto = new Promise<void>(r => { soltar = r })
+  await page.route(`**/procesos/${id}**`, async route => {
+    const req = route.request()
+    if (esAccion(req.method(), req.headers()) && (req.postData() ?? '').includes('"CBT"')) { sale = true; await suelto }
+    await route.continue()
+  })
+  await prefijo(page).fill('CBT')
+  await expect(prefijo(page)).not.toHaveAttribute('aria-invalid', 'true')
+  await prefijo(page).press('Enter')
+  await expect.poll(() => sale).toBe(true)
+  await expect(prefijo(page)).toBeFocused()
+  await expect(prefijo(page)).toHaveAttribute('readonly', '')
+  soltar()
+  await expect(codigos(page).first()).toHaveText('CBT-01-P3GM')
+  await expect(prefijo(page)).toBeFocused()
+  await expect(prefijo(page)).not.toHaveAttribute('readonly', '')
+})
+
+test('C4 · si la acción del prefijo falla de forma inesperada, el campo no se queda bloqueado', async ({ page }) => {
+  await abrir(page)
+  let fallos = 0
+  await page.route(`**/procesos/${id}**`, async route => {
+    const req = route.request()
+    if (esAccion(req.method(), req.headers()) && (req.postData() ?? '').includes('"CBU"') && fallos === 0) {
+      fallos++
+      await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Server Error' })
+      return
+    }
+    await route.continue()
+  })
+  await prefijo(page).fill('CBU')
+  await cambiarPrefijo(page).click()
+  await expect.poll(() => fallos).toBe(1)
+  await expect(prefijo(page)).toBeEditable()
+  await expect(cambiarPrefijo(page)).toBeEnabled()
+  await expect(codigos(page).first()).toHaveText('CBM-01-P3GM')
+  // El segundo intento entra.
+  await cambiarPrefijo(page).click()
+  await expect(codigos(page).first()).toHaveText('CBU-01-P3GM')
+  await expect.poll(async () => (await leerProcesoE2E(id)).prefijo).toBe('CBU')
+})
+
 test('C4 · con un envío hecho, el prefijo queda fijo', async ({ page }) => {
   await crearSolicitudRetiradaE2E(id)
   await abrir(page)
@@ -203,6 +270,100 @@ test('C5 · vínculos: cambiar el cliente vacía el A3, y el A3 solo lista los d
   await page.reload()
   await expect(cliente.locator('option:checked')).toHaveText('Logística Sur')
   await expect(a3.locator('option:checked')).toHaveText('Sin proyecto A3')
+})
+
+test('C5 · con el teclado, las flechas no escriben: se confirma con Enter o al salir, sin perder el foco ni el A3', async ({ page }) => {
+  await abrir(page)
+  const { cliente, a3 } = vinculosDe(page)
+  await a3.selectOption({ label: 'A3-014 · Reducir reprocesos en conciliaciones' })
+  await expect.poll(async () => (await leerProcesoE2E(id)).projectId).not.toBeNull()
+  const antes = await leerProcesoE2E(id)
+  const logistica = await valorDe(cliente, 'Logística Sur')
+  const manufactura = await valorDe(cliente, 'Manufactura Délano')
+  // A qué cliente apunta cada escritura de los vínculos que sale.
+  const enviados: string[] = []
+  let soltar!: () => void
+  const suelto = new Promise<void>(r => { soltar = r })
+  await page.route(`**/procesos/${id}**`, async route => {
+    const req = route.request()
+    const cuerpo = req.postData() ?? ''
+    if (esAccion(req.method(), req.headers())) {
+      if (cuerpo.includes(logistica)) enviados.push('Logística')
+      if (cuerpo.includes(manufactura)) { enviados.push('Manufactura'); await suelto }
+    }
+    await route.continue()
+  })
+  await cliente.focus()
+  await cliente.press('ArrowDown')
+  await cliente.press('ArrowDown')
+  await expect(cliente.locator('option:checked')).toHaveText('Manufactura Délano')
+  await expect(cliente).toBeFocused()
+  // De vuelta a donde estaba y fuera: no había nada que escribir, y el A3 sigue.
+  await cliente.press('ArrowUp')
+  await cliente.press('ArrowUp')
+  await expect(cliente.locator('option:checked')).toHaveText('Despacho Andrade & Vega')
+  await cliente.press('Tab')
+  await page.waitForTimeout(1000)
+  expect(enviados).toEqual([])
+  expect((await leerProcesoE2E(id)).projectId).toBe(antes.projectId)
+  await expect(a3.locator('option:checked')).toHaveText('A3-014 · Reducir reprocesos en conciliaciones')
+  // Enter confirma lo elegido, en una sola escritura; mientras viaja, el foco sigue en el selector.
+  await cliente.focus()
+  await cliente.press('ArrowDown')
+  await cliente.press('ArrowDown')
+  await cliente.press('Enter')
+  await expect.poll(() => enviados).toEqual(['Manufactura'])
+  await expect(cliente).toBeFocused()
+  await expect(cliente).toHaveAttribute('aria-disabled', 'true')
+  soltar()
+  await expect.poll(async () => { const p = await leerProcesoE2E(id); return [p.clientId, p.projectId] }).toEqual([manufactura, null])
+  await expect(cliente).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(cliente).toBeFocused()
+  await expect(a3.locator('option:checked')).toHaveText('Sin proyecto A3')
+  expect(enviados).toEqual(['Manufactura'])
+  // Salir del selector confirma lo elegido con las flechas.
+  await a3.focus()
+  await a3.press('ArrowDown')
+  await expect(a3.locator('option:checked')).toHaveText(/^A3-012 · /)
+  const a3012 = await valorDe(a3, 'A3-012')
+  await a3.press('Tab')
+  await expect.poll(async () => (await leerProcesoE2E(id)).projectId).toBe(a3012)
+})
+
+test('C5 · si la acción de los vínculos falla, el error queda ligado al selector y no se queda bloqueado', async ({ page }) => {
+  await abrir(page)
+  const { a3 } = vinculosDe(page)
+  const a3014 = await valorDe(a3, 'A3-014')
+  const fallos: string[] = []
+  await page.route(`**/procesos/${id}**`, async route => {
+    const req = route.request()
+    if (esAccion(req.method(), req.headers()) && (req.postData() ?? '').includes(a3014)) {
+      if (fallos.length === 0) { fallos.push('red'); await route.abort('internetdisconnected'); return }
+      if (fallos.length === 1) {
+        fallos.push('500')
+        await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Server Error' })
+        return
+      }
+    }
+    await route.continue()
+  })
+  const etiqueta = 'A3-014 · Reducir reprocesos en conciliaciones'
+  // Sin red: vuelve a lo guardado y el aviso describe el selector.
+  await a3.selectOption({ label: etiqueta })
+  await expect(page.getByText('Sin conexión: los vínculos no se cambiaron.')).toBeVisible()
+  await expect(a3.locator('option:checked')).toHaveText('Sin proyecto A3')
+  await expect(a3).toHaveAttribute('aria-invalid', 'true')
+  await expect(a3).toHaveAccessibleDescription(/Sin conexión: los vínculos no se cambiaron\./)
+  // Un fallo inesperado (no de red) tampoco deja los selectores bloqueados.
+  await a3.selectOption({ label: etiqueta })
+  await expect.poll(() => fallos).toEqual(['red', '500'])
+  await expect(a3.locator('option:checked')).toHaveText('Sin proyecto A3')
+  await expect(a3).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(a3).toBeEnabled()
+  // El tercer intento entra.
+  await a3.selectOption({ label: etiqueta })
+  await expect.poll(async () => (await leerProcesoE2E(id)).projectId).toBe(a3014)
+  await expect(a3).not.toHaveAttribute('aria-invalid', 'true')
 })
 
 test('C6 · preguntas para la próxima sesión', async ({ page }) => {
