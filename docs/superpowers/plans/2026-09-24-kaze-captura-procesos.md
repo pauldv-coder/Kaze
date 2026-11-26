@@ -144,8 +144,8 @@ Por eso, desde la 4.1, el rigor va por nivel de riesgo:
 
 | Nivel | Tareas | Proceso |
 |---|---|---|
-| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 4.6b, 4.6c, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
-| **R2** interfaz con lógica | 4.7, 4.9, 4.10, 4.12, 5.2, 6.2, 6.3, 7.2, 7.4, 7.7 | Implementador (opus) → **una** revisión que cubre cumplimiento y calidad a la vez (opus) → arreglos → verificación del controlador. Re-revisión solo si hubo Critical. |
+| **R1** seguridad, datos, concurrencia | 4.4, 4.6, 4.6b, 4.6c, 4.7b, 6.1, 7.1, 7.3, 7.5, 7.6, 7.8 | El completo de F0–F3: implementador (opus) → cumplimiento → calidad **adversarial** (opus) → arreglos → re-revisión si hubo Critical o Important. Commits por paso (son las largas: un corte no debe perder todo). |
+| **R2** interfaz con lógica | 4.7a, 4.9, 4.10, 4.12, 5.2, 6.2, 6.3, 7.2, 7.4, 7.7 | Implementador (opus) → **una** revisión que cubre cumplimiento y calidad a la vez (opus) → arreglos → verificación del controlador. Re-revisión solo si hubo Critical. |
 | **R3** ports mecánicos y cierre | 4.1, 4.2, 4.3, 4.5, 4.8, 4.11, 4.13, 5.1, 5.3, 8.1, 8.2, 8.3 | Implementador (sonnet; opus en 4.3, que es el tablero con arrastre y teclado) → verificación del controlador (tests, `tsc`, `build`). Su revisión **se agrupa** con la de su bloque (abajo), no va por tarea. |
 | — | 8.4 | Con el usuario, paso a paso (sin cambio). |
 
@@ -2905,6 +2905,15 @@ export default async function ProcesoPage({ params, searchParams }: {
 - [ ] **Step 4:** revisión adversarial. **Commit** `fix(procesos): un documento malo no deja el proceso inservible`
 
 ### Task 4.7: Resumen, contactos y RACI, vínculos y prefijo
+
+> **Se ejecuta en dos (2026-11-25), porque las notas heredadas la duplicaron:**
+> - **4.7a** (R2): los Steps 1–5 de abajo (port de `TabResumen`, C1–C6, Vínculos, Prefijo **por `cola.exclusivo`**) y los
+>   **topes del documento en la interfaz** (`maxLength`, deshabilitar al llegar, aviso con el campo).
+> - **4.7b** (R1 en el camino del guardado, revisión adversarial): todo lo demás de las notas —los e2e heredados
+>   (B5–B6, N1, N2, sesión caducada, Atrás/Adelante), el campo con foco ante un conflicto o un bloqueo, `beforeunload` con el
+>   borrador de un campo, la pestaña y la versión tras Atrás, la ventana de conciliación, el **Web Worker** del diagrama
+>   y la cobertura que falta (conciliación, foco del `Modal`, `aria-hidden`, «!» de las pestañas)—. Necesita los campos
+>   de la 4.7a.
 
 > **Hereda de la 4.6 (2026-11-22):** los e2e B5–B6, N1 y N2 del boceto de la 4.6 (guardar, deshacer, rehacer,
 > persistir y conflicto entre pestañas) y uno de **sesión caducada** (borrar la cookie de sesión y editar → acaba
