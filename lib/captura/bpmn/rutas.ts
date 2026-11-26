@@ -399,7 +399,14 @@ export function indiceRects(cel = 240) {
 /** `cruces` para muchos conectores contra las mismas formas: indexa las formas una vez por celdas y, por
  *  cada tramo, solo prueba las de sus celdas, en el orden de `formas`. Devuelve exactamente lo mismo que
  *  `cruces(puntos, formas, ignorar)` (mismo contenido y orden). */
-export function indiceCruces(formas: (Rect & { id: string })[], cel = 240): (puntos: Punto[], ignorar?: string[] | null) => string[] {
+/** Tope de trabajo de un índice de cruces (formas probadas, sumando todos los tramos que se le pasan).
+ *  Una revisión normal prueba unos miles; sin tope, rutas guardadas que cruzan el diagrama en diagonal
+ *  probaban cada tramo contra casi todas las formas (segundos por revisión, también en el servidor).
+ *  Agotado, los tramos que quedan no se prueban (determinista: cuenta, no mide el reloj). */
+export const TOPE_CRUCES = 2_000_000
+
+export function indiceCruces(formas: (Rect & { id: string })[], cel = 240, tope = TOPE_CRUCES): (puntos: Punto[], ignorar?: string[] | null) => string[] {
+  let probadas = 0
   const celdas = new Map<number, number[]>()
   const siempre: number[] = []
   const llave = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768)
@@ -416,7 +423,7 @@ export function indiceCruces(formas: (Rect & { id: string })[], cel = 240): (pun
   })
   return (puntos, ignorar) => {
     const out: string[] = []
-    for (let p = 1; p < puntos.length; p++) {
+    for (let p = 1; p < puntos.length && probadas < tope; p++) {
       const a = puntos[p - 1], b = puntos[p]
       const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x), y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y)
       const g = rango(x1, x2, y1, y2, 4096)
@@ -427,6 +434,7 @@ export function indiceCruces(formas: (Rect & { id: string })[], cel = 240): (pun
         for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const l = celdas.get(llave(cx, cy)); if (l) l.forEach(i => vistas.add(i)) }
         candidatas = [...vistas].sort((m, n) => m - n)
       }
+      probadas += candidatas.length
       for (const i of candidatas) {
         const f = formas[i]
         if (ignorar && ignorar.indexOf(f.id) >= 0) continue

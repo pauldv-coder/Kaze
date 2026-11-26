@@ -60,8 +60,14 @@ export interface LecturaVersion { version: Version; descartes: string[] }
  *    la posición automática. Un proceso de 200 actividades mide unos 40 000 px de ancho: |dx|, |dy| y los
  *    puntos de ruta y de notas hasta 100 000 px; los cambios de tamaño (dw, dh) y el tamaño de una nota,
  *    hasta 10 000 px. Hasta 500 notas y rutas de 2 a 1000 puntos (bpmn-js deja pocas decenas). */
+// Las rutas: bpmn-js (lienzo.js guarda sus waypoints) traza conectores ortogonales, de pocas decenas de
+// puntos; una ruta guardada es ortogonal (cada punto cambia solo la x o solo la y) y de hasta 100 puntos.
+// Una diagonal larga obligaba a revisarDiagrama a probar cada tramo contra casi todas las formas.
 export const TOPES = {
-  texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 1000, numContacto: 1_000_000,
+  texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 100, numContacto: 1_000_000,
+  /** Entradas de cada mapa del diagrama (formas, etiquetas, rutas): una por forma, etiqueta o conector que
+   *  la persona movió. El diagrama más grande posible dentro de los topes tiene unas 4500 formas. */
+  ajustes: 5000,
   /** Cantidades (spec §5.3): holgadas, lejos de cualquier proceso real (el ejemplo más grande, grande.json,
    *  tiene 35 actividades; uno de 200 pasos es ya excepcional), y medidas: el documento más hostil dentro
    *  de ellas genera el diagrama en ~0,6 s (tests/captura/bpmn-grandes.test.ts). Con 1000 actividades
@@ -136,12 +142,14 @@ class Lector {
     this.soloConocidas(v, ruta, conocidas)
     return v
   }
-  /** Un mapa `id → valor`: solo llaves `esId` (nunca `__proto__`), leídas por clave propia. */
-  mapa<T>(v: unknown, ruta: string, leer: (x: unknown, ruta: string) => T | null): Record<string, T> | undefined {
+  /** Un mapa `id → valor`: solo llaves `esId` (nunca `__proto__`), leídas por clave propia, hasta `max`. */
+  mapa<T>(v: unknown, ruta: string, leer: (x: unknown, ruta: string) => T | null, max: number = TOPES.ajustes): Record<string, T> | undefined {
     if (v === undefined) return undefined
     if (!esObj(v)) { this.mal(ruta, 'no es un objeto'); return undefined }
     const out: Record<string, T> = {}
-    for (const k of Object.keys(v)) {
+    const llaves = Object.keys(v)
+    if (llaves.length > max) { this.mal(ruta, 'fuera de tope (más de ' + max + ')'); llaves.length = max }
+    for (const k of llaves) {
       const r = ruta + '.' + (k.length > 40 ? k.slice(0, 40) + '…' : k)
       if (!esId(k)) { this.mal(r, 'clave reservada o inválida'); continue }
       const x = leer(v[k], r)
@@ -266,6 +274,8 @@ const esDesplazamiento = entre(-TOPES.desplazamiento, TOPES.desplazamiento)
 const esCambioTamano = entre(-TOPES.tamano, TOPES.tamano)
 const esTamano = entre(0, TOPES.tamano)
 const esPunto = (p: unknown): p is [number, number] => Array.isArray(p) && p.length === 2 && esDesplazamiento(p[0]) && esDesplazamiento(p[1])
+/** Cada tramo, horizontal o vertical (los puntos ya son esPunto). */
+const ortogonal = (ps: [number, number][]): boolean => ps.every((q, i) => i === 0 || q[0] === ps[i - 1][0] || q[1] === ps[i - 1][1])
 
 function leerAjuste(L: Lector, x: unknown, ruta: string, conTamano: boolean): Obj | null {
   const o = L.objeto(x, ruta, conTamano ? ['dx', 'dy', 'dw', 'dh'] : ['dx', 'dy'])
@@ -291,7 +301,7 @@ function leerDiagrama(L: Lector, v: unknown, ruta: string): Diagrama {
     const e = L.objeto(x, r, ['firma', 'puntos'])
     if (!e) return null
     const p = e.puntos
-    if (typeof e.firma === 'string' && e.firma.length <= 2 * TOPES.id && Array.isArray(p) && p.length >= 2 && p.length <= TOPES.puntosRuta && p.every(esPunto)) {
+    if (typeof e.firma === 'string' && e.firma.length <= 2 * TOPES.id && Array.isArray(p) && p.length >= 2 && p.length <= TOPES.puntosRuta && p.every(esPunto) && ortogonal(p)) {
       return { firma: e.firma, puntos: p.map(q => [q[0], q[1]]) }
     }
     L.mal(r, 'ruta ilegible o fuera de tope')

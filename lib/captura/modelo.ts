@@ -435,8 +435,19 @@ export function crearTobe(asis: Version): Version {
    al To-Be se reescriben con las claves nuevas. */
 export function remapearDiagrama(d: Diagrama | null | undefined, mapa: Record<string, string>): Diagrama {
   if (!d) return {}
-  const claves = Object.keys(mapa).sort((a, b) => b.length - a.length)
-  const id = (s: string): string => { let r = s; claves.forEach(k => { if (r.indexOf(k) >= 0) r = r.split(k).join(mapa[k]) }); return r }
+  // Cada id se recorre una vez de izquierda a derecha y en cada posición se prueba la clave más larga que
+  // empiece ahí (por largo, en un Map). Antes, por cada id se buscaban TODAS las claves (O(ids × claves):
+  // 2,3 s con 190 000 ajustes, en el servidor al crear el To-Be). Las claves son las de las actividades y
+  // decisiones, que no se solapan: da lo mismo que reemplazarlas de la más larga a la más corta.
+  const largos = [...new Set(Object.keys(mapa).map(k => k.length))].filter(n => n > 0).sort((a, b) => b - a)
+  const id = (s: string): string => {
+    let r = '', i = 0
+    while (i < s.length) {
+      const l = largos.find(n => i + n <= s.length && Object.hasOwn(mapa, s.substr(i, n)))
+      if (l === undefined) { r += s[i]; i++ } else { r += mapa[s.substr(i, l)]; i += l }
+    }
+    return r
+  }
   const grupos = d as unknown as Record<string, unknown>
   const out: Record<string, unknown> = {}
   Object.keys(grupos).forEach(grupo => {
