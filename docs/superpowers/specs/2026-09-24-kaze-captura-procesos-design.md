@@ -574,6 +574,10 @@ copia, cambia, apila para deshacer y programa el guardado.
     la secuencia. Nada de deduplicar con `lista.some(x => normalizar(x) === normalizar(v))` (normalizar una vez y un
     `Set`/`Map`). Lo vigila un **corpus de documentos hostiles dentro de los topes** con un test de tiempo por consumidor
     (menos de 1 s cada uno), para que un camino superlineal lo encuentre un test y no una revisión.
+    El corpus se genera desde la tabla de `TOPES`. Excepción medida y aceptada: el documento con **absolutamente todo
+    al tope a la vez** (solo lo arma un miembro a mano) tiene un límite de 3 s, no de 1 s: bajarlo recortaría el
+    presupuesto del enrutado que necesitan los procesos reales de 150–200 pasos, y ese cálculo ya no corre en el
+    render del servidor (en el servidor, solo al enviar a revisión).
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las

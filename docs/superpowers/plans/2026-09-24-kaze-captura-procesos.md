@@ -3083,6 +3083,12 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 
 ### Task 5.1: Lienzo bpmn.io
 
+> **De la 4.6c (2026-11-25), para esta fase:** el A* del enrutado (`lib/captura/bpmn/rutas.ts`) guarda g, predecesor y el
+> montículo en `Map`s: con el diagrama guardado al tope cada unidad de trabajo cuesta el doble que en un proceso realista,
+> y el documento hostil con todo al tope tarda ~2,3 s. Pasarlos a arrays tipados cuando la rejilla es chica abarata la
+> unidad **sin cambiar el resultado** (las huellas de `bpmn-grandes.test.ts` lo fijan); con eso, recalibrar el límite de
+> ese documento del corpus.
+
 **Files:** Create `.../_components/lienzo.ts`, `.../_components/diagrama.tsx`, `types/bpmn-js.d.ts` (si hace falta)
 
 - [ ] **Step 1:** Portar `lienzo.js` completo a `lienzo.ts` ('use client' no aplica: es un módulo que solo
@@ -3359,6 +3365,11 @@ export async function retirarAction(solicitudId: string) {
 - [ ] **Step 5: Commit** `feat(aprobar): ruta pública sin sesión, con noindex y sin marcos`
 
 ### Task 7.6: Página `/aprobar/[token]` y sus acciones
+
+> **De la 4.6c (2026-11-25):** `contenidoPublico` corre en el servidor en **cada** vista de `/aprobar`, y con un documento
+> hostil tarda ~1,2 s. La fotografía de una solicitud es inmutable: calcular su contenido una vez por solicitud y
+> reutilizarlo (caché por id de solicitud, o guardado al enviar) en vez de recalcularlo en cada visita de un aprobador.
+> Y la pestaña Actividades (4.10) narra los pasos con `narradorDePasos`, no con `narrarActividad` paso por paso.
 
 > **Reescrita tras la revisión de seguridad de la 2.6 (2026-09-27).** La capa pública
 > (`lib/data/aprobacion-publica.ts`) exige el acceso y devuelve solo lo que se pinta: la página y las
