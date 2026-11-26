@@ -505,12 +505,17 @@ export function narrarProceso(proc: ProcesoNarrable, m: Version, op?: OpcionesRe
 
 /* El relato de una sola actividad (vista previa en la ficha). */
 export function narrarActividad(proc: ProcesoNarrable, m: Version, clave: string, op?: OpcionesRelato | null): PasoNarrado | null {
+  return narradorDePasos(proc, m, op)(clave)
+}
+/** Para narrar varios pasos de la misma versión (la pestaña Actividades, uno por paso): el flujo, la
+ *  frecuencia común y los anexos se calculan una vez. Con narrarActividad por paso, cada llamada los
+ *  rehacía (cuadrático: segundos con cientos de actividades). */
+export function narradorDePasos(proc: ProcesoNarrable, m: Version, op?: OpcionesRelato | null): (clave: string) => PasoNarrado | null {
   const flujo = flujoDelModelo(m)
-  if (!flujo.info[clave]) return null
   const anexos = (op && op.anexos) || []
   const ctx: Contexto = { proc, m, info: flujo.info, flujo, frecuencia: frecuenciaComun(m, flujo.enFase),
     anexoDe: anexoDeCon(anexos) }
-  return narrarPaso(ctx, clave)
+  return clave => (flujo.info[clave] ? narrarPaso(ctx, clave) : null)
 }
 
 /* ---------- SIPOC ---------- */

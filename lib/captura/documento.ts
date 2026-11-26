@@ -68,6 +68,11 @@ export const TOPES = {
   /** Entradas de cada mapa del diagrama (formas, etiquetas, rutas): una por forma, etiqueta o conector que
    *  la persona movió. El diagrama más grande posible dentro de los topes tiene unas 4500 formas. */
   ajustes: 5000,
+  /** Rutas guardadas: solo las que la persona retocó a mano (las demás las traza Kaze). */
+  rutas: 1000,
+  /** Listas dentro de un elemento (entregables de una fase, participantes de una sesión, aceptados de una
+   *  decisión): con 1000 elementos de 1000 cada uno, el documento pasaba de decenas de MB. */
+  listaInterna: 100,
   /** Cantidades (spec §5.3): holgadas, lejos de cualquier proceso real (el ejemplo más grande, grande.json,
    *  tiene 35 actividades; uno de 200 pasos es ya excepcional), y medidas: el documento más hostil dentro
    *  de ellas genera el diagrama en ~0,6 s (tests/captura/bpmn-grandes.test.ts). Con 1000 actividades
@@ -133,8 +138,8 @@ class Lector {
     xs.forEach((x, i) => { const r = leer(x, ruta + '[' + i + ']', i); if (r !== null) out.push(r) })
     return out
   }
-  cadenas(v: unknown, ruta: string): string[] {
-    return this.lista(v, ruta, (x, r) => { if (esCadena(x)) return x; this.mal(r, motivo(x, null)); return null })
+  cadenas(v: unknown, ruta: string, max: number = TOPES.lista): string[] {
+    return this.lista(v, ruta, (x, r) => { if (esCadena(x)) return x; this.mal(r, motivo(x, null)); return null }, max)
   }
   /** Un objeto del documento con sus claves conocidas: si no lo es, se descarta (null) y se anota. */
   objeto(v: unknown, ruta: string, conocidas: readonly string[]): Obj | null {
@@ -265,7 +270,7 @@ function leerDecision(L: Lector, x: unknown, ruta: string, i: number): Decision 
     salidas: L.lista(o.salidas, ruta + '.salidas', (s, r) => leerSalida(L, s, r), TOPES.salidasPorDecision),
     estado: L.valor(o.estado, ruta + '.estado', esCadena, 'confirmado'),
     contexto: { faseOrigen: L.valor(ctx.faseOrigen, ruta + '.contexto.faseOrigen', esReferencia, null) },
-    aceptados: L.cadenas(o.aceptados, ruta + '.aceptados'),
+    aceptados: L.cadenas(o.aceptados, ruta + '.aceptados', TOPES.listaInterna),
   }
 }
 
@@ -306,7 +311,7 @@ function leerDiagrama(L: Lector, v: unknown, ruta: string): Diagrama {
     }
     L.mal(r, 'ruta ilegible o fuera de tope')
     return null
-  })
+  }, TOPES.rutas)
   if (rutasG) d.rutas = rutasG
   if (o.notas !== undefined) {
     d.notas = L.lista(o.notas, ruta + '.notas', (x, r) => {
@@ -376,7 +381,7 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
     return {
       id: L.valor(f.id, r + '.id', esIdFase, 'f_sin_id_' + i), nombre: L.valor(f.nombre, r + '.nombre', esCadena, ''),
       objetivo: L.valor(f.objetivo, r + '.objetivo', esTexto, null), entrada: L.valor(f.entrada, r + '.entrada', esTexto, null),
-      entregables: L.cadenas(f.entregables, r + '.entregables'), salida: L.valor(f.salida, r + '.salida', esTexto, null),
+      entregables: L.cadenas(f.entregables, r + '.entregables', TOPES.listaInterna), salida: L.valor(f.salida, r + '.salida', esTexto, null),
       actividades: claves(f.actividades, r + '.actividades'),
     }
   })
@@ -427,7 +432,7 @@ function leerSesion(L: Lector, x: unknown, ruta: string, i: number): Sesion | nu
   if (!o) return null
   return {
     id: L.valor(o.id, ruta + '.id', esId, 's_sin_id_' + i), fecha: L.valor(o.fecha, ruta + '.fecha', esCadena, ''),
-    participantes: L.cadenas(o.participantes, ruta + '.participantes'), notas: L.valor(o.notas, ruta + '.notas', esCadena, ''),
+    participantes: L.cadenas(o.participantes, ruta + '.participantes', TOPES.listaInterna), notas: L.valor(o.notas, ruta + '.notas', esCadena, ''),
   }
 }
 
