@@ -7,6 +7,7 @@ import * as M from '@/lib/captura/modelo'
 import type { Contacto, ProcesoDoc, TipoEvento } from '@/lib/captura/tipos'
 import { TOPES } from '@/lib/captura/documento'
 import { procesoHostil, procesoRealista } from './_procesos-grandes'
+import { generarBPMN } from '@/lib/captura/bpmn/generar'
 
 /** Un texto de `largo` caracteres que solo se distingue de sus hermanos al final (prefijo común). */
 export function casiIgual(base: string, largo: number, i: number | string): string {
@@ -94,6 +95,10 @@ export function corpusHostil(): [string, ProcesoDoc][] {
   }
   // 9. Todo usa todo: cada actividad usa (en sus entradas) lo que entregan todas las demás.
   corpus.push(['500 actividades que usan lo que entregan todas', todoUsaTodo()])
+  // 10–11. Todo al tope desde la tabla de TOPES (con el diagrama guardado); y con los textos al tope en
+  // las primeras 10 actividades (todo a la vez serían cientos de MB).
+  corpus.push(['todo al tope (TOPES), con el diagrama guardado', documentoAlTope()])
+  corpus.push(['todo al tope, con textos de 50 000 en 10 actividades', documentoAlTope({ conTextoAlTope: 10 })])
   return corpus
 }
 
@@ -103,5 +108,94 @@ export function todoUsaTodo(): ProcesoDoc {
   const acts = Object.values(d.versiones.asis.actividades)
   const todos = acts.map((_, i) => 'Informe ' + i).join(', ')
   acts.forEach((a, i) => { a.entregable = 'Informe ' + i; a.entradas = todos })
+  return d
+}
+
+/* ---------- «todo al tope», generado desde la tabla de TOPES ---------- */
+
+/** Ajustes del lienzo al tope para el documento `d`: formas, etiquetas y rutas de los ids reales del
+ *  diagrama (las rutas con su firma vigente, ortogonales, de TOPES.puntosRuta puntos en zigzag de hasta
+ *  ±0,99·TOPES.desplazamiento) y, hasta TOPES.ajustes, ids de relleno; TOPES.notas notas al máximo.
+ *  Todo dentro de los topes: 0 descartes. */
+export function diagramaAlTope(d: ProcesoDoc): ProcesoDoc['versiones']['asis']['diagrama'] {
+  const m = d.versiones.asis
+  const g = generarBPMN(d, m)
+  if (!g.geo) throw new Error('sin diagrama')
+  const geo = g.geo
+  const D = TOPES.desplazamiento * 0.99, T = TOPES.tamano
+  const fr = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map(Math.round).join(',')
+  const ids = Object.keys(geo.final)
+  const llenar = <V>(reales: string[], valor: (i: number) => V): Record<string, V> => {
+    const o: Record<string, V> = {}
+    for (let i = 0; i < TOPES.ajustes; i++) o[i < reales.length ? reales[i] : 'Relleno_' + i] = valor(i)
+    return o
+  }
+  // Ortogonal: cada punto cambia solo la x o solo la y del anterior.
+  const zigzag = (i: number): [number, number][] => {
+    const v = (k: number) => (k % 2 ? D : -D) * (((i + k) % 7) + 1) / 7
+    return Array.from({ length: TOPES.puntosRuta }, (_, j): [number, number] => [v(Math.floor((j + 1) / 2)), v(Math.floor(j / 2))])
+  }
+  const conectores = Object.entries(geo.conectores).filter(([, c]) => !c.mensaje && geo.final[c.src] && geo.final[c.tgt])
+  const rutas: Record<string, { firma: string; puntos: [number, number][] }> = {}
+  for (let i = 0; i < TOPES.ajustes; i++) {
+    const c = conectores[i]
+    rutas[c ? c[0] : 'Flujo_relleno_' + i] = { firma: c ? fr(geo.final[c[1].src]) + '|' + fr(geo.final[c[1].tgt]) : 'x|y', puntos: zigzag(i) }
+  }
+  return {
+    v: 2,
+    formas: llenar(ids, i => ({ dx: i % 2 ? D : -D, dy: i % 3 ? D : -D, dw: T, dh: -T })),
+    etiquetas: llenar(ids, i => ({ dx: i % 2 ? D : -D, dy: i % 3 ? -D : D })),
+    rutas,
+    notas: Array.from({ length: TOPES.notas }, (_, i) => (i % 2 && ids[i]
+      ? { id: 'TextAnnotation_' + i, texto: casiIgual('Nota', 2000, i), w: T, h: T, ancla: ids[i], rx: D, ry: -D }
+      : { id: 'TextAnnotation_' + i, texto: casiIgual('Nota', 2000, i), w: T, h: T, x: i % 2 ? D : -D, y: i % 3 ? D : -D })),
+  }
+}
+
+/** El documento con TODAS las cantidades de TOPES al máximo: actividades, decisiones, salidas, eventos (los
+ *  de la versión repartidos en las primeras actividades, cada una con TOPES.eventosPorActividad), formatos,
+ *  fases (con sus entregables), cada lista de la ficha y de las sesiones, y el diagrama (diagramaAlTope).
+ *  Los textos miden `largo`; los de las primeras `conTextoAlTope` actividades, TOPES.texto (todo al tope a
+ *  la vez serían cientos de MB, que no caben en la base ni en la prueba). */
+export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number } = {}): ProcesoDoc {
+  const largo = o.largo ?? 40, conTexto = o.conTextoAlTope ?? 0
+  const lista = TOPES.lista
+  const d = procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 0, decisiones: TOPES.decisiones,
+    salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades, actividadesPorFase: 1 })
+  const m = d.versiones.asis
+  const texto = (base: string, i: number, k: number) => casiIgual(base, i < conTexto ? TOPES.texto : largo, k)
+  const tipos: TipoEvento[] = ['mensaje', 'limite', 'tiempo', 'aviso', 'error', 'condicion', 'fecha', 'hito']
+  const claves = Object.keys(m.actividades)
+  let eventos = 0
+  claves.forEach((k, i) => {
+    const a = m.actividades[k]
+    for (const c of ['descripcion', 'responsable', 'departamento', 'apoyo', 'entradas', 'entregable', 'receptor', 'criterio', 'frecuencia', 'herramientas',
+      'documentos', 'reglas', 'problemas', 'relato', 'fuente', 'evidencia'] as const) a[c] = texto(c, i, i)
+    const n = Math.min(TOPES.eventosPorActividad, TOPES.eventosPorVersion - eventos)
+    a.eventos = Array.from({ length: n }, (_, j) => ({ ...M.nuevoEvento(tipos[j % tipos.length]), id: 'e_' + i + '_' + j, externo: j % 2 === 0,
+      quien: casiIgual('Organización', 60, (i * 50 + j) % 40), texto: texto('Evento', i, j), n: 1,
+      destino: j % 8 === 1 || j % 8 === 4 ? claves[(i * 37 + j) % claves.length] : null }))
+    eventos += n
+    a.formatos = Array.from({ length: TOPES.formatosPorActividad }, (_, j) => M.nuevoFormato({ id: 'fm_' + i + '_' + j, nombre: texto('Formato', i, i * 50 + j),
+      codigo: casiIgual('FT', 60, i * 50 + j), version: '1', enlace: 'https://ejemplo.co/' + j }))
+  })
+  m.decisiones.forEach((x, i) => {
+    x.pregunta = texto('¿Pregunta?', i, i); x.decide = texto('Quien decide', i, i); x.aceptados = Array.from({ length: lista }, (_, j) => 'a' + j)
+    x.salidas.forEach((s, j) => { s.condicion = texto('Condición', i, i * 20 + j) })
+  })
+  // Las fases de las actividades más fases vacías hasta el tope, cada una con sus entregables al tope.
+  for (let i = m.fases.length; i < lista; i++) m.fases.push({ id: 'f_vacia_' + i, nombre: 'Vacía ' + i, objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] })
+  m.fases.forEach((f, i) => { f.nombre = texto('Fase', i, i); f.objetivo = texto('Objetivo', i, i); f.entregables = Array.from({ length: lista }, (_, j) => 'E' + j) })
+  d.participantes = Array.from({ length: lista }, (_, i) => ({ id: 'u_' + i, num: i + 1, nombre: texto('Persona', i, i), rol: texto('Cargo', i, i),
+    departamento: texto('Área', i, i), correo: 'p' + i + '@ejemplo.co', papel: papeles[i % papeles.length], verif: 'ABCD' }))
+  d.numSiguiente = lista + 1
+  d.departamentos = Array.from({ length: lista }, (_, i) => texto('Departamento', i, i))
+  d.proveedores = Array.from({ length: lista }, (_, i) => texto('Proveedor', i, i))
+  d.resultados = Array.from({ length: lista }, (_, i) => texto('Resultado', i, i))
+  d.referencias = Array.from({ length: lista }, (_, i) => ({ id: 'r_' + i, codigo: casiIgual('PR', 60, i), nombre: texto('Referencia', i, i), tipo: 'interna' as const, enlace: null }))
+  d.sesiones = Array.from({ length: lista }, (_, i) => ({ id: 's_' + i, fecha: '2026-11-01', participantes: Array.from({ length: lista }, (_, j) => 'u_' + j), notas: texto('Notas', i, i) }))
+  d.preguntas = Array.from({ length: lista }, (_, i) => ({ id: 'q_' + i, texto: texto('Pregunta', i, i), origen: 'a_0001', resuelta: i % 2 === 0, fecha: '2026-11-01' }))
+  for (const c of ['objetivo', 'alcance', 'exclusiones', 'disparador', 'cliente', 'dueno'] as const) d[c] = casiIgual(c, conTexto ? TOPES.texto : largo, 0)
+  m.diagrama = diagramaAlTope(d)
   return d
 }

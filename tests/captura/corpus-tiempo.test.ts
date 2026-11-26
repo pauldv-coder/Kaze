@@ -8,6 +8,10 @@ import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
 import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
 import { corpusHostil, todoUsaTodo } from './_corpus-hostil'
+import { mismoJson } from '@/lib/captura/json'
+import { fusionarTrasBloqueo } from '@/lib/captura/editor'
+import { revisarDecision } from '@/lib/captura/secuencia'
+import { documentoParaGuardar } from '@/lib/data/procesos'
 
 /* Spec §5.3 (Task 4.6c): todo lo que consume el documento es lineal. Cada documento del corpus hostil
    (dentro de los topes) pasa por cada consumidor en menos de 1 s: el mejor de dos intentos (el trabajo
@@ -35,6 +39,10 @@ describe('corpus hostil: cada consumidor en menos de 1 s', () => {
     const flujo = flujoDelModelo(m)
     const primera = Object.keys(m.actividades)[0]
     const tobe = M.crearTobe(m)
+    const conTobe = { ...d, versiones: { asis: m, tobe } }
+    const copia = JSON.parse(JSON.stringify(d))
+    const mapaTobe = Object.fromEntries(Object.keys(m.actividades).map((k, i) => [k, 'a_nueva' + i]).concat(m.decisiones.map((x, i) => [x.clave, 'd_nueva' + i])))
+    const tablero = M.fasesTablero(m)
     const tiempos: Record<string, number> = {
       leerDocumento: medir(() => leerDocumento(d)),
       generarBPMN: medir(() => generarBPMN(vista, vista.versiones.asis)),
@@ -56,6 +64,17 @@ describe('corpus hostil: cada consumidor en menos de 1 s', () => {
       contenidoPublico: medir(() => contenidoPublico(foto)),
       reglasEnvio: medir(() => reglasEnvio(d, m, sel, 0)),
       personasDeSeleccion: medir(() => personasDeSeleccion(d, 'CBM', sel)),
+      // Ronda 4 de la revisión: los que faltaban.
+      leerDocumentoConTobe: medir(() => leerDocumento(conTobe, true)),
+      mismoJson: medir(() => mismoJson(d, copia)),
+      fusionarTrasBloqueo: medir(() => fusionarTrasBloqueo(vista, d, { asis: { numero: 1, estado: 'revision' }, tobe: null })),
+      documentoParaGuardar: medir(() => documentoParaGuardar(d)),
+      remapearDiagrama: medir(() => M.remapearDiagrama(m.diagrama, mapaTobe)),
+      narrarTodasLasActividades: medir(() => Object.keys(m.actividades).forEach(k => narrarActividad(d, m, k, { anexos }))),
+      revisarTodasLasDecisiones: medir(() => { const seq = M.secuencia(m); m.decisiones.forEach(x => revisarDecision(x, seq)) }),
+      fasesTablero: medir(() => M.fasesTablero(m)),
+      aplicarTablero: medir(() => M.aplicarTablero(M.clonar(m), tablero)),
+      ponerEnFase: medir(() => { const c = M.clonar(m); M.ponerEnFase(c, primera, m.fases[m.fases.length - 1]?.id ?? null, 0) }),
     }
     console.log('[corpus] ' + _ + ' · ' + Object.entries(tiempos).map(([k, v]) => k + ' ' + Math.round(v)).join(', '))
     const lentos = Object.entries(tiempos).filter(([, v]) => v >= TOPE_MS).map(([k, v]) => k + ' ' + Math.round(v) + ' ms')

@@ -165,7 +165,7 @@ type Preparado = { ok: true; documento: ProcesoDoc } | { ok: false; motivo: 'est
  *  - Task 4.6c: todo lo demás, con la forma de tipos.ts (`leerDocumento`). Un descarte es 'estructura':
  *    un documento que el editor no puede pintar dejaba el proceso inservible para todos. Lo que solo
  *    falta se completa (datos anteriores a un campo) y se guarda completo. */
-function documentoParaGuardar(entrada: unknown): Preparado {
+export function documentoParaGuardar(entrada: unknown): Preparado {
   let json: string | undefined
   try { json = JSON.stringify(entrada) } catch { return { ok: false, motivo: 'estructura' } }   // BigInt, ciclos
   if (json === undefined) return { ok: false, motivo: 'estructura' }

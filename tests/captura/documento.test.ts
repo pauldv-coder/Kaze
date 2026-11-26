@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { leerDocumento } from '@/lib/captura/documento'
+import { leerDocumento, TOPES } from '@/lib/captura/documento'
 import * as M from '@/lib/captura/modelo'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import type { Actividad, ProcesoDoc, TipoEvento, Version } from '@/lib/captura/tipos'
@@ -491,7 +491,7 @@ describe('C2 · los números del diagrama están acotados', () => {
     ['etiqueta dx = -1e5', { etiquetas: { A: { dx: -1e5, dy: 1e5 } } }],
     ['nota 1e4 × 1e4 en 1e5', { notas: [{ id: 'N', w: 1e4, h: 1e4, x: 1e5, y: -1e5, rx: 1e5, ry: -1e5 }] }],
     ['500 notas', { notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i })) }],
-    ['ruta de 1000 puntos en 1e5', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 1000 }, (_, i) => [i % 2 ? 1e5 : -1e5, i]) } } }],
+    ['ruta ortogonal de 100 puntos en 1e5', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 100 }, (_, j) => [Math.floor((j + 1) / 2) % 2 ? 1e5 : -1e5, Math.floor(j / 2) % 2 ? 1e5 : -1e5]) } } }],
   ]
   const fuera: [string, unknown][] = [
     ['dx = 1e300', { formas: { Inicio: { dx: 1e300 } } }], ['dx = 100001', { formas: { A: { dx: 100_001 } } }],
@@ -506,7 +506,9 @@ describe('C2 · los números del diagrama están acotados', () => {
     ['nota con un id que no es un id XML', { notas: [{ id: 'N"><bpmn:x a="' }] }],
     ['501 notas', { notas: Array.from({ length: 501 }, (_, i) => ({ id: 'N' + i })) }],
     ['ruta con un punto fuera', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [1e6, 0]] } } }],
-    ['ruta de 1001 puntos', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 1001 }, (_, i) => [i, 0]) } } }],
+    ['ruta de 101 puntos', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 101 }, (_, i) => [i, 0]) } } }],
+    ['ruta con un tramo diagonal', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [10, 0], [20, 30]] } } }],
+    ['ruta en zigzag diagonal (N1)', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 100 }, (_, i) => [i % 2 ? 99_000 : -99_000, i % 2 ? -99_000 : 99_000]) } } }],
     ['ruta de 1 punto', { rutas: { F: { firma: 'a|b', puntos: [[0, 0]] } } }],
     ['punto de 3 números', { rutas: { F: { firma: 'a|b', puntos: [[0, 0, 0], [1, 1]] } } }],
     ['v = 1e300', { v: 1e300 }], ['v = 2.5', { v: 2.5 }],
@@ -641,5 +643,20 @@ describe('las cantidades tienen tope', () => {
     const r = leerDocumento(malo)
     expect(r.descartes.join(' | ')).toMatch(/fuera de tope/)
     expect(contar(r.documento)).toBe(tope)
+  })
+})
+
+describe('N2 · los mapas del diagrama tienen tope', () => {
+  it.each(['formas', 'etiquetas', 'rutas'] as const)('%s: TOPES.ajustes entradas pasan; una más es «fuera de tope» y se recorta', grupo => {
+    const valor = grupo === 'rutas' ? { firma: 'a|b', puntos: [[0, 0], [10, 0]] } : { dx: 1 }
+    const con = (n: number) => {
+      const d = semilla() as unknown as { versiones: { asis: { diagrama: Record<string, unknown> } } }
+      d.versiones.asis.diagrama = { [grupo]: Object.fromEntries(Array.from({ length: n }, (_, i) => ['Id_' + i, valor])) }
+      return d
+    }
+    expect(descartesDe(con(TOPES.ajustes))).toEqual([])
+    const r = leerDocumento(con(TOPES.ajustes + 1))
+    expect(r.descartes.join(' | ')).toMatch(/fuera de tope/)
+    expect(Object.keys((r.documento.versiones.asis.diagrama as Record<string, Record<string, unknown>>)[grupo])).toHaveLength(TOPES.ajustes)
   })
 })

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import BpmnModdle from 'bpmn-moddle'
 import { generarBPMN, ESPECIALES_BPMN, type AjustesDiagrama } from '@/lib/captura/bpmn/generar'
 import { crearRuteador } from '@/lib/captura/bpmn/rutas'
+import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
+import { procesoRealista } from './_procesos-grandes'
 import { TAREAS_ESPECIALES } from '@/lib/captura/leer'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import type { ProcesoDoc, Version } from '@/lib/captura/tipos'
@@ -133,4 +135,23 @@ describe('crearRuteador: lo que recorre `dentro` cuenta para el presupuesto (M2)
     chico.ruta({ rect: { x: 0, y: 0, w: 5, h: 5 }, lados: ['E'] }, { rect: { x: 100, y: 100, w: 5, h: 5 }, lados: ['O'] })
     expect(chico.agotado()).toBe(true)
   })
+})
+
+describe('N1 · revisarDiagrama con rutas guardadas enormes (sin pasar por leerDocumento)', () => {
+  it('250 rutas de 1000 puntos en zigzag diagonal con su firma: la revisión de cruces tiene tope de trabajo', () => {
+    const d = procesoRealista(300)
+    const g0 = generarBPMN(d, d.versiones.asis)
+    if (!g0.geo) throw new Error('sin diagrama')
+    const geo = g0.geo
+    const fr = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map(Math.round).join(',')
+    const rutas: Record<string, { firma: string; puntos: [number, number][] }> = {}
+    Object.entries(geo.conectores).filter(([, c]) => !c.mensaje && geo.final[c.src] && geo.final[c.tgt]).slice(0, 250).forEach(([id, c]) => {
+      rutas[id] = { firma: fr(geo.final[c.src]) + '|' + fr(geo.final[c.tgt]), puntos: Array.from({ length: 1000 }, (_, i): [number, number] => [i % 2 ? 99_000 : -99_000, i % 2 ? -99_000 : 99_000]) }
+    })
+    const g = generarBPMN(d, d.versiones.asis, { ajustes: { rutas } })
+    let ms = Infinity
+    for (let i = 0; i < 2; i++) { const t0 = performance.now(); revisarDiagrama(d, d.versiones.asis, g); ms = Math.min(ms, performance.now() - t0) }
+    console.log('[tiempo] N1 revisarDiagrama: ' + Math.round(ms) + ' ms')
+    expect(ms).toBeLessThan(TOPE_MS)
+  }, 120_000)
 })
