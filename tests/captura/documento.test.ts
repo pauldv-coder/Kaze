@@ -660,3 +660,21 @@ describe('N2 · los mapas del diagrama tienen tope', () => {
     expect(Object.keys((r.documento.versiones.asis.diagrama as Record<string, Record<string, unknown>>)[grupo])).toHaveLength(TOPES.ajustes)
   })
 })
+
+describe('listas anidadas y rutas guardadas con tope propio (ronda 4)', () => {
+  const casos: [string, number, (d: ProcesoDoc, n: number) => void, (d: ProcesoDoc) => number][] = [
+    ['entregables de una fase', TOPES.listaInterna, (d, n) => { d.versiones.asis.fases[0].entregables = Array.from({ length: n }, (_, i) => 'E' + i) }, d => d.versiones.asis.fases[0].entregables.length],
+    ['participantes de una sesión', TOPES.listaInterna, (d, n) => { d.sesiones[0].participantes = Array.from({ length: n }, (_, i) => 'u' + i) }, d => d.sesiones[0].participantes.length],
+    ['aceptados de una decisión', TOPES.listaInterna, (d, n) => { d.versiones.asis.decisiones[0].aceptados = Array.from({ length: n }, (_, i) => 'a' + i) }, d => d.versiones.asis.decisiones[0].aceptados.length],
+    ['rutas guardadas', TOPES.rutas, (d, n) => { d.versiones.asis.diagrama = { rutas: Object.fromEntries(Array.from({ length: n }, (_, i) => ['F' + i, { firma: 'a|b', puntos: [[0, 0], [5, 0]] }])) } },
+      d => Object.keys(d.versiones.asis.diagrama.rutas ?? {}).length],
+  ]
+  it.each(casos)('%s: %i pasan; uno más es «fuera de tope» y se recorta', (_, tope, poner, contar) => {
+    const ok = semilla(); poner(ok, tope)
+    expect(descartesDe(ok)).toEqual([])
+    const malo = semilla(); poner(malo, tope + 1)
+    const r = leerDocumento(malo)
+    expect(r.descartes.join(' | ')).toMatch(/fuera de tope/)
+    expect(contar(r.documento)).toBe(tope)
+  })
+})

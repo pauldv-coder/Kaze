@@ -3,7 +3,7 @@ import * as M from '@/lib/captura/modelo'
 import { leerDocumento } from '@/lib/captura/documento'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
-import { flujoDelModelo, narrarActividad, narrarProceso, sipocDe } from '@/lib/captura/narrador'
+import { flujoDelModelo, narradorDePasos, narrarActividad, narrarProceso, sipocDe } from '@/lib/captura/narrador'
 import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
 import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
@@ -70,7 +70,8 @@ describe('corpus hostil: cada consumidor en menos de 1 s', () => {
       fusionarTrasBloqueo: medir(() => fusionarTrasBloqueo(vista, d, { asis: { numero: 1, estado: 'revision' }, tobe: null })),
       documentoParaGuardar: medir(() => documentoParaGuardar(d)),
       remapearDiagrama: medir(() => M.remapearDiagrama(m.diagrama, mapaTobe)),
-      narrarTodasLasActividades: medir(() => Object.keys(m.actividades).forEach(k => narrarActividad(d, m, k, { anexos }))),
+      // La pestaña Actividades narra cada paso: con un narrador armado una vez (narradorDePasos).
+      narrarTodasLasActividades: medir(() => { const paso = narradorDePasos(d, m, { anexos }); Object.keys(m.actividades).forEach(k => paso(k)) }),
       revisarTodasLasDecisiones: medir(() => { const seq = M.secuencia(m); m.decisiones.forEach(x => revisarDecision(x, seq)) }),
       fasesTablero: medir(() => M.fasesTablero(m)),
       aplicarTablero: medir(() => M.aplicarTablero(M.clonar(m), tablero)),
