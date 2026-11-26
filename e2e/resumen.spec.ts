@@ -82,12 +82,26 @@ test('C4 · el prefijo cambia los códigos y se guarda', async ({ page }) => {
 
 test('C4 · con una edición pendiente, el prefijo espera a que se guarde: sin conflicto', async ({ page }) => {
   await abrir(page)
+  // El prefijo tarda más que la demora del guardado (800 ms): si saliera sin vaciar antes la cola, el
+  // guardado pendiente saldría durante el viaje con el rev viejo y daría conflicto.
+  const orden: string[] = []
+  await page.route(`**/procesos/${id}**`, async route => {
+    const req = route.request()
+    const cuerpo = req.postData() ?? ''
+    if (req.method() === 'POST' && req.headers()['next-action']) {
+      if (cuerpo.includes('"CBZ"')) { orden.push('prefijo'); await new Promise(r => setTimeout(r, 1500)) }
+      else if (cuerpo.includes('Objetivo antes del prefijo')) orden.push('guardado')
+    }
+    await route.continue()
+  })
   await objetivo(page).fill('Objetivo antes del prefijo')
   await objetivo(page).press('Tab')
-  // Sin esperar la demora del guardado (800 ms): la edición sigue pendiente cuando se pide el prefijo.
+  // Sin esperar la demora: la edición sigue pendiente cuando se pide el prefijo.
   await prefijo(page).fill('CBZ')
   await cambiarPrefijo(page).click()
   await expect(codigos(page).first()).toHaveText('CBZ-01-P3GM')
+  // La cola guardó primero lo pendiente y después corrió la acción.
+  expect(orden).toEqual(['guardado', 'prefijo'])
   await expect(page.getByText(AVISO_CONFLICTO)).toHaveCount(0)
   await expect.poll(async () => { const p = await leerProcesoE2E(id); return [p.prefijo, p.documento.objetivo] })
     .toEqual(['CBZ', 'Objetivo antes del prefijo'])
