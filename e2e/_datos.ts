@@ -59,3 +59,33 @@ export async function escribirDocumentoE2E(id: string, documento: unknown): Prom
   const { error } = await adminDb().from('procesos').update({ documento: documento as never }).eq('id', id)
   if (error) throw error
 }
+
+/** La fila del proceso tal como quedó en la base: para comprobar que lo que la interfaz muestra se
+ *  guardó (y con qué rev). */
+export async function leerProcesoE2E(id: string): Promise<{ prefijo: string; rev: number; clientId: string; projectId: string | null; documento: Record<string, unknown> }> {
+  const { data, error } = await adminDb().from('procesos').select('prefijo, rev, client_id, project_id, documento').eq('id', id).single()
+  if (error) throw error
+  return { prefijo: data.prefijo, rev: data.rev, clientId: data.client_id, projectId: data.project_id, documento: data.documento as Record<string, unknown> }
+}
+
+/** Una solicitud RETIRADA del As-Is v1, escrita como el servidor: el proceso ya tuvo un envío (el prefijo
+ *  queda fijo) pero la versión sigue en borrador y se puede editar. `borrarProcesoE2E` la quita. */
+export async function crearSolicitudRetiradaE2E(procesoId: string): Promise<void> {
+  const { error } = await adminDb().from('aprobacion_solicitudes').insert({
+    proceso_id: procesoId, version: 'asis', numero: 1, ronda: 1, enlace_token: crypto.randomUUID().replace(/-/g, ''),
+    estado: 'retirada', con_vobo: false, fotografia: {}, remitente_nombre: 'Carmen Vidal', remitente_correo: 'carmen@cota.test',
+    cerrada_at: new Date().toISOString(),
+  })
+  if (error) throw error
+}
+
+/** Lo que haría OTRA persona al guardar: cambia campos de la ficha y sube el rev, directo en la base. */
+export async function guardarComoOtroE2E(id: string, cambios: Record<string, unknown>): Promise<number> {
+  const db = adminDb()
+  const { data, error } = await db.from('procesos').select('rev, documento').eq('id', id).single()
+  if (error) throw error
+  const documento = { ...(data.documento as Record<string, unknown>), ...cambios }
+  const r = await db.from('procesos').update({ documento: documento as never, rev: data.rev + 1, ultimo_guardado: null }).eq('id', id).eq('rev', data.rev).select('rev').single()
+  if (r.error) throw r.error
+  return r.data.rev
+}
