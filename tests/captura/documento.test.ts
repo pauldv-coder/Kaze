@@ -648,7 +648,7 @@ describe('las cantidades tienen tope', () => {
 
 describe('N2 · los mapas del diagrama tienen tope', () => {
   it.each(['formas', 'etiquetas'] as const)('%s: TOPES.ajustes entradas pasan; una más es «fuera de tope» y se recorta', grupo => {
-    const valor = grupo === 'rutas' ? { firma: 'a|b', puntos: [[0, 0], [10, 0]] } : { dx: 1 }
+    const valor = { dx: 1 }
     const con = (n: number) => {
       const d = semilla() as unknown as { versiones: { asis: { diagrama: Record<string, unknown> } } }
       d.versiones.asis.diagrama = { [grupo]: Object.fromEntries(Array.from({ length: n }, (_, i) => ['Id_' + i, valor])) }

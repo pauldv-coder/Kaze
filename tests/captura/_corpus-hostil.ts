@@ -137,7 +137,7 @@ export function diagramaAlTope(d: ProcesoDoc): ProcesoDoc['versiones']['asis']['
   }
   const conectores = Object.entries(geo.conectores).filter(([, c]) => !c.mensaje && geo.final[c.src] && geo.final[c.tgt])
   const rutas: Record<string, { firma: string; puntos: [number, number][] }> = {}
-  for (let i = 0; i < TOPES.ajustes; i++) {
+  for (let i = 0; i < TOPES.rutas; i++) {
     const c = conectores[i]
     rutas[c ? c[0] : 'Flujo_relleno_' + i] = { firma: c ? fr(geo.final[c[1].src]) + '|' + fr(geo.final[c[1].tgt]) : 'x|y', puntos: zigzag(i) }
   }
@@ -180,12 +180,12 @@ export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number } =
       codigo: casiIgual('FT', 60, i * 50 + j), version: '1', enlace: 'https://ejemplo.co/' + j }))
   })
   m.decisiones.forEach((x, i) => {
-    x.pregunta = texto('¿Pregunta?', i, i); x.decide = texto('Quien decide', i, i); x.aceptados = Array.from({ length: lista }, (_, j) => 'a' + j)
+    x.pregunta = texto('¿Pregunta?', i, i); x.decide = texto('Quien decide', i, i); x.aceptados = Array.from({ length: TOPES.listaInterna }, (_, j) => 'a' + j)
     x.salidas.forEach((s, j) => { s.condicion = texto('Condición', i, i * 20 + j) })
   })
   // Las fases de las actividades más fases vacías hasta el tope, cada una con sus entregables al tope.
   for (let i = m.fases.length; i < lista; i++) m.fases.push({ id: 'f_vacia_' + i, nombre: 'Vacía ' + i, objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] })
-  m.fases.forEach((f, i) => { f.nombre = texto('Fase', i, i); f.objetivo = texto('Objetivo', i, i); f.entregables = Array.from({ length: lista }, (_, j) => 'E' + j) })
+  m.fases.forEach((f, i) => { f.nombre = texto('Fase', i, i); f.objetivo = texto('Objetivo', i, i); f.entregables = Array.from({ length: TOPES.listaInterna }, (_, j) => 'E' + j) })
   d.participantes = Array.from({ length: lista }, (_, i) => ({ id: 'u_' + i, num: i + 1, nombre: texto('Persona', i, i), rol: texto('Cargo', i, i),
     departamento: texto('Área', i, i), correo: 'p' + i + '@ejemplo.co', papel: papeles[i % papeles.length], verif: 'ABCD' }))
   d.numSiguiente = lista + 1
@@ -193,7 +193,7 @@ export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number } =
   d.proveedores = Array.from({ length: lista }, (_, i) => texto('Proveedor', i, i))
   d.resultados = Array.from({ length: lista }, (_, i) => texto('Resultado', i, i))
   d.referencias = Array.from({ length: lista }, (_, i) => ({ id: 'r_' + i, codigo: casiIgual('PR', 60, i), nombre: texto('Referencia', i, i), tipo: 'interna' as const, enlace: null }))
-  d.sesiones = Array.from({ length: lista }, (_, i) => ({ id: 's_' + i, fecha: '2026-11-01', participantes: Array.from({ length: lista }, (_, j) => 'u_' + j), notas: texto('Notas', i, i) }))
+  d.sesiones = Array.from({ length: lista }, (_, i) => ({ id: 's_' + i, fecha: '2026-11-01', participantes: Array.from({ length: TOPES.listaInterna }, (_, j) => 'u_' + j), notas: texto('Notas', i, i) }))
   d.preguntas = Array.from({ length: lista }, (_, i) => ({ id: 'q_' + i, texto: texto('Pregunta', i, i), origen: 'a_0001', resuelta: i % 2 === 0, fecha: '2026-11-01' }))
   for (const c of ['objetivo', 'alcance', 'exclusiones', 'disparador', 'cliente', 'dueno'] as const) d[c] = casiIgual(c, conTexto ? TOPES.texto : largo, 0)
   m.diagrama = diagramaAlTope(d)
