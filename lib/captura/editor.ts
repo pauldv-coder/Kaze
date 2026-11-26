@@ -1,9 +1,11 @@
 /* Lógica pura del editor de procesos (app/(app)/procesos/[id]/editor.tsx): lo que se puede probar sin
    navegador. Nada de Next, del DOM ni de `server-only`. */
-import type { EstadoCola, MotivoError } from '@/lib/captura/guardado'
-import type { EstadoVersion, ProcesoDoc, ProcesoVista, VersionId } from '@/lib/captura/tipos'
-import { bloqueada, conInfoDeVersiones, relativo, sinInfoDeVersiones } from '@/lib/captura/modelo'
+import type { EstadoCola, MotivoError, ResultadoExclusivo } from '@/lib/captura/guardado'
+import type { EntradaMapa } from '@/lib/captura/bpmn/generar'
+import type { EstadoVersion, ProcesoDoc, ProcesoVista, Version, VersionId } from '@/lib/captura/tipos'
+import { bloqueada, conInfoDeVersiones, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
+import { leerDocumento, TOPES } from '@/lib/captura/documento'
 
 /* ---------- red ---------- */
 
@@ -180,4 +182,136 @@ export function buscarDeEnlace(e: Enlace): string {
   if (e.sub) q.set('sub', e.sub)
   const s = q.toString()
   return s ? '?' + s : ''
+}
+
+/* ---------- Resumen (Task 4.7a) ---------- */
+
+/** Qué se ve cuando un guardado da `estructura` por un campo que pasa de un tope (spec §5.3): el rótulo
+ *  de la interfaz y el tope. `campo` va en el indicador («No se pudo guardar · «Alcance» pasa del tope»);
+ *  `detalle`, en el aviso. */
+export interface FueraDeTope { campo: string; detalle: string }
+
+const ROTULOS_FICHA: Record<string, string> = {
+  nombre: 'Nombre', dueno: 'Dueño del proceso', objetivo: 'Objetivo', disparador: 'Evento que lo inicia', inicio: 'Cómo inicia',
+  alcance: 'Alcance', exclusiones: 'Exclusiones', resultados: 'Resultados posibles', cliente: 'Cliente o receptor del resultado',
+  proveedores: 'Proveedores', departamentos: 'Departamentos', codigoDoc: 'Código del documento', referencias: 'Referencias',
+  participantes: 'Contactos y RACI', numSiguiente: 'Contactos y RACI', sesiones: 'Sesiones de entrevista',
+  preguntas: 'Preguntas para la próxima sesión',
+}
+/** Los `aria-label` de las tablas de tabs.jsx (contactos, referencias) y de la sesión. */
+const ROTULOS_ELEMENTO: Record<string, [string, Record<string, string>]> = {
+  participantes: ['del contacto', { nombre: 'Nombre', rol: 'Cargo', departamento: 'Área', correo: 'Correo' }],
+  referencias: ['de la referencia', { codigo: 'Código', nombre: 'Referencia', enlace: 'Enlace' }],
+  sesiones: ['de la sesión', { notas: 'Notas de la sesión', fecha: 'Fecha de la sesión', participantes: 'Participantes de la sesión' }],
+}
+
+function rotuloDe(ruta: string): string {
+  const v = /^versiones\.(asis|tobe)\b/.exec(ruta)
+  if (v) return 'un campo del ' + (v[1] === 'asis' ? 'As-Is' : 'To-Be')
+  const el = /^(\w+)\[(\d+)\]\.(\w+)/.exec(ruta)
+  if (el) {
+    const n = Number(el[2]) + 1
+    if (el[1] === 'preguntas') return 'la pregunta ' + n
+    const def = Object.hasOwn(ROTULOS_ELEMENTO, el[1]) ? ROTULOS_ELEMENTO[el[1]] : undefined
+    if (def && Object.hasOwn(def[1], el[3])) return '«' + def[1][el[3]] + '» ' + def[0] + ' ' + n
+  }
+  const raiz = /^(\w+)/.exec(ruta)?.[1] ?? ''
+  return Object.hasOwn(ROTULOS_FICHA, raiz) ? '«' + ROTULOS_FICHA[raiz] + '»' : 'un campo del documento'
+}
+
+const MARCA_TOPE = ': fuera de tope'
+
+/** El primer campo que pasa de un tope (`TOPES` de documento.ts), leído como lo lee el servidor al guardar
+ *  (`documentoParaGuardar` → `leerDocumento`). null si nada pasa de un tope: un descarte de otro tipo no es
+ *  cosa de la interfaz y se queda con el texto genérico. */
+export function campoFueraDeTope(doc: ProcesoDoc): FueraDeTope | null {
+  let crudo: unknown
+  try { crudo = JSON.parse(JSON.stringify(doc)) } catch { return null }
+  for (const d of leerDocumento(crudo).descartes) {
+    const i = d.indexOf(MARCA_TOPE)
+    if (i < 0) continue
+    const campo = rotuloDe(d.slice(0, i))
+    const m = /más de (\d+)( caracteres)?/.exec(d.slice(i))
+    const tope = m ? ' (' + new Intl.NumberFormat('es-CO').format(Number(m[1])) + (m[2] ?? '') + ')' : ''
+    return { campo, detalle: campo + ' pasa del tope' + tope }
+  }
+  return null
+}
+
+/** Qué «agregar» de Resumen está al tope (spec §5.3: lo que el lector no admite, la interfaz no lo deja
+ *  crear). El contacto, además, por su número: el nuevo toma `numSiguiente` y lo sube, y los dos tienen
+ *  que seguir dentro de `TOPES.numContacto`. */
+export function topesResumen(p: ProcesoDoc): { contacto: boolean; referencia: boolean; sesion: boolean; pregunta: boolean } {
+  return {
+    contacto: p.participantes.length >= TOPES.lista || p.numSiguiente >= TOPES.numContacto,
+    referencia: p.referencias.length >= TOPES.lista,
+    sesion: p.sesiones.length >= TOPES.lista,
+    pregunta: p.preguntas.length >= TOPES.lista,
+  }
+}
+
+/** `setLista` de tabs.jsx:26 (por línea o coma, recortado, sin vacíos), con el tope de cantidad: lo que
+ *  pasa de `TOPES.lista` no entra, y `recortada` lo dice para avisar. */
+export function listaDeTexto(v: unknown): { items: string[]; recortada: boolean } {
+  const items = String(v || '').split(/\r?\n|,/).map(s => s.trim()).filter(Boolean)
+  return items.length > TOPES.lista ? { items: items.slice(0, TOPES.lista), recortada: true } : { items, recortada: false }
+}
+
+/** Como `cambiarPrefijo` de lib/data/procesos.ts: recortado y en mayúsculas, de 2 a 4 letras o números.
+ *  null si no vale (no se llama a la acción). */
+export function normalizarPrefijo(t: string): string | null {
+  const p = t.trim().toUpperCase()
+  return /^[A-Z0-9]{2,4}$/.test(p) ? p : null
+}
+export const ERROR_PREFIJO = 'El prefijo lleva de 2 a 4 letras o números.'
+
+/** La respuesta de `cambiarPrefijoAction` (ResultadoPrefijo | ErrorAccion), sin importar lib/data. */
+export type RespuestaPrefijo = { ok: true; rev: number } | { ok: false; motivo: 'conflicto'; rev: number } | { ok: false; error: string }
+/** `recargar`: traer lo del servidor (rev, documento, prefijo, solicitudes), porque el servidor pudo
+ *  cambiar sin que la cola lo sepa. */
+export type CambioPrefijo = { ok: true } | { ok: false; error: string; recargar: boolean }
+
+/** Lo que ve el usuario tras `cola.exclusivo(rev => cambiarPrefijoAction(…, rev))` (spec §5.2, §5.6).
+ *  `cola` es lo que devolvió `exclusivo`, o 'sin_red' si rechazó por un corte (en el vaciado o en la
+ *  acción); `accion`, la respuesta de la acción si llegó a correr. */
+export function leerCambioPrefijo(cola: ResultadoExclusivo | 'sin_red', accion: RespuestaPrefijo | undefined): CambioPrefijo {
+  const SIN_RED = { ok: false, recargar: true, error: 'Sin conexión: el prefijo no se cambió. Vuelve a intentarlo cuando vuelva la conexión.' } as const
+  if (cola === 'sin_red') return SIN_RED
+  if (!cola.ok) {
+    if (cola.motivo === 'sin_conexion') return SIN_RED
+    // La cola ya trató el conflicto (alConflicto: lo vigente a la vista y su aviso).
+    if (cola.motivo === 'conflicto') return { ok: false, recargar: false,
+      error: 'El prefijo no se cambió: alguien más actualizó este proceso mientras se guardaban tus cambios. Vuelve a intentarlo.' }
+    return { ok: false, recargar: false, error: 'El prefijo no se cambió: tus cambios pendientes no se pudieron guardar (' + TEXTO_MOTIVO[cola.motivo] + ').' }
+  }
+  if (!accion) return { ok: false, recargar: true, error: 'El prefijo no se cambió: ' + TEXTO_MOTIVO.respuesta + '.' }
+  if (accion.ok) return { ok: true }
+  if ('motivo' in accion) return { ok: false, recargar: true, error: 'Alguien más actualizó este proceso: el prefijo no se cambió. Vuelve a intentarlo.' }
+  return { ok: false, recargar: true, error: /[.!?]$/.test(accion.error) ? accion.error : accion.error + '.' }
+}
+
+/* ---------- renombrar en el diagrama (tabs.jsx:177-195) ---------- */
+
+/** Renombrar en el diagrama cambia la captura: el diagrama nunca dice algo distinto de la ficha. Devuelve
+ *  qué se renombró (para la etiqueta del deshacer) o null. La usa la pestaña Diagrama (5.2). Cambios
+ *  frente al prototipo: el mapa se lee solo por clave propia (spec §5.3: un id «constructor» no es una
+ *  entrada) y el texto se acota a `TOPES.texto` (un rótulo enorme dejaba el documento sin poder guardarse). */
+export function aplicarNombre(p: Pick<ProcesoDoc, 'disparador' | 'nombre'>, m: Version, mapa: Record<string, EntradaMapa>,
+  cambio: { id: string; texto?: unknown }, op: { numeros?: boolean }): string | null {
+  const ref = Object.hasOwn(mapa, cambio.id) ? mapa[cambio.id] : undefined
+  if (!ref) return null
+  const t = String(cambio.texto || '').trim().slice(0, TOPES.texto)
+  if (ref.tipo === 'actividad') { const a = m.actividades[ref.clave]; if (a && t) { a.nombre = op.numeros ? t.replace(/^\d+\.\s*/, '') : t; return 'la actividad' } }
+  if (ref.tipo === 'decision') { const d = m.decisiones.find(x => x.clave === ref.clave); if (d && t) { d.pregunta = t; return 'la decisión' } }
+  if (ref.tipo === 'salida') { const d = m.decisiones.find(x => x.clave === ref.decision); if (d && d.salidas[ref.indice]) { d.salidas[ref.indice].condicion = t; return 'la salida' } }
+  if (ref.tipo === 'evento') { const a = m.actividades[ref.actividad]; const e = a && (a.eventos || []).find(x => x.id === ref.evento); if (e) { e.texto = t || null; return 'el evento' } }
+  if (ref.tipo === 'inicio') { p.disparador = t; return 'el inicio' }
+  if (ref.tipo === 'fase') { const f = m.fases.find(x => x.id === ref.id); if (f && t) { f.nombre = t; return 'la fase' } }
+  if (ref.tipo === 'entregable') { const a = m.actividades[ref.clave]; if (a) { a.entregable = t || null; return 'el entregable' } }
+  if (ref.tipo === 'proceso' && t) { p.nombre = t; return 'el proceso' }
+  if (ref.tipo === 'carril' && t) {
+    Object.values(m.actividades).forEach(a => { const r = tieneValor(a.responsable) ? String(a.responsable) : 'Sin responsable'; if (r === ref.rol) a.responsable = t })
+    return 'el carril'
+  }
+  return null
 }
