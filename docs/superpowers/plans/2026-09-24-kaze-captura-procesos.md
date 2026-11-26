@@ -2918,6 +2918,11 @@ export default async function ProcesoPage({ params, searchParams }: {
 >   borrador de un campo, la pestaña y la versión tras Atrás, la ventana de conciliación, el **Web Worker** del diagrama
 >   y la cobertura que falta (conciliación, foco del `Modal`, `aria-hidden`, «!» de las pestañas)—. Necesita los campos
 >   de la 4.7a.
+> - **Desviaciones del port aceptadas en la revisión de la 4.7a** (no volver a marcarlas): las ediciones de un elemento lo
+>   buscan por `id` y no por índice de render; la fecha de una sesión nueva usa `diaDelNegocio` (Bogotá); el input de la
+>   pregunta nueva lleva `aria-label`; los textos de la ficha vaciados se guardan como `''`; el prefijo va dentro de
+>   «Contactos y RACI»; y los selectores de Vínculos no escriben en cada `change` de teclado (se perdía el A3 al pasar
+>   con las flechas por un cliente intermedio).
 
 > **Hereda de la 4.6 (2026-11-22):** los e2e B5–B6, N1 y N2 del boceto de la 4.6 (guardar, deshacer, rehacer,
 > persistir y conflicto entre pestañas) y uno de **sesión caducada** (borrar la cookie de sesión y editar → acaba
