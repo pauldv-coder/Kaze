@@ -20,6 +20,13 @@ import { documentoParaGuardar } from '@/lib/data/procesos'
    del editor (leerDocumento). */
 
 const TOPE_MS = 1000
+/** Límites explícitos por documento. Spec §5.3: el documento con absolutamente todo al tope a la vez tiene
+ *  3 s (solo lo arma un miembro a mano, no corre en el render del servidor del editor y en el servidor
+ *  solo lo ejecuta enviarARevision, que es puntual). Cualquier otro documento sigue en TOPE_MS. */
+const TOPE_MS_DE: Record<string, number> = {
+  'todo al tope (TOPES), con el diagrama guardado': 3000,
+  'todo al tope, con textos de 50 000 en 10 actividades': 3000,
+}
 
 function medir(f: () => unknown): number {
   let ms = Infinity
@@ -27,7 +34,11 @@ function medir(f: () => unknown): number {
   return ms
 }
 
-describe('corpus hostil: cada consumidor en menos de 1 s', () => {
+describe('corpus hostil: cada consumidor en menos de 1 s (3 s el «todo al tope», spec §5.3)', () => {
+  it('los límites especiales son de documentos que existen en el corpus', () => {
+    const nombres = corpusHostil().map(([n]) => n)
+    for (const n of Object.keys(TOPE_MS_DE)) expect(nombres).toContain(n)
+  }, 120_000)
   it.each(corpusHostil())('%s', (_, d) => {
     expect(leerDocumento(JSON.parse(JSON.stringify(d))).descartes).toEqual([])   // dentro de los topes
     const m = d.versiones.asis
@@ -78,7 +89,8 @@ describe('corpus hostil: cada consumidor en menos de 1 s', () => {
       ponerEnFase: medir(() => { const c = M.clonar(m); M.ponerEnFase(c, primera, m.fases[m.fases.length - 1]?.id ?? null, 0) }),
     }
     console.log('[corpus] ' + _ + ' · ' + Object.entries(tiempos).map(([k, v]) => k + ' ' + Math.round(v)).join(', '))
-    const lentos = Object.entries(tiempos).filter(([, v]) => v >= TOPE_MS).map(([k, v]) => k + ' ' + Math.round(v) + ' ms')
+    const tope = TOPE_MS_DE[_] ?? TOPE_MS
+    const lentos = Object.entries(tiempos).filter(([, v]) => v >= tope).map(([k, v]) => k + ' ' + Math.round(v) + ' ms')
     expect(lentos).toEqual([])
   }, 900_000)
 })
