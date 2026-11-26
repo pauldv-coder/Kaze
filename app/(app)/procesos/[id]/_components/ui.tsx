@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { cx } from '@/components/kaze/cx'
 import { mostrarTexto, leerTexto, leerNumero, DESCONOCIDO, NA } from '@/lib/captura/modelo'
+import { TOPES } from '@/lib/captura/documento'
 
 export { cx }
 
@@ -40,6 +41,9 @@ interface EntradaProps extends AtributosReenviados {
   list?: string
   placeholder?: string
   onFocus?: (e: FocusEvent<ElementoEntrada>) => void
+  /** Por defecto el tope de texto del documento (`TOPES.texto`, Task 4.7a): todo lo que se escribe aquí va
+   *  a un campo del documento, y uno más largo daba `estructura` y paraba TODOS los guardados siguientes. */
+  maxLength?: number
 }
 
 /* Campo de texto con borrador local: se guarda al salir o con Enter, Esc deshace.
@@ -57,6 +61,7 @@ export function Entrada({
   list,
   placeholder,
   onFocus,
+  maxLength = TOPES.texto,
   ...rest
 }: EntradaProps) {
   const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
@@ -82,6 +87,7 @@ export function Entrada({
     id,
     placeholder,
     disabled,
+    maxLength,
     value: draft,
     className: cx(
       className,
@@ -134,6 +140,7 @@ interface CampoProps {
   list?: string
   tri?: boolean
   extra?: ReactNode
+  maxLength?: number
 }
 
 /* Campo de la ficha: rótulo, entrada y los botones «?» (desconocido) y «N/A». */
@@ -151,6 +158,7 @@ export function Campo({
   list,
   tri = true,
   extra,
+  maxLength,
 }: CampoProps) {
   const set = (v: string) => onCommit(valor === v ? null : v)
   return (
@@ -169,6 +177,7 @@ export function Campo({
           list={list}
           className={cx('kz-input', como === 'textarea' && 'kz-input--area')}
           disabled={disabled}
+          maxLength={maxLength}
           placeholder={valor === DESCONOCIDO ? '' : ''}
         />
         {sufijo}

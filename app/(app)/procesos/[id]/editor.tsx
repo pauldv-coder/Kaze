@@ -10,7 +10,10 @@
    - `bloqueada(m)` → `bloqueada(m.estado)`; `op.forzar` ya no existe: crear el To-Be y la versión
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
-   - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11.
+   - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11
+     (Resumen ya es la de verdad, Task 4.7a).
+   - El prefijo y los vínculos (cliente y A3) son columnas, no documento: viven en su propio estado, fuera
+     de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
    - El diagrama (generarBPMN y revisarDiagrama) se calcula solo en el cliente y diferido (spec §5.3). */
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -22,18 +25,20 @@ import { revisarDecision } from '@/lib/captura/secuencia'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama, type ResultadoRevision } from '@/lib/captura/bpmn/validar'
 import {
-  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, esCorteDeRed, fusionarTrasBloqueo,
-  historiaInicial, infoDe, infoDeCargado, infoParaConflicto, propsIndicador, rehacerUno, volverA as volverAPaso,
-  type Enlace, type Historia, type InfoVersiones, type Pestana, type Subvista,
+  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, campoFueraDeTope, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, ERROR_PREFIJO,
+  esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, normalizarPrefijo, propsIndicador,
+  rehacerUno, TEXTO_MOTIVO, volverA as volverAPaso,
+  type CambioPrefijo, type Enlace, type Historia, type InfoVersiones, type Pestana, type RespuestaPrefijo, type Subvista,
 } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
-import { guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } from '../actions'
+import { cambiarPrefijoAction, cambiarVinculosAction, guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
 import { Aviso } from './_components/ui'
 import { LimitePestana } from './_components/limite-pestana'
+import { TabResumen } from './_components/tab-resumen'
 
 export interface OpcionesCambio {
   /** Versión a cambiar; por defecto, la que se ve. */
@@ -48,6 +53,9 @@ export type Cambiar = (etiqueta: string, fn: (p: ProcesoVista, m: VersionVista) 
 /** ir('actividades', 'caracterizar', { clave }) · ir('fases', null, { fase }). La subvista se recuerda. */
 export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fase?: string }) => void
 
+/** Las columnas `client_id` y `project_id` del proceso (§5.5). */
+export interface Vinculos { clientId: string; projectId: string | null }
+
 /** Lo que reciben las pestañas (el `comun` de VistaProceso, app.jsx:310). */
 export interface ComunPestana {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; bloq: boolean
@@ -57,6 +65,13 @@ export interface ComunPestana {
   revision: ResultadoRevision | null; deshacer: () => void; rehacer: () => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
+  /** Columnas del proceso, no del documento: no pasan por `cambiar` ni por el deshacer. */
+  prefijo: string; haySolicitudes: boolean; vinculos: Vinculos
+  /** null si se cambiaron; si no, el texto del error. */
+  cambiarVinculos: (v: Vinculos) => Promise<string | null>
+  /** Por `cola.exclusivo` (spec §5.2): espera a que se guarde lo pendiente, y lo que se edite mientras
+   *  viaja sale después, con el rev nuevo. */
+  cambiarPrefijo: (prefijo: string) => Promise<CambioPrefijo>
 }
 
 export interface EditorProps {
@@ -76,7 +91,17 @@ const sinSuscripcion = (): (() => void) => () => {}
 
 const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
 
-type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
+/** Un corte de red se vuelve un valor; cualquier otra cosa (la navegación de la sesión caducada, un bug)
+ *  se sigue propagando, así que el `NEXT_REDIRECT` llega a Next (sección 1 del plan). */
+const SIN_RED = 'sin_red' as const
+const redOLanzar = (e: unknown): typeof SIN_RED => { if (esCorteDeRed(e)) return SIN_RED; throw e }
+const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
+
+/** `ajeno`: el servidor cambió fuera de la cola (la acción del prefijo respondió conflicto o error). */
+type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' } | { tipo: 'ajeno' }
+/** Las recargas que no responden a algo que el usuario está mirando: si fallan, no se avisa. */
+const callada = (m: Recarga): boolean => m.tipo === 'conciliar' || m.tipo === 'ajeno'
+const esEstructura = (e: EstadoCola | null): boolean => e !== null && e.estado === 'error' && e.motivo === 'estructura'
 
 /** Reinyecta número y estado en cada copia de la historia (tras un conflicto, cuando llega la info real). */
 const conInfo = (h: Historia<ProcesoVista>, info: InfoVersiones): Historia<ProcesoVista> => {
@@ -109,6 +134,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const [aviso, setAviso] = useState('')
   const [extRev, setExtRev] = useState(0)
   const [confTobe, setConfTobe] = useState(false)
+  const [prefijo, setPrefijo] = useState(inicial.prefijo)
+  const [vinculos, setVinculos] = useState<Vinculos>({ clientId: inicial.clientId, projectId: inicial.projectId })
+  const [haySolicitudes, setHaySolicitudes] = useState(inicial.haySolicitudes)
   const [, tic] = useState(0)
   const raiz = useRef<HTMLDivElement>(null)
   const colaRef = useRef<ColaGuardado<ProcesoDoc> | null>(null)
@@ -125,14 +153,18 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     try {
       r = await recargarProcesoAction(id)
     } catch (e) {
-      if (esCorteDeRed(e)) { if (motivo.tipo !== 'conciliar') setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.') }
+      if (esCorteDeRed(e)) { if (!callada(motivo)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.') }
       else relanzar(e)           // la sesión caducada: que Next navegue a /login
       return
     }
-    if (!r.ok) { if (motivo.tipo !== 'conciliar') setAviso(r.error + '.'); return }
+    if (!r.ok) { if (!callada(motivo)) setAviso(r.error + '.'); return }
     const cola = colaRef.current
     if (!cola) return            // desmontado mientras viajaba
     const p = r.proceso
+    // Las columnas no están en el documento ni en la historia: lo del servidor manda siempre.
+    setPrefijo(p.prefijo)
+    setVinculos({ clientId: p.clientId, projectId: p.projectId })
+    setHaySolicitudes(p.haySolicitudes)
     const adoptar = () => {
       cola.fijarRev(p.rev)
       fijarHist(historiaInicial(conInfoDeVersiones(p.documento, infoDeCargado(p))))
@@ -144,6 +176,14 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0, hayPendientes: cola.hayPendientes() })
     if (motivo.tipo === 'conciliar') {
       if (sinNadaPropio()) adoptar()
+      return
+    }
+    if (motivo.tipo === 'ajeno') {
+      // Otra escritura subió el rev sin pasar por la cola. Sin nada propio en vuelo, lo vigente se adopta ya
+      // (deshacer no cruza la copia de otra persona, como en un conflicto); si lo hay, su guardado traerá
+      // el conflicto de siempre.
+      if (p.rev > cola.rev && !cola.hayPendientes()) { adoptar(); setAviso(AVISO_CONFLICTO) }
+      else setSolicitudes(r.solicitudes)
       return
     }
     if (motivo.tipo === 'conflicto') {
@@ -182,6 +222,11 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     estadoPrevio.current = e
     setGuardado(e)
     if (entraEnBloqueo(antes, e) && e.estado === 'error') void recargar({ tipo: 'bloqueada', version: e.version ?? vista.version })
+    // Topes del documento (spec §5.3): si aun así un campo pasa de uno, el aviso dice cuál.
+    if (esEstructura(e) && !esEstructura(antes)) {
+      const f = campoFueraDeTope(sinInfoDeVersiones(histRef.current.local))
+      if (f) setAviso('No se pudo guardar: ' + f.detalle + '. Recórtalo y se guardará.')
+    }
   })
   const alConflicto = useEffectEvent((doc: ProcesoDoc, rev: number) => {
     // Lo pendiente ya se descartó en la cola (spec §5.3: el último guardado no gana). Deshacer no puede
@@ -267,6 +312,38 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     fijarHist(h); setExtRev(x => x + 1); programar(h.local); setHistorial(false)
   }
 
+  /** §5.5. Columnas, no documento: no sube el rev, así que no va por la cola ni entra en el deshacer. */
+  const cambiarVinculos = useCallback(async (v: Vinculos): Promise<string | null> => {
+    const r = await cambiarVinculosAction(id, v.clientId, v.projectId).catch(redOLanzar)
+    if (r === SIN_RED) return 'Sin conexión: los vínculos no se cambiaron. Vuelve a intentarlo cuando vuelva la conexión.'
+    if (!r.ok) return conPunto(r.error)
+    setVinculos(v)
+    return null
+  }, [id])
+
+  /** §5.6. Sube el rev: SIEMPRE por `cola.exclusivo`, nunca con `cola.rev` a mano (spec §5.2). La cola
+   *  guarda antes lo pendiente, corre la acción con el rev vigente y retiene lo que se edite mientras
+   *  viaja, que sale después con el rev nuevo. Dentro de `fn`, solo la acción: `ahoraMismo()` o
+   *  `exclusivo()` ahí dentro serían un interbloqueo. `fn` devuelve el rev vigente: el nuevo si entró; si
+   *  no, el que ya tenía, porque el rev de un conflicto es de OTRA escritura y fijarlo haría que el
+   *  siguiente guardado pisara sin conflicto lo de la otra persona. */
+  const cambiarPrefijo = useCallback(async (texto: string): Promise<CambioPrefijo> => {
+    const nuevo = normalizarPrefijo(texto)
+    if (nuevo === null) return { ok: false, error: ERROR_PREFIJO, recargar: false }
+    const cola = colaRef.current
+    if (!cola) return { ok: false, error: 'El prefijo no se cambió: ' + TEXTO_MOTIVO.excepcion + '.', recargar: false }
+    const vuelta: { r?: RespuestaPrefijo } = {}
+    const ex = await cola.exclusivo(async rev => {
+      const r = await cambiarPrefijoAction(id, nuevo, rev)
+      vuelta.r = r
+      return r.ok ? r.rev : rev
+    }).catch(redOLanzar)
+    const res = leerCambioPrefijo(ex, vuelta.r)
+    if (res.ok) setPrefijo(nuevo)
+    else if (res.recargar) void recargar({ tipo: 'ajeno' })
+    return res
+  }, [id, recargar])
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const t = e.target instanceof HTMLElement ? e.target : null
@@ -347,14 +424,19 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     return revisarDiagrama(localDiferido, m, generarBPMN(localDiferido, m))
   }, [enCliente, localDiferido, versionDiferida])
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
-    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo }
+    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
+    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
+  // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
+  // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
+  const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])
+  const indicador = fueraDeTope ? { ...propsIndicador(guardado), motivo: fueraDeTope.campo + ' pasa del tope' } : propsIndicador(guardado)
   const versiones: VersionSelector[] = [{ id: 'asis', tipo: 'asis', version: local.versiones.asis.numero, estado: local.versiones.asis.estado }]
   if (local.versiones.tobe) versiones.push({ id: 'tobe', tipo: 'tobe', version: local.versiones.tobe.numero, estado: local.versiones.tobe.estado })
 
   return (
     <div className="captura" ref={raiz}>
       <div className="pagina">
-        <Cabecera nombre={local.nombre} objetivo={local.objetivo} estado={modelo.estado} guardado={propsIndicador(guardado)}
+        <Cabecera nombre={local.nombre} objetivo={local.objetivo} estado={modelo.estado} guardado={indicador}
           onVolver={() => router.push('/procesos')}
           onDeshacer={hist.pila.length ? deshacer : null}
           onHistorial={() => setHistorial(!historial)}
@@ -379,7 +461,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           )}
           {/* Si la pestaña revienta al pintar, sale un aviso en su lugar y el editor (y su cola) sigue vivo. */}
           <LimitePestana key={vista.tab + ':' + version} titulo={TITULO_PESTANA[vista.tab]}>
-            {vista.tab === 'resumen' && <Marcador titulo="Resumen" {...comun} />}
+            {vista.tab === 'resumen' && <TabResumen {...comun} />}
             {vista.tab === 'actividades' && <Marcador titulo="Actividades" {...comun} />}
             {vista.tab === 'fases' && <Marcador titulo="Fases" {...comun} />}
             {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
