@@ -82,7 +82,7 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   no deja dos en el mismo directorio y suele haber uno de la otra sesión en el **3210, que no se toca**. Parar el propio
   **por puerto**, **nunca matando procesos por nombre** (`vitest`, `node`…): una vez se mataron tests de la otra sesión.
 - **Si los tests de `tests/data/` fallan con `fetch failed` a los ~7 s:** Docker Desktop está caído. Arrancarlo
-  (`C:Program FilesDockerDockerDocker Desktop.exe`) y esperar a que `supabase_db_cota` esté sano; el seed se conserva.
+  (`C:\Program Files\Docker\Docker\Docker Desktop.exe`) y esperar a que `supabase_db_cota` esté sano; el seed se conserva.
 - Contexto: una sesión larga gasta muchos tokens por turno. Al cerrar cada tarea, valorar abrir sesión nueva.
 
 **Pendientes del usuario que dejó F4** (además de los de arriba):
