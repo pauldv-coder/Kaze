@@ -166,6 +166,20 @@ describe('aplicarNombre (tabs.jsx:177-195)', () => {
     expect(aplicarNombre(p, m, mapa, { id: 'E', texto: '' }, {})).toBe('el entregable')
     expect(m.actividades[k].entregable).toBeNull()
   })
+  it('el evento: su texto, y vacío queda en null (no se borra el evento)', () => {
+    const { p, m, k, mapa } = armar()
+    const evento = (id: string, texto: string | null) => ({ id, tipo: 'mensaje' as const, momento: 'antes' as const, texto, n: null,
+      unidad: '', quien: null, externo: false, destino: null, interrumpe: false })
+    m.actividades[k].eventos = [evento('ev1', 'Llega el correo'), evento('ev2', 'Otro')]
+    const ev = { ...mapa, V: { tipo: 'evento', actividad: k, evento: 'ev1' } as EntradaMapa, X: { tipo: 'evento', actividad: k, evento: 'nada' } as EntradaMapa }
+    expect(aplicarNombre(p, m, ev, { id: 'V', texto: '  Llega el extracto ' }, {})).toBe('el evento')
+    expect(m.actividades[k].eventos.map(e => e.texto)).toEqual(['Llega el extracto', 'Otro'])
+    expect(aplicarNombre(p, m, ev, { id: 'V', texto: ' ' }, {})).toBe('el evento')
+    expect(m.actividades[k].eventos.map(e => e.texto)).toEqual([null, 'Otro'])
+    expect(m.actividades[k].eventos).toHaveLength(2)
+    expect(aplicarNombre(p, m, ev, { id: 'X', texto: 'x' }, {})).toBeNull()
+    expect(m.actividades[k].eventos.map(e => e.texto)).toEqual([null, 'Otro'])
+  })
   it('el carril renombra el responsable de todas sus actividades', () => {
     const { p, m, mapa } = armar()
     const antes = Object.values(m.actividades).filter(a => a.responsable === 'Auxiliar contable').length
