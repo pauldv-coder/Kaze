@@ -2359,6 +2359,10 @@ porta un archivo del prototipo a TSX **conservando** estructura, textos, clases 
 - El anillo de foco del DS (`:focus-visible`) quedó acotado a `:where(.captura)`: fuera del módulo manda el
   de la app.
 
+**Y una del lector de la 4.6c (lo encontró la 4.7a):** los campos de texto que el prototipo guardaba como `null` al
+vaciarlos (nombre, dueño, objetivo…) se guardan como `''`: el lector trata `null` donde va un texto como «otro tipo» y
+el guardado da `estructura`. Mira en `lib/captura/documento.ts` qué campos son opcionales (`null` válido) y cuáles no.
+
 ### Task 4.1: Estilos del DS y del módulo
 
 **Files:** Create `components/kaze/kaze.css`, `app/(app)/procesos/captura.css`
