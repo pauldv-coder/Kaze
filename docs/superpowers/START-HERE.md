@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-11-21**.
+> Léeme primero al retomar. Última actualización: **2026-11-25**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-11-21:**
+**Estado de las fases (§3 del plan), a 2026-11-25:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -26,7 +26,7 @@
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
-| F4 Editor | 4.1–4.13 | 🔄 **siguiente: 4.1** |
+| F4 Editor | 4.1–4.13 (+4.6b, 4.6c) | 🔄 **4.1–4.6c ✅** (`f2895f3`…`6442598`, 1300 tests); **siguiente: 4.7** |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -59,7 +59,15 @@
   arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
   update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
 
-**Siguiente: F4** (4.1 estilos del DS y del módulo). F3 dejó dos reglas que aplican a todo F4–F7, ya en la
+**Dónde va F4 (a 2026-11-25):** cerradas 4.1–4.3 (sistema de diseño, con su revisión de bloque y cotejo visual), 4.4
+(cola de guardado), 4.5 (primitivas), 4.6 (raíz del editor), **4.6b** (nueva: la sesión caducada llega a `/login` desde
+las server actions; toca el proxy de toda la app y añade un test estático de guardias) y **4.6c** (nueva: un documento
+malo o hostil no deja el proceso inservible ni bloquea el servidor; lista blanca, topes y un corpus hostil con test de
+tiempo por consumidor). **Siguiente: 4.7** (Resumen, contactos y RACI, vínculos y prefijo): lee **todas** las notas que
+abren la 4.7, que heredan de la 4.6 los e2e de guardar, deshacer, conflicto, Atrás y sesión caducada, el campo con foco
+ante un conflicto, los topes en la interfaz y el Web Worker del diagrama. Cómo se ejecuta: §3b del plan.
+
+**Antes, para retomar F4:** **Siguiente: F4** (4.1 estilos del DS y del módulo). F3 dejó dos reglas que aplican a todo F4–F7, ya en la
 sección 1 del plan: **en las server actions lo esperable se devuelve (`{ ok:false, error }`) y solo
 `redirect()` lanza**; y los diálogos usan `app/(app)/procesos/use-dialogo.ts` (candado en vuelo incluido).
 
