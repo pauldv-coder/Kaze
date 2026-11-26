@@ -15,8 +15,11 @@
    - Los cambios a un contacto, una referencia, una sesión o una pregunta buscan su elemento por id, no por
      la posición del render: si la lista cambió entre medias (un conflicto), no se escribe en otro.
    - El correo inválido lleva `aria-invalid` y `aria-describedby`; la nueva pregunta, un nombre accesible.
-   - La fecha de una sesión nueva es la de hoy en Bogotá, no en UTC. */
-import { useState } from 'react'
+   - La fecha de una sesión nueva es la de hoy en Bogotá, no en UTC.
+   - Vínculos y Prefijo no sueltan el foco mientras viaja la acción (aria-disabled/readOnly, no `disabled`),
+     su error queda ligado al control (aria-invalid + aria-describedby) y, con el teclado, el selector se
+     confirma con Enter o al salir (las flechas no escriben valores intermedios). */
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { Boton } from '@/components/kaze'
 import { ahora, avisos, nuevoContacto, porPreguntar, tieneValor, uid, TIPOS_INICIO, TIPOS_REFERENCIA } from '@/lib/captura/modelo'
 import { PAPELES, codigoContacto, correoValido } from '@/lib/captura/aprobacion'
@@ -212,37 +215,69 @@ export function TabResumen({
 
 /* ---------- Vínculos (§5.5): columnas del proceso, no documento ---------- */
 
+type CampoVinculo = 'cliente' | 'a3'
+const ID_ERROR_VINCULOS = 'f-vinculos-error'
+
 function SeccionVinculos({ vinculos, clientes, proyectos, cambiarVinculos }: Pick<ComunPestana, 'vinculos' | 'clientes' | 'proyectos' | 'cambiarVinculos'>) {
-  // Lo elegido se ve en el acto; si la acción falla, vuelve a lo guardado y se dice por qué.
-  const [enVuelo, setEnVuelo] = useState<Vinculos | null>(null)
-  const [error, setError] = useState('')
-  const v = enVuelo ?? vinculos
+  // Lo elegido y aún sin confirmar, o lo que está viajando; null = lo guardado. Si la acción falla, vuelve
+  // a lo guardado y se dice por qué, ligado al selector que se cambió.
+  const [borrador, setBorrador] = useState<Vinculos | null>(null)
+  const [enVuelo, setEnVuelo] = useState(false)
+  const [error, setError] = useState<{ texto: string; campo: CampoVinculo } | null>(null)
+  const vuelo = useRef(false)
+  // Con el teclado (las flechas de un selector cerrado disparan `change` en cada pulsación en Windows), lo
+  // elegido se confirma con Enter o al salir; con el ratón o el dedo, al elegir. Así recorrer la lista no
+  // escribe un cliente intermedio, que además vaciaría el A3.
+  const conTeclado = useRef(false)
+  const v = borrador ?? vinculos
   // Solo los A3 del cliente: cambiar de cliente vacía el A3 (el par se escribe entero, §5.5).
   const delCliente = proyectos.filter(p => p.clientId === v.clientId)
-  const elegir = (nuevo: Vinculos) => {
-    setEnVuelo(nuevo)
-    setError('')
-    // Sin try/catch: lo esperable vuelve como texto; la navegación de una sesión caducada se propaga.
-    void cambiarVinculos(nuevo).then(e => { setEnVuelo(null); if (e) setError(e) })
+  const confirmar = (campo: CampoVinculo, nuevo: Vinculos | null) => {
+    if (vuelo.current || !nuevo) return
+    if (nuevo.clientId === vinculos.clientId && nuevo.projectId === vinculos.projectId) { setBorrador(null); return }
+    vuelo.current = true
+    setBorrador(nuevo); setEnVuelo(true); setError(null)
+    // Sin try/catch: lo esperable vuelve como texto; la navegación de una sesión caducada (o cualquier otro
+    // rechazo) se propaga, y el `finally` solo libera los selectores.
+    void cambiarVinculos(nuevo)
+      .then(e => { if (e) setError({ texto: e, campo }) })
+      .finally(() => { vuelo.current = false; setEnVuelo(false); setBorrador(null) })
   }
+  const elegir = (campo: CampoVinculo, nuevo: Vinculos) => {
+    if (vuelo.current) return   // mientras viaja, los selectores no cambian (aria-disabled, sin perder el foco)
+    if (conTeclado.current) setBorrador(nuevo)
+    else confirmar(campo, nuevo)
+  }
+  const teclado = (campo: CampoVinculo) => ({
+    onKeyDown: (e: KeyboardEvent<HTMLSelectElement>) => {
+      if (e.key === 'Enter') { e.preventDefault(); confirmar(campo, borrador) } else conTeclado.current = true
+    },
+    onPointerDown: () => { conTeclado.current = false },
+    onBlur: () => { conTeclado.current = false; confirmar(campo, borrador) },
+  })
+  const ligado = (campo: CampoVinculo) => error?.campo === campo
   return (
-    <section className="tarjeta" aria-labelledby="t-vinculos">
+    <section className="tarjeta" aria-labelledby="t-vinculos" aria-busy={enVuelo || undefined}>
       <h2 className="tarjeta__t" id="t-vinculos">Vínculos</h2>
       <div className="rejilla-2">
         <div className="campo"><label className="campo__rot" htmlFor="f-vcli">Cliente</label>
-          <select id="f-vcli" className="kz-input" value={v.clientId} disabled={enVuelo !== null}
-            onChange={e => elegir({ clientId: e.target.value, projectId: null })}>
+          <select id="f-vcli" className="kz-input" value={v.clientId} aria-disabled={enVuelo || undefined}
+            aria-invalid={ligado('cliente') || undefined} aria-describedby={ligado('cliente') ? ID_ERROR_VINCULOS : undefined}
+            onChange={e => { const clientId = e.target.value
+              // Volver (con las flechas) al cliente guardado no es cambiarlo: conserva su A3.
+              elegir('cliente', { clientId, projectId: clientId === vinculos.clientId ? vinculos.projectId : null }) }} {...teclado('cliente')}>
             {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select></div>
         <div className="campo"><label className="campo__rot" htmlFor="f-va3">Proyecto A3</label>
-          <select id="f-va3" className="kz-input" value={v.projectId ?? ''} disabled={enVuelo !== null}
-            onChange={e => elegir({ clientId: v.clientId, projectId: e.target.value || null })}>
+          <select id="f-va3" className="kz-input" value={v.projectId ?? ''} aria-disabled={enVuelo || undefined}
+            aria-invalid={ligado('a3') || undefined} aria-describedby={'f-va3-ayuda' + (ligado('a3') ? ' ' + ID_ERROR_VINCULOS : '')}
+            onChange={e => elegir('a3', { clientId: v.clientId, projectId: e.target.value || null })} {...teclado('a3')}>
             <option value="">Sin proyecto A3</option>
             {delCliente.map(p => <option key={p.id} value={p.id}>{p.code} · {p.titulo}</option>)}
           </select>
-          <p className="campo__ayuda">Solo los A3 del cliente. Cambiar el cliente quita el A3.</p></div>
+          <p className="campo__ayuda" id="f-va3-ayuda">Solo los A3 del cliente. Cambiar el cliente quita el A3.</p></div>
       </div>
-      {error && <p className="contactos__error" role="alert">{error}</p>}
+      {error && <p className="contactos__error" id={ID_ERROR_VINCULOS} role="alert">{error.texto}</p>}
     </section>
   )
 }
@@ -252,29 +287,38 @@ function SeccionVinculos({ vinculos, clientes, proyectos, cambiarVinculos }: Pic
 function CampoPrefijo({ prefijo, haySolicitudes, cambiarPrefijo }: Pick<ComunPestana, 'prefijo' | 'haySolicitudes' | 'cambiarPrefijo'>) {
   const [borrador, setBorrador] = useState(prefijo)
   const [enVuelo, setEnVuelo] = useState(false)
+  const vuelo = useRef(false)
   const [error, setError] = useState('')
   // El borrador sigue al prefijo guardado cuando este cambia (el propio cambio, una recarga).
   const [visto, setVisto] = useState(prefijo)
   if (visto !== prefijo) { setVisto(prefijo); setBorrador(prefijo) }
   const fijo = haySolicitudes
+  const sinCambio = borrador.trim().toUpperCase() === prefijo
   const enviar = () => {
-    if (fijo || enVuelo) return
+    if (fijo || vuelo.current || sinCambio) return
+    vuelo.current = true
     setEnVuelo(true)
     setError('')
-    // Sin try/catch: lo esperable vuelve como resultado; la navegación de una sesión caducada se propaga.
-    void cambiarPrefijo(borrador).then(r => { setEnVuelo(false); if (!r.ok) setError(r.error) })
+    // Sin try/catch: lo esperable vuelve como resultado; la navegación de una sesión caducada (o cualquier
+    // otro rechazo) se propaga, y el `finally` solo libera el campo.
+    void cambiarPrefijo(borrador)
+      .then(r => { if (!r.ok) setError(r.error) })
+      .finally(() => { vuelo.current = false; setEnVuelo(false) })
   }
+  // Mientras viaja (o sin nada que cambiar), el campo y el botón se apagan sin `disabled`: no sueltan el
+  // foco. Solo «fijo» los deshabilita de verdad.
   return (
     <div className="campo">
       <form className="kz-row" onSubmit={e => { e.preventDefault(); enviar() }}>
         <label className="campo__rot" htmlFor="f-prefijo">Prefijo del código</label>
         <input id="f-prefijo" className="kz-input" style={{ width: '6em' }} maxLength={4} autoComplete="off" spellCheck={false}
-          value={borrador} disabled={fijo || enVuelo} aria-describedby="f-prefijo-ayuda"
+          value={borrador} disabled={fijo} readOnly={enVuelo} aria-disabled={enVuelo || undefined}
+          aria-invalid={error ? true : undefined} aria-describedby={'f-prefijo-ayuda' + (error ? ' f-prefijo-error' : '')}
           onChange={e => { setBorrador(e.target.value); setError('') }} />
-        <Boton tamano="sm" type="submit" disabled={fijo || enVuelo || borrador.trim().toUpperCase() === prefijo}>Cambiar prefijo</Boton>
+        <Boton tamano="sm" type="submit" disabled={fijo} aria-disabled={(!fijo && (enVuelo || sinCambio)) || undefined}>Cambiar prefijo</Boton>
       </form>
       <p className="campo__ayuda" id="f-prefijo-ayuda">{fijo ? 'Fijo desde el primer envío: los códigos ya salieron por correo.' : 'De 2 a 4 letras o números. Se puede cambiar hasta el primer envío a revisión.'}</p>
-      {error && <p className="contactos__error" role="alert">{error}</p>}
+      {error && <p className="contactos__error" id="f-prefijo-error" role="alert">{error}</p>}
     </div>
   )
 }

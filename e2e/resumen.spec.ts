@@ -288,6 +288,7 @@ test('C5 · con el teclado, las flechas no escriben: se confirma con Enter o al 
     const req = route.request()
     const cuerpo = req.postData() ?? ''
     if (esAccion(req.method(), req.headers())) {
+      if (cuerpo.includes(antes.clientId)) enviados.push('Despacho')
       if (cuerpo.includes(logistica)) enviados.push('Logística')
       if (cuerpo.includes(manufactura)) { enviados.push('Manufactura'); await suelto }
     }

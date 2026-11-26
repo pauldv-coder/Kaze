@@ -50,7 +50,7 @@
 /* Boton — primario/secundario/pequeño/destructivo de login, admin y error.tsx; acento del prototipo */
 .kz-btn { font: inherit; font-size: 14px; line-height: 20px; font-weight: 600; padding: var(--kz-spacing-2) var(--kz-spacing-3); border-radius: var(--kz-radius-md); border: 1px solid var(--color-borde); background: var(--color-blanco); color: var(--color-tinta); cursor: pointer; }
 .kz-btn:hover { background: var(--color-panel); }
-.kz-btn:disabled { opacity: .5; cursor: default; }
+.kz-btn:disabled, .kz-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 .kz-btn--primario { background: var(--color-tinta); border-color: var(--color-tinta); color: var(--color-blanco); padding-inline: var(--kz-spacing-4); }
 .kz-btn--primario:hover { background: var(--color-tinta); }
 .kz-btn--acento { background: var(--color-marca-cta, #d93a00); border-color: var(--color-marca-cta, #d93a00); color: var(--color-blanco); padding-inline: var(--kz-spacing-4); }
