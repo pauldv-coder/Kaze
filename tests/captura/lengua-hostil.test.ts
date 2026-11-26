@@ -74,13 +74,13 @@ describe('narrador y fotografía con esas palabras en nombres, responsables, ver
 })
 
 describe('elementos: una lista larga se lee hasta TOPE_ELEMENTOS', () => {
-  it('pasado el tope, los primeros y «otros N»; hasta el tope, tal cual', () => {
+  it('pasado el tope, los primeros y «N más (ver la ficha)»; hasta el tope, tal cual', () => {
     const muchos = Array.from({ length: 80 }, (_, i) => 'Informe ' + i).join(', ')
     const xs = elementos(muchos)
     expect(xs).toHaveLength(TOPE_ELEMENTOS + 1)
     expect(xs[TOPE_ELEMENTOS - 1]).toBe('Informe ' + (TOPE_ELEMENTOS - 1))
-    expect(xs[TOPE_ELEMENTOS]).toBe('otros ' + (80 - TOPE_ELEMENTOS))
-    expect(conArticulo(xs[TOPE_ELEMENTOS])).toBe('otros ' + (80 - TOPE_ELEMENTOS))
+    expect(xs[TOPE_ELEMENTOS]).toBe((80 - TOPE_ELEMENTOS) + ' más (ver la ficha)')
+    expect(conArticulo(xs[TOPE_ELEMENTOS])).toBe((80 - TOPE_ELEMENTOS) + ' más (ver la ficha)')
     const justos = Array.from({ length: TOPE_ELEMENTOS }, (_, i) => 'Informe ' + i).join('; ')
     expect(elementos(justos)).toHaveLength(TOPE_ELEMENTOS)
   })

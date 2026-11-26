@@ -378,7 +378,9 @@ export function lista(items: string[] | null | undefined, conj?: string): string
 /* Parte un campo de texto en elementos: por líneas, punto y coma o comas (si no hay más). */
 /** Elementos de una lista que se leen (spec §5.3): un campo puede traer miles («a; b; c…» en 50 000
  *  caracteres), y el relato los recorre todos con la gramática por cada paso. Un procedimiento real
- *  lista unos pocos; pasado el tope, los primeros y «otros N» (un determinante: se narra tal cual). */
+ *  lista unos pocos; pasado el tope, los primeros y «N más (ver la ficha)»: empieza con un número, así
+ *  que la gramática lo deja tal cual («…, la factura y 30 más (ver la ficha)»). El prototipo no tenía
+ *  copy para esto. */
 export const TOPE_ELEMENTOS = 50
 
 export function elementos(texto: string | null | undefined): string[] {
@@ -388,7 +390,7 @@ export function elementos(texto: string | null | undefined): string[] {
   if (xs.length === 1 && /,/.test(xs[0]) && !/\b(que|si|cuando|porque|pero)\b/i.test(xs[0]) && xs[0].split(',').every(s => s.trim().split(/\s+/).length <= 5)) {
     xs = xs[0].split(/,|\s+y\s+/).map(s => s.trim()).filter(Boolean)
   }
-  if (xs.length > TOPE_ELEMENTOS) return xs.slice(0, TOPE_ELEMENTOS).map(sinPunto).concat(['otros ' + (xs.length - TOPE_ELEMENTOS)])
+  if (xs.length > TOPE_ELEMENTOS) return xs.slice(0, TOPE_ELEMENTOS).map(sinPunto).concat([(xs.length - TOPE_ELEMENTOS) + ' más (ver la ficha)'])
   return xs.map(sinPunto)
 }
 
