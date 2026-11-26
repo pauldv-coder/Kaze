@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-11-25**.
+> Léeme primero al retomar. Última actualización: **2026-11-26**.
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-11-25:**
+**Estado de las fases (§3 del plan), a 2026-11-26:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -26,7 +26,7 @@
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
-| F4 Editor | 4.1–4.13 (+4.6b, 4.6c) | 🔄 **4.1–4.6c ✅** (`f2895f3`…`6442598`, 1300 tests); **siguiente: 4.7** |
+| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.6c ✅**; **4.7a implementada** (`b70cfca`…`38ef54f`), **falta su revisión** |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -59,13 +59,40 @@
   arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
   update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
 
-**Dónde va F4 (a 2026-11-25):** cerradas 4.1–4.3 (sistema de diseño, con su revisión de bloque y cotejo visual), 4.4
-(cola de guardado), 4.5 (primitivas), 4.6 (raíz del editor), **4.6b** (nueva: la sesión caducada llega a `/login` desde
-las server actions; toca el proxy de toda la app y añade un test estático de guardias) y **4.6c** (nueva: un documento
-malo o hostil no deja el proceso inservible ni bloquea el servidor; lista blanca, topes y un corpus hostil con test de
-tiempo por consumidor). **Siguiente: 4.7** (Resumen, contactos y RACI, vínculos y prefijo): lee **todas** las notas que
-abren la 4.7, que heredan de la 4.6 los e2e de guardar, deshacer, conflicto, Atrás y sesión caducada, el campo con foco
-ante un conflicto, los topes en la interfaz y el Web Worker del diagrama. Cómo se ejecuta: §3b del plan.
+**Dónde va F4 (a 2026-11-26):** cerradas 4.1–4.3 (sistema de diseño), 4.4 (cola de guardado), 4.5 (primitivas), 4.6
+(raíz del editor), **4.6b** (la sesión caducada llega a `/login` desde las server actions; toca el proxy de toda la app y
+añade un test estático de guardias) y **4.6c** (un documento malo u hostil no deja el proceso inservible ni bloquea el
+servidor: lista blanca, topes, presupuesto en el enrutado y un corpus hostil con test de tiempo por consumidor). La 4.7
+se dividió en dos (nota al principio de la Task 4.7 del plan):
+- **4.7a** (Resumen, contactos y RACI, vínculos y prefijo por `cola.exclusivo`, topes en la interfaz): **implementada y
+  verificada por el controlador** (`b70cfca`, `1d5df1d`, `f55df03`, `38ef54f`; 935 tests de Captura, 82 e2e). **Falta su
+  revisión combinada (R2)**: se cortó al cambiar de sesión y hay que lanzarla de nuevo, desde cero.
+- **4.7b** (R1): el camino del guardado de punta a punta con campos reales. Ver la nota de la Task 4.7.
+
+**Cómo se trabaja (lecciones de esta sesión, no redescubrir):**
+- **Rigor por nivel de riesgo** (§3b del plan): R1 completo con revisión adversarial y re-revisión si hubo Critical o
+  Important; R2 una revisión combinada; R3 implementador sonnet y revisión por bloque. Las revisiones adversariales
+  encontraron fallos reales **en cada R1**: no se recortan.
+- **Plan primero:** si una revisión encuentra un defecto del plan o del spec, se corrige allí (`docs(plan)`) antes del
+  código, y desde ahí manda el código. Los bocetos de código del plan son orientativos (sección 3b).
+- **Los subagentes salen en segundo plano** aunque se pidan en primer plano: esperar el aviso, no sondear.
+- **Cortes por límite de uso:** frecuentes. El agente cortado se **reanuda con `SendMessage`** (conserva el contexto), no
+  se lanza otro. Pedirle commits intermedios y el test en rojo commiteado primero.
+- **Servidor para e2e:** `npm run build` + `npx next start --port 3100` (Playwright lo reutiliza). **No** `next dev`: Next 16
+  no deja dos en el mismo directorio y suele haber uno de la otra sesión en el **3210, que no se toca**. Parar el propio
+  **por puerto**, **nunca matando procesos por nombre** (`vitest`, `node`…): una vez se mataron tests de la otra sesión.
+- **Si los tests de `tests/data/` fallan con `fetch failed` a los ~7 s:** Docker Desktop está caído. Arrancarlo
+  (`C:Program FilesDockerDockerDocker Desktop.exe`) y esperar a que `supabase_db_cota` esté sano; el seed se conserva.
+- Contexto: una sesión larga gasta muchos tokens por turno. Al cerrar cada tarea, valorar abrir sesión nueva.
+
+**Pendientes del usuario que dejó F4** (además de los de arriba):
+- Bendecir el copy nuevo que no viene del prototipo: el de F3 («Elige un cliente», «Sin proyecto A3», «Creando…»,
+  «Eliminando…», «Proceso eliminado»), los textos de error del indicador de guardado (4.6), y los de vínculos y prefijo
+  de la 4.7a («Prefijo del código», «Cambiar prefijo», sus mensajes de error).
+- El 404 de toda la app sale en inglés («This page could not be found.»): ¿traducirlo? (afecta a toda la app).
+- Las pestañas del editor no se recorren con flechas (igual que el prototipo): ¿modelo de teclado estándar?
+- El login y `/auth/confirm` pintan texto libre de la URL en `?error=` (lo mismo que se arregló en la contraseña en la
+  4.6b); otra pantalla, fuera de Captura.
 
 **Antes, para retomar F4:** **Siguiente: F4** (4.1 estilos del DS y del módulo). F3 dejó dos reglas que aplican a todo F4–F7, ya en la
 sección 1 del plan: **en las server actions lo esperable se devuelve (`{ ok:false, error }`) y solo
@@ -561,16 +588,17 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F3 están CERRADAS (884
-tests y 13 e2e en verde, tsc y build limpios). Sigue exactamente donde dice START-HERE:
-empieza por F4 (4.1 estilos del DS y del módulo) sin pararte a preguntarme entre
-tareas. Por tarea: implementador → revisión (spec + calidad; opus y
-adversarial en lo de seguridad) → arreglos del mismo implementador → verificación tuya
-(tests + diff). A cada subagente pásale el rango de líneas de su tarea
-(grep -n "^### Task" <plan>) y las reglas (líneas 40–66), no el plan entero. Si una
-revisión encuentra un defecto del propio plan, corrige plan y spec (commit docs(plan))
-antes de aplicarlo en código; desde ahí manda el código. Al cerrar cada fase, actualiza
-la tabla de START-HERE (solo la sección de Captura).
+ejecución con superpowers:subagent-driven-development. F0–F3 están cerradas y F4 va por la
+4.7: la 4.7a está implementada y verificada, pero le FALTA SU REVISIÓN combinada (R2), que
+hay que lanzar desde cero; luego la 4.7b y el resto de F4, y sigue sin pararte hasta la 8.3
+(la 8.4, el despliegue, la hacemos juntos). Lee en START-HERE «Dónde va F4» y «Cómo se
+trabaja» antes de empezar: el rigor va por nivel de riesgo (§3b del plan). Por tarea:
+implementador → revisión según su nivel → arreglos del mismo implementador → verificación
+tuya (tests + diff). A cada subagente pásale el rango de líneas de su tarea
+(grep -n "^### Task" <plan>), las reglas (líneas 40–70) y las notas que abren su tarea, no
+el plan entero. Si una revisión encuentra un defecto del propio plan, corrige plan y spec
+(commit docs(plan)) antes de aplicarlo en código; desde ahí manda el código. Al cerrar cada
+fase, actualiza la tabla de START-HERE (solo la sección de Captura).
 
 OJO: el Editor A3 lo estoy trabajando EN OTRA SESIÓN sobre el mismo main. No toques
 lib/a3, app/(app)/proyectos/[code], tests/data/a3-*, las migraciones 20260926*, ni su
