@@ -3106,6 +3106,12 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 > y el documento hostil con todo al tope tarda ~2,3 s. Pasarlos a arrays tipados cuando la rejilla es chica abarata la
 > unidad **sin cambiar el resultado** (las huellas de `bpmn-grandes.test.ts` lo fijan); con eso, recalibrar el límite de
 > ese documento del corpus.
+> **✅ Adelantado y hecho en F4 (2026-11-27, `b9e5a26`…`3be8d39`):** sin margen bajo los 3 s, el test de tiempo fallaba a
+> ratos con la carga de la otra sesión. Costo, predecesor, cachés y montículo en una ranura contigua por nodo (índice
+> directo en rejillas chicas, tabla dispersa con épocas en las grandes); el diagrama «todo al tope» baja de ~2,2–3,3 s a
+> ~0,8–0,9 s con resultado idéntico (huellas de todo el corpus en `bpmn-huellas-corpus.test.ts`; el crecimiento de la
+> tabla en cada sitio de `crear`, contra una copia congelada del enrutador viejo, en `rutas-crecer.test.ts`). Los
+> límites del corpus no se tocan (spec §5.3). La 5.1 ya no tiene que hacerlo.
 
 **Files:** Create `.../_components/lienzo.ts`, `.../_components/diagrama.tsx`, `types/bpmn-js.d.ts` (si hace falta)
 

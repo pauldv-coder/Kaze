@@ -577,7 +577,10 @@ copia, cambia, apila para deshacer y programa el guardado.
     El corpus se genera desde la tabla de `TOPES`. Excepción medida y aceptada: el documento con **absolutamente todo
     al tope a la vez** (solo lo arma un miembro a mano) tiene un límite de 3 s, no de 1 s: bajarlo recortaría el
     presupuesto del enrutado que necesitan los procesos reales de 150–200 pasos, y ese cálculo ya no corre en el
-    render del servidor (en el servidor, solo al enviar a revisión).
+    render del servidor (en el servidor, solo al enviar a revisión). Desde el A* con arrays tipados (2026-11-27,
+    mismo resultado, huellas en `bpmn-huellas-corpus.test.ts`) el diagrama de esos dos documentos tarda ~0,8–0,9 s;
+    lo más lento del de textos de 50 000 pasa a ser `contenidoPublico` (~1,1 s) y `narrarProceso` (~1 s). El límite
+    de 3 s se mantiene como margen ante la carga de la máquina, no por el enrutado.
 - **Un documento malo ya guardado se abre igual.** La RLS deja a un miembro escribir `documento` directo en
   PostgREST, así que validar al guardar no basta: al cargar, el documento se normaliza con la misma lectura
   (lo que falta, vacío; lo que tiene otro tipo, descartado; aviso en el log del servidor, sin contenido) y las
