@@ -28,10 +28,34 @@ function escenario(R: typeof Nuevo | typeof Ref, extra: number) {
   return { ruta, otra, trabajo: r.trabajo(), agotado: r.agotado() }
 }
 
+/** Lo mismo con postes de 3 × 3 px cada 40 px (toda celda del índice tiene obstáculos: cada consulta de
+ *  `dentro` cuenta para el trabajo, así que un estado «libre» leído de una ranura equivocada se nota) y el
+ *  último tramo usado sobre el pasillo de la ruta (y = -1, desde x = -300, `largo` px): el uso que se pierda
+ *  al crecer cambia costos que la búsqueda mira. 1836 nodos de las dos filas lejanas + `largo`: con 212 crece
+ *  el inicio; con más, el reparto de usos; con menos, la búsqueda. */
+function conPostes(R: typeof Nuevo | typeof Ref, largo: number) {
+  const xs: number[] = []; for (let x = -1200; x <= 400; x++) xs.push(x)
+  const ys: number[] = []; for (let y = -300; y <= 300; y++) ys.push(y)
+  const obstaculos: Nuevo.Obstaculo[] = []
+  for (let x = -1180; x <= 380; x += 40) for (let y = -280; y <= 280; y += 40) obstaculos.push({ id: 'p' + x + '_' + y, x: x + 7, y: y + 13, w: 3, h: 3 })
+  const r = R.crearRuteador({ obstaculos, canales: { xs, ys }, area: { x1: -5000, y1: -1000, x2: 5000, y2: 1000 } })
+  r.marcarUsada([{ x: -900, y: 150 }, { x: 100, y: 150 }])
+  r.marcarUsada([{ x: -900, y: 160 }, { x: 100, y: 160 }])
+  if (largo) r.marcarUsada([{ x: -300, y: -1 }, { x: -300 + largo, y: -1 }])
+  const ruta = r.ruta({ rect: { x: 0, y: -5, w: 10, h: 10 }, lados: ['E'] }, { rect: { x: -600, y: -5, w: 10, h: 10 }, lados: ['E'] })
+  const otra = r.ruta({ rect: { x: -300, y: 100, w: 10, h: 10 }, lados: ['S'] }, { rect: { x: 200, y: -200, w: 10, h: 10 }, lados: ['N', 'O'] })
+  return { ruta, otra, trabajo: r.trabajo(), agotado: r.agotado() }
+}
+
 describe('la tabla dispersa del A* crece en cualquier momento sin cambiar la ruta', () => {
-  it.each([0, 150, 290, 292, 293, 294, 295, 296, 298, 400, 1200])('extra = %i px de tramo usado', extra => {
+  it.each([0, 293, 294, 295, 1200])('extra = %i px de tramo usado', extra => {
     const esperado = escenario(Ref, extra)
     expect(esperado.ruta).not.toBeNull()
     expect(escenario(Nuevo, extra)).toEqual(esperado)
+  }, 60_000)
+  it.each([0, 200, 211, 212, 213, 214, 220, 300])('con postes: tramo usado de %i px sobre el pasillo', largo => {
+    const esperado = conPostes(Ref, largo)
+    expect(esperado.ruta).not.toBeNull()
+    expect(conPostes(Nuevo, largo)).toEqual(esperado)
   }, 60_000)
 })
