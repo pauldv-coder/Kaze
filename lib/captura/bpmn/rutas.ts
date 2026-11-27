@@ -449,7 +449,10 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     // costo 0 y ningún predecesor. El estado k es el nodo (k / 4) | 0 en la dirección k % 4, como antes.
     heap.vaciar()
     const k0 = (sy * W + sx) * 4 + d0
-    nodos.d[nodos.crear(sy * W + sx) + C_G + d0] = 0
+    // En dos sentencias: `crear` puede hacer crecer la tabla y cambiar `nodos.d`, y en `nodos.d[crear(..)]`
+    // JS lee `nodos.d` antes de llamar a `crear` (el 0 iba al array descartado).
+    const r0 = nodos.crear(sy * W + sx)
+    nodos.d[r0 + C_G + d0] = 0
     heap.push(h(sx, sy), 0, k0)
     let fin: { k: number; costo: number } | null = null, visitas = 0
     while (heap.size && visitas < 80000 && gastado < presupuesto) {
