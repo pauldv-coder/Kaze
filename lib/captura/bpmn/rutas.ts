@@ -131,6 +131,12 @@ const C_G = 5
 /** Predecesor de cada uno de los 4 estados del nodo, 3 bits por dirección (bits 3d a 3d+2): 0 ninguno, o
  *  1 + la dirección del estado anterior. Su nodo no hace falta guardarlo: es este menos un paso en d. */
 const C_PRED = 9
+const BITS_PRED = 3
+const MASCARA_PRED = (1 << BITS_PRED) - 1
+/** Estado k del A*: el nodo `nodoDe(k)` llegando en la dirección `k % ESTADOS_POR_NODO` (0 E, 1 S, 2 O, 3 N).
+ *  `| 0` trunca como en el código de antes (vale con W·H·4 < 2^31, que los topes cumplen de sobra). */
+const ESTADOS_POR_NODO = 4
+const nodoDe = (k: number): number => (k / ESTADOS_POR_NODO) | 0
 
 /** Lo que una búsqueda sabe de cada nodo de la rejilla que toca: si él y sus dos tramos están libres,
  *  cuánto se usan sus tramos, y costo y predecesor de sus cuatro estados (llegar en cada dirección).
@@ -186,29 +192,31 @@ class NodosBusqueda {
       s = (s + 1) & msk
     }
   }
-  /** Índice de la ranura del nodo k en `d`, creándola si no existía (nada visto, sin usos, sin llegar). */
+  /** Índice de la ranura del nodo k en `d`, creándola si no existía (nada visto, sin usos, sin llegar). En
+   *  modo disperso puede hacer crecer la tabla: el índice de antes y `d` de antes dejan de valer. */
   crear(k: number): number {
-    if (!this.directo && (this.n + 1) * 2 > this.cap) this.crecer()
-    const d = this.d, e = this.epoca
-    let b: number
-    if (this.directo) b = k * PASO
-    else {
-      const msk = this.mascara
-      let s = NodosBusqueda.mezcla(k) & msk
-      for (;;) {
-        b = s * PASO
-        if (d[b] !== e) break
-        if (d[b + C_CLAVE] === k) return b
-        s = (s + 1) & msk
-      }
+    if (this.directo) {
+      const b = k * PASO
+      if (this.d[b] !== this.epoca) this.iniciar(b, k)
+      return b
     }
-    if (d[b] === e) return b
-    d[b] = e; d[b + C_CLAVE] = k
+    if ((this.n + 1) * 2 > this.cap) this.crecer()
+    const d = this.d, e = this.epoca, msk = this.mascara
+    let s = NodosBusqueda.mezcla(k) & msk
+    for (;;) {
+      const b = s * PASO
+      if (d[b] !== e) { this.iniciar(b, k); this.n++; return b }   // hueco: la clave no estaba
+      if (d[b + C_CLAVE] === k) return b
+      s = (s + 1) & msk
+    }
+  }
+  /** Deja la ranura `b` como la del nodo k en esta búsqueda, sin nada visto ni usos ni costos. */
+  private iniciar(b: number, k: number): void {
+    const d = this.d
+    d[b] = this.epoca; d[b + C_CLAVE] = k
     d[b + C_LIBRE] = 0; d[b + C_USO_H] = 0; d[b + C_USO_V] = 0
     d[b + C_G] = Infinity; d[b + C_G + 1] = Infinity; d[b + C_G + 2] = Infinity; d[b + C_G + 3] = Infinity
     d[b + C_PRED] = 0
-    if (!this.directo) this.n++
-    return b
   }
   /** Que quepan `m` nodos nuevos sin crecer (así los índices tomados después siguen valiendo). */
   reservar(m: number): void { if (!this.directo && (this.n + m) * 2 > this.cap) this.crecer() }
@@ -446,9 +454,9 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     const h = (i: number, j: number): number => (t ? Math.abs(xs[i] - t.x) + Math.abs(ys[j] - t.y) : Math.abs(ys[j] - (yMeta ?? 0)))
     // Costo y predecesor solo de los estados que la búsqueda toca (antes, dos arrays de W·H·4 llenados por
     // búsqueda; después, dos `Map`). Sin llegar = Infinity / ninguno, como antes: el estado inicial tiene
-    // costo 0 y ningún predecesor. El estado k es el nodo (k / 4) | 0 en la dirección k % 4, como antes.
+    // costo 0 y ningún predecesor (ver `nodoDe` para cómo un estado k nombra nodo y dirección).
     heap.vaciar()
-    const k0 = (sy * W + sx) * 4 + d0
+    const k0 = (sy * W + sx) * ESTADOS_POR_NODO + d0
     // En dos sentencias: `crear` puede hacer crecer la tabla y cambiar `nodos.d`, y en `nodos.d[crear(..)]`
     // JS lee `nodos.d` antes de llamar a `crear` (el 0 iba al array descartado).
     const r0 = nodos.crear(sy * W + sx)
@@ -461,7 +469,7 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
       visitas++
       gastado++
       const gc = heap.topG
-      const nodo = (curK / 4) | 0, dir = curK % 4
+      const nodo = nodoDe(curK), dir = curK % ESTADOS_POR_NODO
       // Todo estado que entra al montículo tiene su costo escrito: la ranura existe.
       let r = nodos.ranura(nodo)
       if (gc > nodos.d[r + C_G + dir] + 0.001) continue
@@ -481,18 +489,38 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
         if (nd === (dir + 2) % 4) continue // sin media vuelta
         let ni = i, nj = j, uso = 0, rv: number
         // rv: la ranura del vecino. Al este y al sur el tramo es de este nodo; al oeste y al norte, del vecino.
-        if (nd === 0) { if (i + 1 >= W || !libre(r, B_HOR, (xs[i] + xs[i + 1]) / 2, ys[j])) continue; ni = i + 1; uso = nodos.d[r + C_USO_H]; rv = nodos.crear(nodo + 1) }
-        else if (nd === 2) { if (i < 1) continue; rv = nodos.crear(nodo - 1); if (!libre(rv, B_HOR, (xs[i - 1] + xs[i]) / 2, ys[j])) continue; ni = i - 1; uso = nodos.d[rv + C_USO_H] }
-        else if (nd === 1) { if (j + 1 >= H || !libre(r, B_VER, xs[i], (ys[j] + ys[j + 1]) / 2)) continue; nj = j + 1; uso = nodos.d[r + C_USO_V]; rv = nodos.crear(nodo + W) }
-        else { if (j < 1) continue; rv = nodos.crear(nodo - W); if (!libre(rv, B_VER, xs[i], (ys[j - 1] + ys[j]) / 2)) continue; nj = j - 1; uso = nodos.d[rv + C_USO_V] }
+        // Mismo orden que antes: primero el tramo (si no hay vecino, ni se mira), después el nodo vecino.
+        if (nd === 0) {          // E
+          if (i + 1 >= W || !libre(r, B_HOR, (xs[i] + xs[i + 1]) / 2, ys[j])) continue
+          ni = i + 1
+          uso = nodos.d[r + C_USO_H]
+          rv = nodos.crear(nodo + 1)
+        } else if (nd === 2) {   // O
+          if (i < 1) continue
+          rv = nodos.crear(nodo - 1)
+          if (!libre(rv, B_HOR, (xs[i - 1] + xs[i]) / 2, ys[j])) continue
+          ni = i - 1
+          uso = nodos.d[rv + C_USO_H]
+        } else if (nd === 1) {   // S
+          if (j + 1 >= H || !libre(r, B_VER, xs[i], (ys[j] + ys[j + 1]) / 2)) continue
+          nj = j + 1
+          uso = nodos.d[r + C_USO_V]
+          rv = nodos.crear(nodo + W)
+        } else {                 // N
+          if (j < 1) continue
+          rv = nodos.crear(nodo - W)
+          if (!libre(rv, B_VER, xs[i], (ys[j - 1] + ys[j]) / 2)) continue
+          nj = j - 1
+          uso = nodos.d[rv + C_USO_V]
+        }
         if (!libre(rv, B_NODO, xs[ni], ys[nj])) continue
         const largo = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j])
         const costo = gc + largo + (nd !== dir ? quiebre : 0) + uso * compartido
-        const nk = (nj * W + ni) * 4 + nd
+        const nk = (nj * W + ni) * ESTADOS_POR_NODO + nd
         const d = nodos.d
         if (costo < d[rv + C_G + nd]) {
           d[rv + C_G + nd] = costo
-          d[rv + C_PRED] = (d[rv + C_PRED] & ~(7 << (3 * nd))) | ((dir + 1) << (3 * nd))
+          d[rv + C_PRED] = (d[rv + C_PRED] & ~(MASCARA_PRED << (BITS_PRED * nd))) | ((dir + 1) << (BITS_PRED * nd))
           heap.push(costo + h(ni, nj), costo, nk)
           gastado++   // cada estado que entra al montículo también cuenta
         }
@@ -506,12 +534,12 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
       // es predecesor porque se expandió), así que no puede tener más de `visitas`. Si los tiene es un ciclo
       // (un costo mal escrito): sin esto, el bucle llenaba la memoria del servidor; así, la búsqueda falla.
       if (camino.length > visitas) return null
-      const nodo = (k / 4) | 0, dir = k % 4
+      const nodo = nodoDe(k), dir = k % ESTADOS_POR_NODO
       camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] })
       const r = nodos.ranura(nodo)
-      const p = r < 0 ? 0 : (nodos.d[r + C_PRED] >> (3 * dir)) & 7
+      const p = r < 0 ? 0 : (nodos.d[r + C_PRED] >> (BITS_PRED * dir)) & MASCARA_PRED
       // El anterior está un paso atrás en la dirección de llegada: E (0) +1, S (1) +W, O (2) -1, N (3) -W.
-      k = p === 0 ? -1 : (nodo - (dir === 0 ? 1 : dir === 1 ? W : dir === 2 ? -1 : -W)) * 4 + (p - 1)
+      k = p === 0 ? -1 : (nodo - (dir === 0 ? 1 : dir === 1 ? W : dir === 2 ? -1 : -W)) * ESTADOS_POR_NODO + (p - 1)
     }
     camino.reverse()
     return { camino, costo: fin.costo }
