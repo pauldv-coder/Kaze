@@ -112,79 +112,117 @@ class Monticulo {
   }
 }
 
-/** Hasta este rango de claves, `TablaBusqueda` indexa directo (la clave es la ranura). */
-const RANGO_DIRECTO = 1 << 18
-/** Capacidad inicial de `TablaBusqueda` cuando las claves no caben en el índice directo. */
+/** Hasta esta cantidad de nodos de la rejilla, `NodosBusqueda` indexa directo (la clave es la ranura). */
+const RANGO_DIRECTO = 1 << 17
+/** Capacidad inicial de `NodosBusqueda` cuando los nodos no caben en el índice directo. */
 const CAP_DISPERSA = 1 << 12
 
-/** Diccionario de clave entera (0 ≤ k < 2^53) a dos valores (`num`, `ent`) para lo que una búsqueda toca:
- *  costo y predecesor de cada estado, si un nodo o tramo está libre, cuánto se usa cada tramo. Reemplaza a
- *  los `Map` de antes, con lo mismo que se leía y escribía de ellos (solo `get`/`set`: nunca se recorren,
- *  así que el orden de inserción no importa). Se reusa entre búsquedas: `empezar` sube la época y lo de
- *  búsquedas anteriores deja de existir sin borrarlo. Con un rango de claves chico (lo normal: una ventana
- *  de unos miles de nodos), la clave es la ranura; con la ventana grande sobre el diagrama al tope (W·H de
- *  millones) es dispersa, con sondeo lineal, y crece con lo que se toca (que el presupuesto acota), no con
- *  W·H. */
-class TablaBusqueda {
-  private claves = new Float64Array(0)
-  private marca = new Uint32Array(0)
-  num = new Float64Array(0)
-  ent = new Float64Array(0)
+/* Una entrada por nodo de la rejilla, en un solo Float64Array de PASO números por ranura. */
+const PASO = 10
+const C_CLAVE = 1   // (0 es la época de la ranura)
+/** Bits 0-1: el nodo; 2-3: su tramo horizontal (i,j)→(i+1,j); 4-5: su tramo vertical (i,j)→(i,j+1).
+ *  Cada uno 0 sin ver, 1 libre, 2 ocupado. */
+const C_LIBRE = 2
+const B_NODO = 0, B_HOR = 2, B_VER = 4
+/** Cuántas veces otros conectores usan el tramo horizontal / vertical del nodo. */
+const C_USO_H = 3, C_USO_V = 4
+/** Costo de llegar al nodo moviéndose en la dirección d (0-3): C_G + d. Sin llegar = Infinity. */
+const C_G = 5
+/** Predecesor de cada uno de los 4 estados del nodo, 3 bits por dirección (bits 3d a 3d+2): 0 ninguno, o
+ *  1 + la dirección del estado anterior. Su nodo no hace falta guardarlo: es este menos un paso en d. */
+const C_PRED = 9
+
+/** Lo que una búsqueda sabe de cada nodo de la rejilla que toca: si él y sus dos tramos están libres,
+ *  cuánto se usan sus tramos, y costo y predecesor de sus cuatro estados (llegar en cada dirección).
+ *  Reemplaza a los `Map` de antes (g, predecesor, libres de nodos y tramos, usos) con lo mismo que se leía
+ *  y escribía de ellos: solo se lee y escribe por clave, nunca se recorre, así que el orden de inserción no
+ *  importa. Juntarlo por nodo deja en una sola consulta lo que eran cinco, y la ranura entera va seguida
+ *  en memoria (época, clave, valores). Se reusa entre búsquedas: `empezar` sube la época y lo de búsquedas
+ *  anteriores deja de existir sin borrarlo. Con una rejilla chica (lo normal: una ventana de unos miles de
+ *  nodos) el nodo j·W + i es la ranura, y los vecinos de una fila quedan contiguos; con la ventana grande
+ *  sobre el diagrama al tope (W·H de millones) es dispersa, con sondeo lineal, y crece con los nodos que se
+ *  tocan (que el presupuesto acota), no con W·H. `ranura` y `crear` devuelven el índice de la ranura en
+ *  `d`; un índice deja de valer cuando la tabla crece (solo en `crear`, o en `reservar`). */
+class NodosBusqueda {
+  d = new Float64Array(0)
+  private cap = 0
   private mascara = 0
   private epoca = 0
   private directo = false
   private n = 0
   private asignar(cap: number): void {
-    this.claves = new Float64Array(cap); this.marca = new Uint32Array(cap)
-    this.num = new Float64Array(cap); this.ent = new Float64Array(cap)
+    this.d = new Float64Array(cap * PASO)
+    this.cap = cap
     this.mascara = cap - 1
+    this.epoca = 0
   }
-  /** Empieza una búsqueda cuyas claves son enteros en [0, rango). */
-  empezar(rango: number): void {
-    if (++this.epoca === 0xFFFFFFFF) { this.marca.fill(0); this.epoca = 1 }
+  /** Empieza una búsqueda sobre una rejilla de `nodos` nodos (claves 0 a nodos - 1). */
+  empezar(nodos: number): void {
     this.n = 0
-    this.directo = rango <= RANGO_DIRECTO
-    let cap = this.marca.length
-    const minimo = this.directo ? Math.max(rango, 64) : CAP_DISPERSA
-    if (cap < minimo) { while (cap < minimo) cap = Math.max(64, cap * 2); this.asignar(cap); this.epoca = 1 }
+    this.directo = nodos <= RANGO_DIRECTO
+    const minimo = this.directo ? Math.max(nodos, 64) : CAP_DISPERSA
+    if (this.cap < minimo) { let cap = Math.max(64, this.cap); while (cap < minimo) cap *= 2; this.asignar(cap) }
+    this.epoca++   // empieza en 1: la época 0 es la de una ranura nunca usada
   }
   private static mezcla(k: number): number {
     // fmix32 de MurmurHash3 sobre los 32 bits bajos mezclados con los altos: las claves de una rejilla
-    // (j·W + i)·4 + dirección tienen estructura, y sin mezclar bien se amontonan en el sondeo lineal.
+    // tienen estructura, y sin mezclar bien se amontonan en el sondeo lineal.
     let h = (k >>> 0) ^ Math.imul((k / 4294967296) | 0, 0x9E3779B1)
     h ^= h >>> 16; h = Math.imul(h, 0x85EBCA6B)
     h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35)
     h ^= h >>> 16
     return h
   }
-  /** Ranura de k, o -1 si en esta búsqueda no se escribió. */
+  /** Índice de la ranura del nodo k en `d`, o -1 si en esta búsqueda no se creó. */
   ranura(k: number): number {
-    if (this.directo) return this.marca[k] === this.epoca ? k : -1
-    const marca = this.marca, claves = this.claves, e = this.epoca, msk = this.mascara
-    let s = TablaBusqueda.mezcla(k) & msk
-    while (marca[s] === e) { if (claves[s] === k) return s; s = (s + 1) & msk }
-    return -1
+    const d = this.d, e = this.epoca
+    if (this.directo) { const b = k * PASO; return d[b] === e ? b : -1 }
+    const msk = this.mascara
+    let s = NodosBusqueda.mezcla(k) & msk
+    for (;;) {
+      const b = s * PASO
+      if (d[b] !== e) return -1
+      if (d[b + C_CLAVE] === k) return b
+      s = (s + 1) & msk
+    }
   }
-  /** Ranura de k, creándola si no existía (con valores por escribir: quien la crea los escribe). */
+  /** Índice de la ranura del nodo k en `d`, creándola si no existía (nada visto, sin usos, sin llegar). */
   crear(k: number): number {
-    if (this.directo) { this.marca[k] = this.epoca; return k }
-    if ((this.n + 1) * 2 > this.marca.length) this.crecer()
-    const marca = this.marca, claves = this.claves, e = this.epoca, msk = this.mascara
-    let s = TablaBusqueda.mezcla(k) & msk
-    while (marca[s] === e) { if (claves[s] === k) return s; s = (s + 1) & msk }
-    marca[s] = e; claves[s] = k; this.n++
-    return s
+    if (!this.directo && (this.n + 1) * 2 > this.cap) this.crecer()
+    const d = this.d, e = this.epoca
+    let b: number
+    if (this.directo) b = k * PASO
+    else {
+      const msk = this.mascara
+      let s = NodosBusqueda.mezcla(k) & msk
+      for (;;) {
+        b = s * PASO
+        if (d[b] !== e) break
+        if (d[b + C_CLAVE] === k) return b
+        s = (s + 1) & msk
+      }
+    }
+    if (d[b] === e) return b
+    d[b] = e; d[b + C_CLAVE] = k
+    d[b + C_LIBRE] = 0; d[b + C_USO_H] = 0; d[b + C_USO_V] = 0
+    d[b + C_G] = Infinity; d[b + C_G + 1] = Infinity; d[b + C_G + 2] = Infinity; d[b + C_G + 3] = Infinity
+    d[b + C_PRED] = 0
+    if (!this.directo) this.n++
+    return b
   }
+  /** Que quepan `m` nodos nuevos sin crecer (así los índices tomados después siguen valiendo). */
+  reservar(m: number): void { if (!this.directo && (this.n + m) * 2 > this.cap) this.crecer() }
   /** Duplica la capacidad (solo en modo disperso) y vuelve a ubicar lo de esta búsqueda. */
   private crecer(): void {
-    const { claves, marca, num, ent } = this, e = this.epoca
-    this.asignar(marca.length * 2)
+    const viejo = this.d, e = this.epoca, cap = this.cap
+    this.asignar(cap * 2)
     this.epoca = 1
     this.n = 0
-    for (let s = 0; s < marca.length; s++) {
-      if (marca[s] !== e) continue
-      const t = this.crear(claves[s])
-      this.num[t] = num[s]; this.ent[t] = ent[s]
+    for (let s = 0; s < cap; s++) {
+      const b = s * PASO
+      if (viejo[b] !== e) continue
+      const t = this.crear(viejo[b + C_CLAVE])
+      for (let v = C_LIBRE; v < PASO; v++) this.d[t + v] = viejo[b + v]
     }
   }
 }
@@ -347,8 +385,8 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     return b
   }
 
-  // Lo que cada búsqueda reusa en vez de crearlo (ver `TablaBusqueda` y `Monticulo`).
-  const libres = new TablaBusqueda(), usoTramo = new TablaBusqueda(), estados = new TablaBusqueda()
+  // Lo que cada búsqueda reusa en vez de crearlo (ver `NodosBusqueda` y `Monticulo`).
+  const nodos = new NodosBusqueda()
   const heap = new Monticulo()
 
   function buscar(s: Punto, d0: number, t: Punto | null, dF: number, linea: number | null, holgura: number, op: OpcionesRuta, tope: number): Camino | null {
@@ -377,55 +415,41 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     if (sx == null || sy == null) return null
     const tx = t ? ix.get(Math.round(t.x)) : null, ty = t ? iy.get(Math.round(t.y)) : iy.get(Math.round(yMeta ?? 0))
     if ((t && tx == null) || ty == null) return null
-    // Estados perezosos: si un nodo, un tramo horizontal (i,j)→(i+1,j) o uno vertical (i,j)→(i,j+1) está
-    // libre, solo de los que la búsqueda toca (antes, tres arrays de W·H por búsqueda; después, tres `Map`).
-    // Una tabla para los tres: clave (j·W + i)·3 + tipo; `ent` 1 = libre, 0 = ocupado. `dentro` se llama
-    // exactamente cuando antes (la primera vez que se pregunta por cada uno), así que el trabajo que cuenta
-    // para el presupuesto es el mismo.
-    libres.empezar(W * H * 3)
-    const libreNodo = (i: number, j: number): boolean => {
-      const c = (j * W + i) * 3; let s = libres.ranura(c)
-      if (s < 0) { const v = !dentro(xs[i], ys[j], excluir); s = libres.crear(c); libres.ent[s] = v ? 1 : 0; return v }
-      return libres.ent[s] === 1
-    }
-    const libreH = (i: number, j: number): boolean => {
-      const c = (j * W + i) * 3 + 1; let s = libres.ranura(c)
-      if (s < 0) { const v = !dentro((xs[i] + xs[i + 1]) / 2, ys[j], excluir); s = libres.crear(c); libres.ent[s] = v ? 1 : 0; return v }
-      return libres.ent[s] === 1
-    }
-    const libreV = (i: number, j: number): boolean => {
-      const c = (j * W + i) * 3 + 2; let s = libres.ranura(c)
-      if (s < 0) { const v = !dentro(xs[i], (ys[j] + ys[j + 1]) / 2, excluir); s = libres.crear(c); libres.ent[s] = v ? 1 : 0; return v }
-      return libres.ent[s] === 1
+    // Estados perezosos: si un nodo, su tramo horizontal o su tramo vertical está libre, solo de los que la
+    // búsqueda toca (antes, tres arrays de W·H por búsqueda; después, tres `Map`). `dentro` se llama
+    // exactamente cuando antes (la primera vez que se pregunta por cada uno, y en el mismo orden), así que
+    // el trabajo que cuenta para el presupuesto es el mismo.
+    nodos.empezar(W * H)
+    /** ¿Está libre lo que dicen los bits `b` del nodo de la ranura `r`? (la primera vez, se le pregunta a
+     *  `dentro` en (x, y)). */
+    const libre = (r: number, b: number, x: number, y: number): boolean => {
+      const d = nodos.d
+      const st = (d[r + C_LIBRE] >> b) & 3
+      if (st === 0) { const v = !dentro(x, y, excluir); d[r + C_LIBRE] = d[r + C_LIBRE] | ((v ? 1 : 2) << b); return v }
+      return st === 1
     }
     // Tramos ya usados por otros conectores, llevados a esta rejilla. xs e ys están ordenadas: los i con
     // xs[i] >= lo y xs[i + 1] <= hi son un rango contiguo, que se halla con dos búsquedas binarias (antes
-    // se recorría toda la fila por cada tramo usado; mismo resultado). Clave (j·W + i)·2 (+1 si es vertical);
-    // `num` = cuántas veces se usa (sin entrada = 0).
-    usoTramo.empezar(W * H * 2)
-    const sumar = (k: number, n: number): void => { const p = usoTramo.ranura(k); if (p < 0) usoTramo.num[usoTramo.crear(k)] = n; else usoTramo.num[p] = usoTramo.num[p] + n }
-    const usoDe = (k: number): number => { const p = usoTramo.ranura(k); return p < 0 ? 0 : usoTramo.num[p] }
+    // se recorría toda la fila por cada tramo usado; mismo resultado). Sin entrada = 0 usos.
     usos.forEach((n, k) => {
       const [x1, y1, x2, y2] = tramos.get(k)!
       if (y1 === y2) {
         const j = iy.get(y1); if (j == null) return
         const desde = primeroMayorIgual(xs, Math.min(x1, x2)), hasta = ultimoMenorIgual(xs, Math.max(x1, x2)) - 1
-        for (let i = desde; i <= Math.min(hasta, W - 2); i++) { sumar((j * W + i) * 2, n); gastado++ }
+        for (let i = desde; i <= Math.min(hasta, W - 2); i++) { const r = nodos.crear(j * W + i); nodos.d[r + C_USO_H] += n; gastado++ }
       } else if (x1 === x2) {
         const i = ix.get(x1); if (i == null) return
         const desde = primeroMayorIgual(ys, Math.min(y1, y2)), hasta = ultimoMenorIgual(ys, Math.max(y1, y2)) - 1
-        for (let j = desde; j <= Math.min(hasta, H - 2); j++) { sumar((j * W + i) * 2 + 1, n); gastado++ }
+        for (let j = desde; j <= Math.min(hasta, H - 2); j++) { const r = nodos.crear(j * W + i); nodos.d[r + C_USO_V] += n; gastado++ }
       }
     })
     const h = (i: number, j: number): number => (t ? Math.abs(xs[i] - t.x) + Math.abs(ys[j] - t.y) : Math.abs(ys[j] - (yMeta ?? 0)))
-    // Costo (`num`) y predecesor (`ent`) solo de los estados que la búsqueda toca (antes, dos arrays de
-    // W·H·4 llenados por búsqueda; después, dos `Map`). Sin entrada = Infinity / -1, como antes: el estado
-    // inicial tiene costo 0 y ningún predecesor.
-    estados.empezar(W * H * 4)
+    // Costo y predecesor solo de los estados que la búsqueda toca (antes, dos arrays de W·H·4 llenados por
+    // búsqueda; después, dos `Map`). Sin llegar = Infinity / ninguno, como antes: el estado inicial tiene
+    // costo 0 y ningún predecesor. El estado k es el nodo (k / 4) | 0 en la dirección k % 4, como antes.
     heap.vaciar()
-    const gDe = (k: number): number => { const p = estados.ranura(k); return p < 0 ? Infinity : estados.num[p] }
     const k0 = (sy * W + sx) * 4 + d0
-    { const p = estados.crear(k0); estados.num[p] = 0; estados.ent[p] = -1 }
+    nodos.d[nodos.crear(sy * W + sx) + C_G + d0] = 0
     heap.push(h(sx, sy), 0, k0)
     let fin: { k: number; costo: number } | null = null, visitas = 0
     while (heap.size && visitas < 80000 && gastado < presupuesto) {
@@ -434,8 +458,10 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
       visitas++
       gastado++
       const gc = heap.topG
-      if (gc > gDe(curK) + 0.001) continue
       const nodo = (curK / 4) | 0, dir = curK % 4
+      // Todo estado que entra al montículo tiene su costo escrito: la ranura existe.
+      let r = nodos.ranura(nodo)
+      if (gc > nodos.d[r + C_G + dir] + 0.001) continue
       const i = nodo % W, j = (nodo / W) | 0
       if (t ? (i === tx && j === ty) : (j === ty)) {
         const extra = dir === dF ? 0 : quiebre * (((dir + 2) % 4) === dF ? 2 : 1)
@@ -445,21 +471,25 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
       }
       if (fin && gc >= fin.costo) break
       if (gc > tope) break
+      // Se crean a lo sumo 3 vecinos: con lugar para ellos, ninguna ranura se mueve en esta vuelta.
+      nodos.reservar(3)
+      r = nodos.ranura(nodo)
       for (let nd = 0; nd < 4; nd++) {
         if (nd === (dir + 2) % 4) continue // sin media vuelta
-        let ni = i, nj = j, uso = 0
-        if (nd === 0) { if (i + 1 >= W || !libreH(i, j)) continue; ni = i + 1; uso = usoDe((j * W + i) * 2) }
-        else if (nd === 2) { if (i < 1 || !libreH(i - 1, j)) continue; ni = i - 1; uso = usoDe((j * W + i - 1) * 2) }
-        else if (nd === 1) { if (j + 1 >= H || !libreV(i, j)) continue; nj = j + 1; uso = usoDe((j * W + i) * 2 + 1) }
-        else { if (j < 1 || !libreV(i, j - 1)) continue; nj = j - 1; uso = usoDe(((j - 1) * W + i) * 2 + 1) }
-        if (!libreNodo(ni, nj)) continue
+        let ni = i, nj = j, uso = 0, rv: number
+        // rv: la ranura del vecino. Al este y al sur el tramo es de este nodo; al oeste y al norte, del vecino.
+        if (nd === 0) { if (i + 1 >= W || !libre(r, B_HOR, (xs[i] + xs[i + 1]) / 2, ys[j])) continue; ni = i + 1; uso = nodos.d[r + C_USO_H]; rv = nodos.crear(nodo + 1) }
+        else if (nd === 2) { if (i < 1) continue; rv = nodos.crear(nodo - 1); if (!libre(rv, B_HOR, (xs[i - 1] + xs[i]) / 2, ys[j])) continue; ni = i - 1; uso = nodos.d[rv + C_USO_H] }
+        else if (nd === 1) { if (j + 1 >= H || !libre(r, B_VER, xs[i], (ys[j] + ys[j + 1]) / 2)) continue; nj = j + 1; uso = nodos.d[r + C_USO_V]; rv = nodos.crear(nodo + W) }
+        else { if (j < 1) continue; rv = nodos.crear(nodo - W); if (!libre(rv, B_VER, xs[i], (ys[j - 1] + ys[j]) / 2)) continue; nj = j - 1; uso = nodos.d[rv + C_USO_V] }
+        if (!libre(rv, B_NODO, xs[ni], ys[nj])) continue
         const largo = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j])
         const costo = gc + largo + (nd !== dir ? quiebre : 0) + uso * compartido
         const nk = (nj * W + ni) * 4 + nd
-        if (costo < gDe(nk)) {
-          const p = estados.crear(nk)
-          estados.num[p] = costo
-          estados.ent[p] = curK
+        const d = nodos.d
+        if (costo < d[rv + C_G + nd]) {
+          d[rv + C_G + nd] = costo
+          d[rv + C_PRED] = (d[rv + C_PRED] & ~(7 << (3 * nd))) | ((dir + 1) << (3 * nd))
           heap.push(costo + h(ni, nj), costo, nk)
           gastado++   // cada estado que entra al montículo también cuenta
         }
@@ -468,7 +498,14 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     if (!fin) return null
     const camino: Punto[] = []
     let k = fin.k
-    while (k >= 0) { const nodo = (k / 4) | 0; camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] }); const p = estados.ranura(k); k = p < 0 ? -1 : estados.ent[p] }
+    while (k >= 0) {
+      const nodo = (k / 4) | 0, dir = k % 4
+      camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] })
+      const r = nodos.ranura(nodo)
+      const p = r < 0 ? 0 : (nodos.d[r + C_PRED] >> (3 * dir)) & 7
+      // El anterior está un paso atrás en la dirección de llegada: E (0) +1, S (1) +W, O (2) -1, N (3) -W.
+      k = p === 0 ? -1 : (nodo - (dir === 0 ? 1 : dir === 1 ? W : dir === 2 ? -1 : -W)) * 4 + (p - 1)
+    }
     camino.reverse()
     return { camino, costo: fin.costo }
   }
