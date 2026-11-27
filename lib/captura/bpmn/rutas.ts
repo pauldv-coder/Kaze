@@ -564,12 +564,14 @@ export function indiceRects(cel = 240) {
       if (!g) { aparte.push(r); return }
       for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const k = llave(cx, cy); const l = celdas.get(k); if (l) l.push(r); else celdas.set(k, [r]) }
     },
+    /** `cumple` no debe tener efectos: solo importa si alguno cumple, no cuál ni en qué orden se prueban.
+     *  Por eso las celdas van antes que `aparte` (con el diagrama al tope, cientos de notas de 10 000 px que
+     *  casi nunca tocan la consulta): da lo mismo y prueba veinte veces menos. */
     alguno(r: Rect, cumple: (o: Rect) => boolean): boolean {
-      if (aparte.some(cumple)) return true
       const g = rango(r)
-      if (!g) return [...celdas.values()].some(l => l.some(cumple))
+      if (!g) return [...celdas.values()].some(l => l.some(cumple)) || aparte.some(cumple)
       for (let cx = g[0]; cx <= g[1]; cx++) for (let cy = g[2]; cy <= g[3]; cy++) { const l = celdas.get(llave(cx, cy)); if (l && l.some(cumple)) return true }
-      return false
+      return aparte.some(cumple)
     },
   }
 }
