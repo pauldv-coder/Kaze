@@ -499,6 +499,10 @@ export function crearRuteador({ obstaculos, canales, area: areaRuteador, margen 
     const camino: Punto[] = []
     let k = fin.k
     while (k >= 0) {
+      // Defensa: la cadena de predecesores pasa por estados distintos que salieron del montículo (cada uno
+      // es predecesor porque se expandió), así que no puede tener más de `visitas`. Si los tiene es un ciclo
+      // (un costo mal escrito): sin esto, el bucle llenaba la memoria del servidor; así, la búsqueda falla.
+      if (camino.length > visitas) return null
       const nodo = (k / 4) | 0, dir = k % 4
       camino.push({ x: xs[nodo % W], y: ys[(nodo / W) | 0] })
       const r = nodos.ranura(nodo)
