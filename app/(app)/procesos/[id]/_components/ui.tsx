@@ -430,3 +430,31 @@ export function Confirmar({
     </div>
   )
 }
+
+/* Sugerencia sacada del propio proceso (no de la IA): un clic la usa. Port de `Sugerencia`
+   (actividades.jsx:291-298). `disabled` y `title` son de la Task 4.8: la que agrega entregables se apaga en
+   el tope de la lista y dice por qué. */
+export function Sugerencia({
+  texto,
+  de,
+  accion = 'Usar',
+  onUsar,
+  disabled,
+  title,
+}: {
+  texto: string
+  de?: string
+  accion?: string
+  onUsar: () => void
+  disabled?: boolean
+  title?: string
+}) {
+  return (
+    <button type="button" className="sug" onClick={onUsar} disabled={disabled} title={title}>
+      <span aria-hidden="true">↳</span>
+      <span>
+        {accion} «{texto}»{de && <span className="sug__de"> · {de}</span>}
+      </span>
+    </button>
+  )
+}

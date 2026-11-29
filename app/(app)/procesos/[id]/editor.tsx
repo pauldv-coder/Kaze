@@ -11,7 +11,7 @@
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11
-     (Resumen ya es la de verdad, Task 4.7a).
+     (Resumen ya es la de verdad, Task 4.7a; Fases también, Task 4.8).
    - El prefijo y los vínculos (cliente y A3) son columnas, no documento: viven en su propio estado, fuera
      de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
@@ -43,6 +43,7 @@ import { Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
 import { useRevisionDiagrama } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
+import { TabFases } from './_components/tab-fases'
 
 export interface OpcionesCambio {
   /** Versión a cambiar; por defecto, la que se ve. */
@@ -509,7 +510,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           <LimitePestana key={vista.tab + ':' + version} titulo={TITULO_PESTANA[vista.tab]}>
             {vista.tab === 'resumen' && <TabResumen {...comun} />}
             {vista.tab === 'actividades' && <Marcador titulo="Actividades" {...comun} />}
-            {vista.tab === 'fases' && <Marcador titulo="Fases" {...comun} />}
+            {vista.tab === 'fases' && <TabFases {...comun} />}
             {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
             {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
           </LimitePestana>

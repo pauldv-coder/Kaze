@@ -35,11 +35,11 @@ test('las fases salen con su nombre, sus actividades y sus criterios', async ({ 
   const cua = fase(page, 2, 'Cuadre')
   await expect(cua.getByRole('textbox', { name: 'Nombre de la fase' })).toHaveValue('Cuadre')
   await expect(cua.getByRole('list', { name: 'Sus actividades' }).getByRole('listitem')).toHaveCount(3)
-  await expect(cua.getByLabel('Objetivo', { exact: true })).toHaveValue('Explicar cada diferencia entre banco y libros.')
-  await expect(cua.getByLabel('Criterio de entrada')).toHaveValue('Movimientos cargados en Siigo')
+  await expect(cua.getByRole('textbox', { name: 'Objetivo', exact: true })).toHaveValue('Explicar cada diferencia entre banco y libros.')
+  await expect(cua.getByRole('textbox', { name: 'Criterio de entrada' })).toHaveValue('Movimientos cargados en Siigo')
   await expect(entregables(page)).toHaveValue('Partidas conciliatorias')
   await expect(cua.getByText('Separados por comas.')).toBeVisible()
-  await expect(cua.getByLabel('Criterio de salida')).toHaveValue('')
+  await expect(cua.getByRole('textbox', { name: 'Criterio de salida' })).toHaveValue('')
   await expect(cua.getByText('Cuándo se da por terminada la fase.')).toBeVisible()
 })
 
@@ -71,7 +71,7 @@ test('las sugerencias de entrada y de salida salen del propio proceso y se usan 
   await abrirFases(page)
   // Entrada: la salida de la fase anterior. Si la entrada de Cuadre se vacía, la sugerencia la devuelve.
   const cua = fase(page, 2, 'Cuadre')
-  const entrada = cua.getByLabel('Criterio de entrada')
+  const entrada = cua.getByRole('textbox', { name: 'Criterio de entrada' })
   await entrada.fill('')
   await entrada.press('Tab')
   const usar = cua.getByRole('button', { name: /^Usar «Movimientos cargados en Siigo» · salida de «Preparación»/ })
@@ -104,7 +104,7 @@ test('+ Nueva fase, mover y eliminar con la confirmación', async ({ page }) => 
   await expect.poll(async () => ((await leerProcesoE2E(id)).documento.versiones as { asis: { sinFase: string[] } }).asis.sinFase)
     .toEqual(expect.arrayContaining(['a_cuadre', 'a_investigar', 'a_registrar']))
   // Y una vacía: la pregunta es la corta.
-  await fase(page, 3, 'Fase 4').getByRole('button', { name: 'Eliminar' }).click()
+  await fase(page, 2, 'Fase 4').getByRole('button', { name: 'Eliminar' }).click()
   await expect(page.getByRole('alertdialog', { name: '¿Eliminar esta fase?' })).toBeVisible()
 })
 
@@ -121,30 +121,43 @@ test('el nombre de una fase no se queda vacío y los cambios se deshacen', async
   await expect.poll(async () => (await fasesDe())[0].nombre).toBe('Preparación')
 })
 
-test('topes (spec §5.3): maxLength en cada texto, «+ Nueva fase» apagado en el tope y los entregables recortados', async ({ page }) => {
+type DocFases = { versiones: { asis: { fases: FaseDoc[] } } }
+const reescribir = async (cambio: (fases: FaseDoc[]) => void) => {
+  const d = (await leerProcesoE2E(id)).documento as DocFases
+  cambio(d.versiones.asis.fases)
+  await escribirDocumentoE2E(id, d)
+}
+
+test('topes (spec §5.3): maxLength en cada texto', async ({ page }) => {
   await abrirFases(page)
   const cua = fase(page, 2, 'Cuadre')
-  for (const campo of [cua.getByRole('textbox', { name: 'Nombre de la fase' }), cua.getByLabel('Objetivo', { exact: true }),
-    cua.getByLabel('Criterio de entrada'), entregables(page), cua.getByLabel('Criterio de salida')]) {
+  for (const campo of [cua.getByRole('textbox', { name: 'Nombre de la fase' }), cua.getByRole('textbox', { name: 'Objetivo', exact: true }),
+    cua.getByRole('textbox', { name: 'Criterio de entrada' }), entregables(page), cua.getByRole('textbox', { name: 'Criterio de salida' })]) {
     await expect(campo).toHaveAttribute('maxlength', '50000')
   }
-  // Más de 100 entregables en un campo: se guardan los primeros 100 y se dice.
-  const cien = Array.from({ length: 101 }, (_, i) => 'E' + i).join(', ')
-  await entregables(page).fill(cien)
+})
+
+test('topes (spec §5.3): más de 100 entregables en el campo: se guardan los primeros 100 y se dice', async ({ page }) => {
+  await abrirFases(page)
+  await entregables(page).fill(Array.from({ length: 101 }, (_, i) => 'E' + i).join(', '))
   await entregables(page).press('Tab')
   await expect(brindis(page)).toContainText('«Entregables esperados» admite hasta 100: se guardaron los primeros.')
   await expect.poll(async () => (await cuadre()).entregables.length).toBe(100)
-  // En el tope de entregables, la sugerencia de agregar se apaga y dice por qué.
+})
+
+test('topes (spec §5.3): con 100 entregables, «Agregar» se apaga y dice por qué', async ({ page }) => {
+  await reescribir(fases => { fases[1].entregables = Array.from({ length: 100 }, (_, i) => 'E' + i) })
+  await abrirFases(page)
   const agregar = page.getByRole('button', { name: /^Agregar «Reporte de partidas sin cruce»/ })
   await expect(agregar).toBeDisabled()
   await expect(agregar).toHaveAttribute('title', 'Hasta 100 entregables por fase')
-  // En el tope de fases, «+ Nueva fase» se apaga.
-  const d = (await leerProcesoE2E(id)).documento as { versiones: { asis: { fases: FaseDoc[] } } }
-  const vacia = (n: number): FaseDoc => ({ id: 'x' + n, nombre: 'F' + n, objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] })
-  d.versiones.asis.fases.push(...Array.from({ length: 997 }, (_, i) => vacia(i)))
-  await escribirDocumentoE2E(id, d)
-  await page.reload()
-  await page.getByRole('tab', { name: /^Fases/ }).click()
+})
+
+test('topes (spec §5.3): con 1000 fases, «+ Nueva fase» se apaga y dice por qué', async ({ page }) => {
+  await reescribir(fases => {
+    fases.push(...Array.from({ length: 997 }, (_, i): FaseDoc => ({ id: 'x' + i, nombre: 'F' + i, objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] })))
+  })
+  await abrirFases(page)
   const nueva = page.getByRole('button', { name: '+ Nueva fase' })
   await expect(nueva).toBeDisabled()
   await expect(nueva).toHaveAttribute('title', 'Hasta 1000 fases')
