@@ -12,6 +12,17 @@ import type { Actividad, Evento, Version } from '@/lib/captura/tipos'
 let id: string | null = null
 /** El del proceso que A4 crea desde la lista: si falla antes de leer el id de la URL, se borra por nombre. */
 let nombreNuevo: string | null = null
+/* ESCENARIOS: todo escenario termina sin errores en la consola y sin desborde horizontal a 400 px. */
+let errores: string[] = []
+test.beforeEach(async ({ page }) => {
+  errores = []
+  page.on('console', m => { if (m.type() === 'error') errores.push(m.text()) })
+  page.on('pageerror', e => errores.push(e.message))
+})
+test.afterEach(async ({ page }) => {
+  expect(errores).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
 test.afterEach(async () => {
   if (id) await borrarProcesoE2E(id)
   else if (nombreNuevo) await borrarProcesosPorNombreE2E(nombreNuevo)
