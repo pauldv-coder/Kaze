@@ -96,6 +96,8 @@ export interface EditorProps {
  *  de Next (Atrás/Adelante): su `inicial` es el de entonces. Solo se escribe en un efecto, así que en el
  *  servidor está siempre vacío y la hidratación coincide. */
 const cargasMontadas = new Set<string>()
+/** Tope de la espera a conciliar tras Atrás/Adelante (ver la conciliación al montar). */
+const ESPERA_CONCILIAR = 10_000
 
 const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
 
@@ -283,9 +285,12 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // La ventana (Task 4.7b): si el usuario editaba antes de que volviera, su guardado salía con el rev viejo
   // y chocaba con su propia escritura (perdía lo escrito y veía «Alguien más actualizó…»). Por eso, en un
   // montaje restaurado de la caché el contenido queda `inert` hasta conciliar; en una carga nueva `inicial`
-  // es del servidor y no se espera. Pase lo que pase (también sin red o con un error), al terminar se suelta.
+  // es del servidor y no se espera. Pase lo que pase (también sin red o con un error), al terminar se suelta;
+  // y si la respuesta no llega (una petición colgada), a los ESPERA_CONCILIAR ms también: un editor congelado
+  // es peor que el conflicto que se evita (que avisa y no pisa nada).
   useEffect(() => {
     let vivo = true
+    const tope = setTimeout(() => { if (vivo) setConciliando(false) }, ESPERA_CONCILIAR)
     void (async () => {
       try {
         let r: Awaited<ReturnType<typeof revisionProcesoAction>>
@@ -301,10 +306,11 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0 })) return
         await recargar({ tipo: 'conciliar' })
       } finally {
+        clearTimeout(tope)
         if (vivo) setConciliando(false)
       }
     })()
-    return () => { vivo = false }
+    return () => { vivo = false; clearTimeout(tope) }
   }, [id, recargar])
   useEffect(() => { cargasMontadas.add(cargaId) }, [cargaId])
 
