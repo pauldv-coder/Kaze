@@ -15,20 +15,23 @@
    - El prefijo y los vínculos (cliente y A3) son columnas, no documento: viven en su propio estado, fuera
      de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
-   - El diagrama (generarBPMN y revisarDiagrama) se calcula solo en el cliente y diferido (spec §5.3). */
-import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
+   - El diagrama (generarBPMN y revisarDiagrama) se calcula solo en el cliente, en un Web Worker (spec §5.3, Task 4.7b).
+   - Task 4.7b: la pestaña y la versión iniciales salen de la URL del cliente (`useSearchParams`), no del
+     `searchParams` del servidor; un campo con el foco se resincroniza cuando llega un documento ajeno
+     (`DocumentoAjeno`); `beforeunload` ve el borrador de un campo; y tras Atrás/Adelante no se edita hasta
+     conciliar. */
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, clonar, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { revisarDecision } from '@/lib/captura/secuencia'
-import { generarBPMN } from '@/lib/captura/bpmn/generar'
-import { revisarDiagrama, type ResultadoRevision } from '@/lib/captura/bpmn/validar'
+import type { ResultadoRevision } from '@/lib/captura/bpmn/validar'
 import {
-  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, campoFueraDeTope, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, ERROR_PREFIJO,
+  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, ERROR_PREFIJO,
   esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, normalizarPrefijo, propsIndicador,
   rehacerUno, TEXTO_MOTIVO, volverA as volverAPaso,
-  type CambioPrefijo, type Enlace, type Historia, type InfoVersiones, type Pestana, type RespuestaPrefijo, type Subvista,
+  type CambioPrefijo, type Historia, type InfoVersiones, type Pestana, type RespuestaPrefijo, type Subvista,
 } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
@@ -36,7 +39,8 @@ import type { SolicitudVista } from '@/lib/data/aprobaciones'
 import { cambiarPrefijoAction, cambiarVinculosAction, guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
-import { Aviso } from './_components/ui'
+import { Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
+import { useRevisionDiagrama } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
 
@@ -80,14 +84,18 @@ export interface EditorProps {
   clientes: { id: string; nombre: string }[]
   proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
-  enlace: Enlace
+  /** Distinto en cada render del servidor. Si ya se montó, este montaje es una restauración de la caché del
+   *  router (Atrás/Adelante) con un `inicial` que puede ser viejo: no se edita hasta conciliar. */
+  cargaId: string
 }
 
 /** Una excepción que no es de red (la navegación de Next con la sesión caducada, un bug) se relanza
  *  FUERA de la cola y de cualquier promesa: Next escucha `error`/`unhandledrejection` y navega con el
  *  `NEXT_REDIRECT` (node_modules/next/dist/client/components/app-router.js:181-197). */
-/** Para `useSyncExternalStore`: «¿estamos en el cliente?» no cambia nunca, no hay a qué suscribirse. */
-const sinSuscripcion = (): (() => void) => () => {}
+/** Los `cargaId` que ya se montaron en esta pestaña. Un montaje con uno de ellos viene de la caché del router
+ *  de Next (Atrás/Adelante): su `inicial` es el de entonces. Solo se escribe en un efecto, así que en el
+ *  servidor está siempre vacío y la hidratación coincide. */
+const cargasMontadas = new Set<string>()
 
 const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
 
@@ -118,21 +126,32 @@ function Marcador({ titulo }: { titulo: string } & Partial<ComunPestana>) {
   return <div className="tarjeta"><h2 className="tarjeta__t">{titulo}</h2></div>
 }
 
-export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, proyectos, yo, enlace }: EditorProps) {
+export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, proyectos, yo, cargaId }: EditorProps) {
   const id = inicial.id
   const router = useRouter()
+  // La URL del cliente, no el `searchParams` del servidor: con Atrás, Next restaura la página de su caché con
+  // el de la primera carga, pero la URL tiene la pestaña y la versión de cuando se salió (replaceState).
+  const busqueda = useSearchParams()
   const [hist, setHist] = useState<Historia<ProcesoVista>>(() =>
     historiaInicial(conInfoDeVersiones(inicial.documento, infoDeCargado(inicial))))
   // Lo leen los manejadores sin esperar al render. Solo se escribe en `fijarHist`, nunca en el render.
   const histRef = useRef(hist)
   const [solicitudes, setSolicitudes] = useState(solicitudesIniciales)
-  const [vista, setVista] = useState<{ tab: Pestana; sub: Subvista | null; version: VersionId; fase: string | null }>(
-    { tab: enlace.tab, sub: enlace.sub, version: enlace.v, fase: null })
+  const [vista, setVista] = useState<{ tab: Pestana; sub: Subvista | null; version: VersionId; fase: string | null }>(() => {
+    const e = enlaceDeBusqueda(busqueda, inicial.documento.versiones.tobe !== null && inicial.numeros.tobe !== null)
+    return { tab: e.tab, sub: e.sub, version: e.v, fase: null }
+  })
   const [guardado, setGuardado] = useState<EstadoCola>({ estado: 'guardado', en: inicial.updatedAt, pendientes: 0 })
   const [seleccion, setSeleccion] = useState<string | null>(null)
   const [historial, setHistorial] = useState(false)
   const [aviso, setAviso] = useState('')
   const [extRev, setExtRev] = useState(0)
+  // Sube cuando el documento se reemplaza por el del servidor: los campos con el foco se resincronizan.
+  const [ajeno, setAjeno] = useState(0)
+  // Restaurado de la caché del router: hasta conciliar, el contenido es `inert` (ver la conciliación).
+  const [conciliando, setConciliando] = useState(() => cargasMontadas.has(cargaId))
+  // Los campos con texto escrito y aún sin commit (Entrada los anota), para `beforeunload`.
+  const borradores = useRef(new Set<object>())
   const [confTobe, setConfTobe] = useState(false)
   const [prefijo, setPrefijo] = useState(inicial.prefijo)
   const [vinculos, setVinculos] = useState<Vinculos>({ clientId: inicial.clientId, projectId: inicial.projectId })
@@ -170,6 +189,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       fijarHist(historiaInicial(conInfoDeVersiones(p.documento, infoDeCargado(p))))
       setSolicitudes(r.solicitudes)
       setExtRev(x => x + 1)
+      setAjeno(x => x + 1)
       setGuardado(g => (g.estado === 'guardado' ? { ...g, en: p.updatedAt } : g))
     }
     const sinNadaPropio = () => debeConciliar({ revServidor: p.rev, revCola: cola.rev,
@@ -212,6 +232,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     fijarHist(historiaInicial(proceso))
     setSolicitudes(r.solicitudes)
     setExtRev(x => x + 1)
+    setAjeno(x => x + 1)
     if (difiere) programar(proceso)
     const est = motivo.version === 'tobe' ? p.estados.tobe : p.estados.asis
     setAviso(est && bloqueada(est) ? avisoBloqueada(est) : AVISO_CONFLICTO)
@@ -233,6 +254,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     // cruzar la copia de otra persona: la historia empieza de nuevo.
     fijarHist(historiaInicial(conInfoDeVersiones(doc, infoParaConflicto(doc, infoDe(histRef.current.local)))))
     setExtRev(x => x + 1)
+    setAjeno(x => x + 1)
     setAviso(AVISO_CONFLICTO)
     void recargar({ tipo: 'conflicto', rev })
   })
@@ -258,24 +280,33 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   // Conciliar al montar (spec §5.2): con Atrás/Adelante Next restaura la página de su caché, con el
   // `inicial` de entonces. Primero solo el rev (barato); el documento, solo si hace falta.
+  // La ventana (Task 4.7b): si el usuario editaba antes de que volviera, su guardado salía con el rev viejo
+  // y chocaba con su propia escritura (perdía lo escrito y veía «Alguien más actualizó…»). Por eso, en un
+  // montaje restaurado de la caché el contenido queda `inert` hasta conciliar; en una carga nueva `inicial`
+  // es del servidor y no se espera. Pase lo que pase (también sin red o con un error), al terminar se suelta.
   useEffect(() => {
     let vivo = true
     void (async () => {
-      let r: Awaited<ReturnType<typeof revisionProcesoAction>>
       try {
-        r = await revisionProcesoAction(id)
-      } catch (e) {
-        if (!esCorteDeRed(e)) relanzar(e)
-        return
+        let r: Awaited<ReturnType<typeof revisionProcesoAction>>
+        try {
+          r = await revisionProcesoAction(id)
+        } catch (e) {
+          if (!esCorteDeRed(e)) relanzar(e)
+          return
+        }
+        const cola = colaRef.current
+        if (!vivo || !r.ok || !cola) return
+        if (!debeConciliar({ revServidor: r.rev, revCola: cola.rev, hayPendientes: cola.hayPendientes(),
+          hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0 })) return
+        await recargar({ tipo: 'conciliar' })
+      } finally {
+        if (vivo) setConciliando(false)
       }
-      const cola = colaRef.current
-      if (!vivo || !r.ok || !cola) return
-      if (!debeConciliar({ revServidor: r.rev, revCola: cola.rev, hayPendientes: cola.hayPendientes(),
-        hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0 })) return
-      await recargar({ tipo: 'conciliar' })
     })()
     return () => { vivo = false }
   }, [id, recargar])
+  useEffect(() => { cargasMontadas.add(cargaId) }, [cargaId])
 
   const version = vista.version
   const cambiar: Cambiar = useCallback((etiqueta, fn, op = {}) => {
@@ -364,7 +395,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     const vis = () => { if (document.visibilityState === 'hidden') vaciar() }
     const salir = (e: BeforeUnloadEvent) => {
       const c = colaRef.current
-      if (c && avisarAlSalir(c.estado, c.hayPendientes())) { e.preventDefault(); e.returnValue = '' }
+      const borrador = borradores.current.size > 0     // un campo a medio escribir (ESCENARIOS N5)
+      if (c ? avisarAlSalir(c.estado, c.hayPendientes(), borrador) : borrador) { e.preventDefault(); e.returnValue = '' }
     }
     document.addEventListener('visibilitychange', vis)
     window.addEventListener('pagehide', vaciar)
@@ -412,17 +444,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const nRev = modelo.decisiones.filter(d => revisarDecision(d, seq).length || !d.origen || !modelo.actividades[d.origen]).length
   const etiqueta = (version === 'tobe' ? 'To-Be' : 'As-Is') + ' v' + modelo.numero
   // La revisión del diagrama (con las opciones por defecto): bloquea las exportaciones si hay errores.
-  // Spec §5.3: solo en el cliente y diferida. En el servidor (y en el render de hidratación) no se
-  // calcula: bloqueaba el event loop con procesos grandes. Con `useDeferredValue`, escribir no espera al
-  // diagrama: React pinta primero con la revisión anterior y la recalcula en segundo plano.
-  const enCliente = useSyncExternalStore(sinSuscripcion, () => true, () => false)
-  const localDiferido = useDeferredValue(local)
-  const versionDiferida = useDeferredValue(version)
-  const revision = useMemo(() => {
-    if (!enCliente) return null
-    const m = localDiferido.versiones[versionDiferida] ?? localDiferido.versiones.asis
-    return revisarDiagrama(localDiferido, m, generarBPMN(localDiferido, m))
-  }, [enCliente, localDiferido, versionDiferida])
+  // Spec §5.3: solo en el cliente, y fuera del hilo principal (un Web Worker, Task 4.7b): en un proceso de
+  // 200 pasos el cálculo es un bloque de ~0,5 s, y `useDeferredValue` difería el render pero no lo partía.
+  // En el servidor y en la hidratación es null; mientras se recalcula, se ve la anterior.
+  const revision: ResultadoRevision | null = useRevisionDiagrama(local, version)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
@@ -430,6 +455,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
   const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])
   const indicador = fueraDeTope ? { ...propsIndicador(guardado), motivo: fueraDeTope.campo + ' pasa del tope' } : propsIndicador(guardado)
+  const registrarBorrador = useCallback((marca: object, sucio: boolean) => {
+    if (sucio) borradores.current.add(marca)
+    else borradores.current.delete(marca)
+  }, [])
   const versiones: VersionSelector[] = [{ id: 'asis', tipo: 'asis', version: local.versiones.asis.numero, estado: local.versiones.asis.estado }]
   if (local.versiones.tobe) versiones.push({ id: 'tobe', tipo: 'tobe', version: local.versiones.tobe.numero, estado: local.versiones.tobe.estado })
 
@@ -447,7 +476,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           tab={vista.tab} onCambiarTab={t => ir(t)}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
           alertaActividades={nRev > 0} alertaDiagrama={!!revision && revision.errores.length > 0} />
-        <div className="contenido">
+        <DocumentoAjeno.Provider value={ajeno}>
+        <BorradoresSinGuardar.Provider value={registrarBorrador}>
+        <div className="contenido" inert={conciliando || undefined} aria-busy={conciliando || undefined}>
           {confTobe && (
             // Crear el To-Be es una server action (4.12): el botón ocupa su sitio desde ya.
             <Aviso tono="info" acciones={[<Boton key="s" tamano="sm" variante="primario" disabled title="Disponible pronto">Crear To-Be</Boton>, <Boton key="n" tamano="sm" onClick={() => setConfTobe(false)}>Cancelar</Boton>]}>
@@ -468,6 +499,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
           </LimitePestana>
         </div>
+        </BorradoresSinGuardar.Provider>
+        </DocumentoAjeno.Provider>
       </div>
       <div className="brindis" role="status" aria-live="polite">{aviso && <span>{aviso}</span>}</div>
     </div>
