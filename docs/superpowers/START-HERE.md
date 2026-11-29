@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-11-26:**
+**Estado de las fases (§3 del plan), a 2026-11-29:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -26,7 +26,7 @@
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
-| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.6c ✅**; **4.7a implementada** (`b70cfca`…`38ef54f`), **falta su revisión** |
+| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.7b ✅** (+ el A\* de F5, adelantado); sigue la 4.8 |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -59,15 +59,22 @@
   arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
   update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
 
-**Dónde va F4 (a 2026-11-26):** cerradas 4.1–4.3 (sistema de diseño), 4.4 (cola de guardado), 4.5 (primitivas), 4.6
+**Dónde va F4 (a 2026-11-29):** cerradas 4.1–4.3 (sistema de diseño), 4.4 (cola de guardado), 4.5 (primitivas), 4.6
 (raíz del editor), **4.6b** (la sesión caducada llega a `/login` desde las server actions; toca el proxy de toda la app y
 añade un test estático de guardias) y **4.6c** (un documento malo u hostil no deja el proceso inservible ni bloquea el
 servidor: lista blanca, topes, presupuesto en el enrutado y un corpus hostil con test de tiempo por consumidor). La 4.7
 se dividió en dos (nota al principio de la Task 4.7 del plan):
-- **4.7a** (Resumen, contactos y RACI, vínculos y prefijo por `cola.exclusivo`, topes en la interfaz): **implementada y
-  verificada por el controlador** (`b70cfca`, `1d5df1d`, `f55df03`, `38ef54f`; 935 tests de Captura, 82 e2e). **Falta su
-  revisión combinada (R2)**: se cortó al cambiar de sesión y hay que lanzarla de nuevo, desde cero.
-- **4.7b** (R1): el camino del guardado de punta a punta con campos reales. Ver la nota de la Task 4.7.
+- **4.7a** ✅ (Resumen, contactos y RACI, vínculos y prefijo por `cola.exclusivo`, topes en la interfaz): `b70cfca`…`03ae3d0`.
+  La revisión pidió que los selectores de Vínculos no escriban en cada `change` de teclado (se perdía el A3 y el foco).
+- **A\* de F5 adelantado** ✅ (`b9e5a26`…`3be8d39`): el test de tiempo del corpus fallaba a ratos por falta de margen; el
+  diagrama «todo al tope» baja de ~3 s a ~0,8 s con resultado idéntico (huellas de todo el corpus). La revisión encontró un
+  Critical (crecer la tabla al crear el estado inicial → bucle infinito), arreglado con test contra el enrutador viejo.
+- **4.7b** ✅ (R1, `4534de4`…`6117cb4`): guardado de punta a punta (B5–B6, N1, N2 con el foco, N5, Atrás/Adelante,
+  conciliación, sesión caducada en un campo), borrador con foco ante un documento ajeno, sin editar hasta conciliar tras
+  Atrás (`inert`, tope de 10 s), revisión del diagrama en un **Web Worker**, y un fallo del cálculo como estado propio
+  (`revisionBloquea`: **las puertas de 6.3 y 7.1 deben usarlo**). 992 tests de Captura, 120 e2e. El foco inicial del `Modal` se
+  prueba en la 4.9. Ledger del controlador: `.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md` (git-ignorado).
+- **Siguiente: 4.8** (Fases, R3) y **4.9** (R2, su revisión cubre la 4.8).
 
 **Cómo se trabaja (lecciones de esta sesión, no redescubrir):**
 - **Rigor por nivel de riesgo** (§3b del plan): R1 completo con revisión adversarial y re-revisión si hubo Critical o
@@ -88,7 +95,8 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
 **Pendientes del usuario que dejó F4** (además de los de arriba):
 - Bendecir el copy nuevo que no viene del prototipo: el de F3 («Elige un cliente», «Sin proyecto A3», «Creando…»,
   «Eliminando…», «Proceso eliminado»), los textos de error del indicador de guardado (4.6), y los de vínculos y prefijo
-  de la 4.7a («Prefijo del código», «Cambiar prefijo», sus mensajes de error).
+  de la 4.7a («Prefijo del código», «Cambiar prefijo», sus mensajes de error) y el de la 4.7b («No se pudo revisar el
+  diagrama.»).
 - El 404 de toda la app sale en inglés («This page could not be found.»): ¿traducirlo? (afecta a toda la app).
 - Las pestañas del editor no se recorren con flechas (igual que el prototipo): ¿modelo de teclado estándar?
 - El login y `/auth/confirm` pintan texto libre de la URL en `?error=` (lo mismo que se arregló en la contraseña en la
