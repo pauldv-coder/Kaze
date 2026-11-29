@@ -13,17 +13,17 @@
    Un pedido en vuelo y, de los que llegan mientras tanto, solo el último (`PlanificadorRevision`). Si el
    worker no se puede crear o se cae, se calcula aquí, diferido: como antes, pero sin perder la revisión. */
 import { useEffect, useRef, useState } from 'react'
-import { PlanificadorRevision, revisionDe, type PedidoRevision, type RespuestaRevision } from '@/lib/captura/bpmn/revision'
-import type { ResultadoRevision } from '@/lib/captura/bpmn/validar'
+import { estadoDeRespuesta, PlanificadorRevision, revisionDe, type EstadoRevision, type PedidoRevision, type RespuestaRevision } from '@/lib/captura/bpmn/revision'
 import type { ProcesoVista, VersionId } from '@/lib/captura/tipos'
 
 type Pedido = Omit<PedidoRevision, 'id'>
 
-/** La revisión de `version` en `proc`; null hasta que llega la primera (y siempre en el servidor y en la
- *  hidratación: los efectos solo corren en el cliente). Mientras se recalcula, se ve la anterior. Si el
- *  cálculo falla, null (y el error en la consola): sin revisión no se marca nada, pero el editor sigue. */
-export function useRevisionDiagrama(proc: ProcesoVista, version: VersionId): ResultadoRevision | null {
-  const [revision, setRevision] = useState<ResultadoRevision | null>(null)
+/** La revisión de `version` en `proc`: `calculando` hasta que llega la primera (y siempre en el servidor y en
+ *  la hidratación: los efectos solo corren en el cliente). Mientras se recalcula, se ve la anterior. Si el
+ *  cálculo falla, `fallo` (y el error en la consola): el editor sigue, pero lo dice y lo trata como bloqueante
+ *  (`alertaDiagrama`, `revisionBloquea`), nunca como «sin errores». */
+export function useRevisionDiagrama(proc: ProcesoVista, version: VersionId): EstadoRevision {
+  const [revision, setRevision] = useState<EstadoRevision>({ tipo: 'calculando' })
   const pedir = useRef<((p: Pedido) => void) | null>(null)
 
   // El worker se crea DENTRO del efecto (StrictMode monta, desmonta y vuelve a montar) y se termina al salir.
@@ -31,17 +31,17 @@ export function useRevisionDiagrama(proc: ProcesoVista, version: VersionId): Res
     let vivo = true
     let worker: Worker | null = null
     let temporizador: ReturnType<typeof setTimeout> | null = null
-    const aplicar = (r: RespuestaRevision | { ok: true; revision: ResultadoRevision }) => {
+    const aplicar = (r: RespuestaRevision) => {
       if (!vivo) return
-      if (r.ok) setRevision(r.revision)
-      else { console.error('No se pudo revisar el diagrama: ' + r.error); setRevision(null) }
+      if (!r.ok) console.error('No se pudo revisar el diagrama: ' + r.error)
+      setRevision(estadoDeRespuesta(r))
     }
     // Sin worker: diferido (no en el render), el último gana.
     const calcularAqui = (p: Pedido) => {
       if (temporizador) clearTimeout(temporizador)
       temporizador = setTimeout(() => {
         temporizador = null
-        try { aplicar({ ok: true, revision: revisionDe(p.proc, p.version) }) } catch (e) { aplicar({ id: 0, ok: false, error: e instanceof Error ? e.message : String(e) }) }
+        try { aplicar({ id: 0, ok: true, revision: revisionDe(p.proc, p.version) }) } catch (e) { aplicar({ id: 0, ok: false, error: e instanceof Error ? e.message : String(e) }) }
       }, 0)
     }
     const plan = new PlanificadorRevision<Pedido, RespuestaRevision>(

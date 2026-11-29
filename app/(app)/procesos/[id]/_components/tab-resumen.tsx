@@ -53,6 +53,7 @@ export function TabResumen({
   const [nuevaP, setNuevaP] = useState('')
   const abiertas = (proc.preguntas || []).filter(q => !q.resuelta)
   const lleno = topesResumen(proc)
+  const errores = revision.tipo === 'lista' ? revision.resultado.errores : []
 
   const contacto = (p: ProcesoVista, id: string): Contacto | undefined => p.participantes.find(x => x.id === id)
   const referencia = (p: ProcesoVista, id: string): Referencia | undefined => p.referencias.find(x => x.id === id)
@@ -183,10 +184,12 @@ export function TabResumen({
       <aside className="col-lado">
         <section className="tarjeta">
           <h2 className="tarjeta__t">Revisión</h2>
-          {revision && revision.errores.length > 0 && (
-            <p className="revd-res"><button type="button" className="avisos__t" onClick={() => ir('diagrama')}><b>El diagrama tiene {revision.errores.length === 1 ? 'un error' : revision.errores.length + ' errores'}:</b> mientras no se corrijan, el proceso no se puede exportar.</button></p>
+          {errores.length > 0 && (
+            <p className="revd-res"><button type="button" className="avisos__t" onClick={() => ir('diagrama')}><b>El diagrama tiene {errores.length === 1 ? 'un error' : errores.length + ' errores'}:</b> mientras no se corrijan, el proceso no se puede exportar.</button></p>
           )}
-          {av.length === 0 && !(revision && revision.errores.length) ? <p className="vacio">Nada pendiente en esta versión.</p> : av.length === 0 ? null : (
+          {/* Un fallo del cálculo no es «nada pendiente» (revisión de la 4.7b). Copy nuevo, sin prototipo. */}
+          {revision.tipo === 'fallo' && <p className="revd-res"><b>No se pudo revisar el diagrama.</b></p>}
+          {av.length === 0 && revision.tipo !== 'fallo' && errores.length === 0 ? <p className="vacio">Nada pendiente en esta versión.</p> : av.length === 0 ? null : (
             <ul className="avisos">{av.map((a, i) => (
               <li key={i} className={'avisos__i avisos__i--' + a.nivel}><span className="avisos__n">{NIVEL[a.nivel]}</span><button type="button" className="avisos__t" onClick={() => ir(a.tab, a.sub, { clave: a.clave, fase: a.fase })}>{a.texto}</button></li>
             ))}</ul>

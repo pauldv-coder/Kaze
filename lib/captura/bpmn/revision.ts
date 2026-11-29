@@ -22,6 +22,26 @@ export function revisionDe(proc: ProcesoVista, version: VersionId): ResultadoRev
 export interface PedidoRevision { id: number; proc: ProcesoVista; version: VersionId }
 export type RespuestaRevision = { id: number; ok: true; revision: ResultadoRevision } | { id: number; ok: false; error: string }
 
+/** La revisión que ve el editor. Un fallo del cálculo es un estado propio, no «sin errores»: con null el
+ *  Resumen decía «Nada pendiente en esta versión.» y la pestaña perdía su «!», escondiendo un error del
+ *  diagrama que sí existía (revisión de la 4.7b). */
+export type EstadoRevision =
+  | { tipo: 'calculando' }
+  | { tipo: 'lista'; resultado: ResultadoRevision }
+  | { tipo: 'fallo' }
+
+export const estadoDeRespuesta = (r: RespuestaRevision): EstadoRevision =>
+  r.ok ? { tipo: 'lista', resultado: r.revision } : { tipo: 'fallo' }
+
+/** El «!» de la pestaña Diagrama: hay errores, o no se pudo revisar. Mientras se calcula, nada. */
+export const alertaDiagrama = (e: EstadoRevision): boolean =>
+  e.tipo === 'fallo' || (e.tipo === 'lista' && e.resultado.errores.length > 0)
+
+/** Para lo que dependa de la revisión (exportar, enviar a revisión): solo una revisión lista y sin errores
+ *  deja pasar. Sin revisión (calculándose o fallida) no se sabe si el diagrama está bien. */
+export const revisionBloquea = (e: EstadoRevision): boolean =>
+  e.tipo !== 'lista' || e.resultado.errores.length > 0
+
 /** Un pedido en vuelo; de los que llegan mientras tanto solo importa el último, que sale cuando vuelve el
  *  anterior. Así un worker lento no acumula una cola de cálculos viejos, y lo que se pinta siempre es más
  *  nuevo que lo que había. */

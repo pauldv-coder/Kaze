@@ -26,7 +26,7 @@ import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, clonar, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { revisarDecision } from '@/lib/captura/secuencia'
-import type { ResultadoRevision } from '@/lib/captura/bpmn/validar'
+import { alertaDiagrama, type EstadoRevision } from '@/lib/captura/bpmn/revision'
 import {
   AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, ERROR_PREFIJO,
   esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, normalizarPrefijo, propsIndicador,
@@ -65,8 +65,8 @@ export interface ComunPestana {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; bloq: boolean
   cambiar: Cambiar; seleccion: string | null; setSeleccion: (clave: string | null) => void; ir: Ir
   extRev: number; sub: Subvista | null; focoFase: string | null; avisar: (texto: string) => void
-  /** La revisión del diagrama; null mientras el cliente la calcula (no se calcula en el servidor). */
-  revision: ResultadoRevision | null; deshacer: () => void; rehacer: () => void
+  /** La revisión del diagrama: calculándose (también en el servidor, que no la calcula), lista o fallida. */
+  revision: EstadoRevision; deshacer: () => void; rehacer: () => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
   /** Columnas del proceso, no del documento: no pasan por `cambiar` ni por el deshacer. */
@@ -456,7 +456,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Spec §5.3: solo en el cliente, y fuera del hilo principal (un Web Worker, Task 4.7b): en un proceso de
   // 200 pasos el cálculo es un bloque de ~0,5 s, y `useDeferredValue` difería el render pero no lo partía.
   // En el servidor y en la hidratación es null; mientras se recalcula, se ve la anterior.
-  const revision: ResultadoRevision | null = useRevisionDiagrama(local, version)
+  const revision = useRevisionDiagrama(local, version)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
@@ -484,7 +484,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           onCrearTobe={local.versiones.tobe ? undefined : () => setConfTobe(true)}
           tab={vista.tab} onCambiarTab={t => ir(t)}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
-          alertaActividades={nRev > 0} alertaDiagrama={!!revision && revision.errores.length > 0} />
+          alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)} />
         <DocumentoAjeno.Provider value={ajeno}>
         <BorradoresSinGuardar.Provider value={registrarBorrador}>
         <div className="contenido" inert={conciliando || undefined} aria-busy={conciliando || undefined}>
