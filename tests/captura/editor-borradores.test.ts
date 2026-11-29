@@ -73,3 +73,28 @@ describe('borradorCambiado (Entrada: ¿hay algo que guardar?)', () => {
     expect(leerEntrada('numero', '2,5')).toBe(2.5)
   })
 })
+
+describe('Entrada en modo número: lo que se muestra se vuelve a leer igual', () => {
+  // Hallazgo 2 de la revisión de la 4.7b (y bug del prototipo, ui.jsx:12): `mostrarTexto(1234)` es «1.234» en
+  // es-CO y `leerNumero('1.234')` es 1,234; pasar por el campo (o escribir al final) reescribía el número.
+  const numeros = [0, 7, 1234, 1234567.5, 2.5, -3.75, 0.001, 1e21]
+  it('ida y vuelta sin escribir', () => {
+    for (const n of numeros) {
+      expect(leerEntrada('numero', textoDeEntrada('numero', n)), String(n)).toBe(n)
+      expect(borradorCambiado('numero', textoDeEntrada('numero', n), n), String(n)).toBe(false)
+    }
+  })
+  it('se muestra con coma decimal y sin separador de miles', () => {
+    expect(textoDeEntrada('numero', 1234)).toBe('1234')
+    expect(textoDeEntrada('numero', 1234.5)).toBe('1234,5')
+  })
+  it('escribir al final de lo mostrado es el número que se ve', () => {
+    expect(leerEntrada('numero', textoDeEntrada('numero', 1234) + '5')).toBe(12345)
+  })
+  it('lo demás, como en los otros modos', () => {
+    expect(textoDeEntrada('numero', null)).toBe('')
+    expect(textoDeEntrada('numero', DESCONOCIDO)).toBe('?')
+    expect(textoDeEntrada('numero', NA)).toBe('N/A')
+    expect(textoDeEntrada('numero', 'texto')).toBe('texto')
+  })
+})
