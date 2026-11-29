@@ -3,6 +3,8 @@
 /* Piezas de interfaz del prototipo que no están en el sistema de diseño.
    Port de reference/captura/prototipo/src/ui.jsx. */
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -14,8 +16,19 @@ import {
 import { cx } from '@/components/kaze/cx'
 import { mostrarTexto, leerTexto, leerNumero, DESCONOCIDO, NA } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
+import { borradorSigueAlValor, type VistoEntrada } from '@/lib/captura/editor'
 
 export { cx }
+
+/** Sube cada vez que el editor reemplaza el documento por el del servidor (conflicto, bloqueo, conciliación).
+ *  Con él, el borrador de un campo con el foco pasa al valor nuevo (spec §5.2, Task 4.7b). Fuera del editor
+ *  vale 0 y no cambia nunca. */
+export const DocumentoAjeno = createContext(0)
+
+/** Dónde anota cada `Entrada` si tiene texto sin guardar (escrito, aún sin commit), para que `beforeunload`
+ *  avise (ESCENARIOS N5). `marca` identifica al campo. Fuera del editor, null: nadie escucha. */
+export type RegistrarBorrador = (marca: object, sucio: boolean) => void
+export const BorradoresSinGuardar = createContext<RegistrarBorrador | null>(null)
 
 type ModoEntrada = 'texto' | 'especial' | 'numero'
 type ComoEntrada = 'input' | 'textarea'
@@ -67,21 +80,35 @@ export function Entrada({
   const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
   const [draft, setDraft] = useState(texto)
   const [foco, setFoco] = useState(false)
+  const ajeno = useContext(DocumentoAjeno)
+  const registrar = useContext(BorradoresSinGuardar)
+  const marca = useRef<object>({})
   /* Esc en curso: el blur que provoca no guarda (ver onKeyDown). */
   const descartando = useRef(false)
-  /* Sin foco, el borrador sigue al valor guardado. Se ajusta durante el render (patrón de React
-     para derivar estado de props) en vez de en un efecto: mismo resultado, sin render de más. */
-  const [visto, setVisto] = useState({ texto, foco })
-  if (visto.texto !== texto || visto.foco !== foco) {
-    setVisto({ texto, foco })
-    if (!foco) setDraft(texto)
+  /* Sin foco, el borrador sigue al valor guardado; con el foco, solo si llegó un documento ajeno que cambió
+     este campo (`borradorSigueAlValor`, Task 4.7b): si no, al salir haría commit de lo viejo y pisaría sin
+     aviso el cambio de la otra persona. Se ajusta durante el render (patrón de React para derivar estado de
+     props) en vez de en un efecto: mismo resultado, sin render de más. */
+  const [visto, setVisto] = useState<VistoEntrada>({ texto, foco, ajeno })
+  if (visto.texto !== texto || visto.foco !== foco || visto.ajeno !== ajeno) {
+    const ahora: VistoEntrada = { texto, foco, ajeno }
+    if (borradorSigueAlValor(visto, ahora)) setDraft(texto)
+    setVisto(ahora)
   }
   const leer = (t: string): unknown =>
     modo === 'numero' ? leerNumero(t) : modo === 'especial' ? leerTexto(t) : String(t).trim() === '' ? null : String(t)
+  const cambiado = (t: string): boolean => JSON.stringify(leer(t)) !== JSON.stringify(valor == null ? null : valor)
   const commit = () => {
-    const v = leer(draft)
-    if (JSON.stringify(v) !== JSON.stringify(valor == null ? null : valor)) onCommit(v)
+    if (cambiado(draft)) onCommit(leer(draft))
   }
+  /* Texto sin guardar: con el foco y distinto de lo guardado (sin foco, el borrador es el valor). */
+  const sucio = foco && cambiado(draft)
+  useEffect(() => {
+    if (!registrar) return undefined
+    const m = marca.current
+    registrar(m, sucio)
+    return () => registrar(m, false)
+  }, [registrar, sucio])
   const props = {
     ...rest,
     id,
