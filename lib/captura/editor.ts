@@ -3,7 +3,7 @@
 import type { EstadoCola, MotivoError, ResultadoExclusivo } from '@/lib/captura/guardado'
 import type { EntradaMapa } from '@/lib/captura/bpmn/generar'
 import type { EstadoVersion, ProcesoDoc, ProcesoVista, Version, VersionId } from '@/lib/captura/tipos'
-import { bloqueada, conInfoDeVersiones, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
+import { bloqueada, conInfoDeVersiones, leerNumero, leerTexto, mostrarTexto, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { leerDocumento, TOPES } from '@/lib/captura/documento'
 
@@ -72,6 +72,28 @@ export interface VistoEntrada { texto: string; foco: boolean; ajeno: number }
 export function borradorSigueAlValor(antes: VistoEntrada, ahora: VistoEntrada): boolean {
   if (!ahora.foco) return antes.texto !== ahora.texto || antes.foco !== ahora.foco
   return antes.ajeno !== ahora.ajeno && antes.texto !== ahora.texto
+}
+
+/** Cómo lee `Entrada` lo escrito (ui.tsx): 'texto' (vacío = null), 'especial' («?» y «n/a» se entienden,
+ *  sin espacios alrededor), 'numero'. */
+export type ModoEntrada = 'texto' | 'especial' | 'numero'
+
+/** Lo que `Entrada` muestra de un valor guardado. */
+export function textoDeEntrada(modo: ModoEntrada, valor: unknown): string {
+  return modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
+}
+
+/** Lo que `Entrada` guarda de lo escrito. */
+export function leerEntrada(modo: ModoEntrada, t: string): unknown {
+  return modo === 'numero' ? leerNumero(t) : modo === 'especial' ? leerTexto(t) : String(t).trim() === '' ? null : String(t)
+}
+
+/** ¿El borrador dice algo distinto de lo guardado? Las DOS partes pasan por la misma lectura: comparar lo
+ *  leído con el valor crudo daba «cambiado» con solo pasar por un campo vaciado (guardado como '', leído null)
+ *  o por un «especial» guardado con espacios alrededor; cada salida del campo guardaba un cambio vacío (con su
+ *  «Editó…» en la historia) y `beforeunload` avisaba sin que se hubiera escrito nada (revisión de la 4.7b). */
+export function borradorCambiado(modo: ModoEntrada, draft: string, valor: unknown): boolean {
+  return !mismoJson(leerEntrada(modo, draft), leerEntrada(modo, textoDeEntrada(modo, valor)))
 }
 
 /** La cola emite el mismo estado varias veces: el editor recarga solo al ENTRAR en el bloqueo. */

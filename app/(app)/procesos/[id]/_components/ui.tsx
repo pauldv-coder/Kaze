@@ -14,9 +14,9 @@ import {
   type ReactNode,
 } from 'react'
 import { cx } from '@/components/kaze/cx'
-import { mostrarTexto, leerTexto, leerNumero, DESCONOCIDO, NA } from '@/lib/captura/modelo'
+import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
-import { borradorSigueAlValor, type VistoEntrada } from '@/lib/captura/editor'
+import { borradorCambiado, borradorSigueAlValor, leerEntrada, textoDeEntrada, type ModoEntrada, type VistoEntrada } from '@/lib/captura/editor'
 
 export { cx }
 
@@ -30,7 +30,6 @@ export const DocumentoAjeno = createContext(0)
 export type RegistrarBorrador = (marca: object, sucio: boolean) => void
 export const BorradoresSinGuardar = createContext<RegistrarBorrador | null>(null)
 
-type ModoEntrada = 'texto' | 'especial' | 'numero'
 type ComoEntrada = 'input' | 'textarea'
 type ElementoEntrada = HTMLInputElement | HTMLTextAreaElement
 
@@ -77,7 +76,7 @@ export function Entrada({
   maxLength = TOPES.texto,
   ...rest
 }: EntradaProps) {
-  const texto = modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
+  const texto = textoDeEntrada(modo, valor)
   const [draft, setDraft] = useState(texto)
   const [foco, setFoco] = useState(false)
   const ajeno = useContext(DocumentoAjeno)
@@ -95,14 +94,13 @@ export function Entrada({
     if (borradorSigueAlValor(visto, ahora)) setDraft(texto)
     setVisto(ahora)
   }
-  const leer = (t: string): unknown =>
-    modo === 'numero' ? leerNumero(t) : modo === 'especial' ? leerTexto(t) : String(t).trim() === '' ? null : String(t)
-  const cambiado = (t: string): boolean => JSON.stringify(leer(t)) !== JSON.stringify(valor == null ? null : valor)
+  // Lo escrito y lo guardado pasan por la misma lectura (`borradorCambiado`): pasar por un campo sin escribir
+  // no guarda nada ni deja «Editó…» en la historia.
   const commit = () => {
-    if (cambiado(draft)) onCommit(leer(draft))
+    if (borradorCambiado(modo, draft, valor)) onCommit(leerEntrada(modo, draft))
   }
   /* Texto sin guardar: con el foco y distinto de lo guardado (sin foco, el borrador es el valor). */
-  const sucio = foco && cambiado(draft)
+  const sucio = foco && borradorCambiado(modo, draft, valor)
   useEffect(() => {
     if (!registrar) return undefined
     const m = marca.current
