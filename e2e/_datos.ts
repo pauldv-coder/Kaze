@@ -45,6 +45,14 @@ export async function borrarProcesoE2E(id: string): Promise<void> {
   if (error) throw error
 }
 
+/** Borra los procesos con ese nombre (columna generada `nombre`): la red de una prueba que crea el proceso
+ *  desde la interfaz y puede fallar antes de saber su id. */
+export async function borrarProcesosPorNombreE2E(nombre: string): Promise<void> {
+  const { data, error } = await adminDb().from('procesos').select('id').eq('nombre', nombre)
+  if (error) throw error
+  for (const p of data) await borrarProcesoE2E(p.id)
+}
+
 /** Cuántos procesos hay con ese nombre (columna generada `nombre`). Para comprobar que una acción que
  *  acabó en /login no llegó a escribir. */
 export async function contarProcesosE2E(nombre: string): Promise<number> {

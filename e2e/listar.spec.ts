@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E } from './_datos'
+import { crearProcesoE2E, borrarProcesoE2E, borrarProcesosPorNombreE2E, escribirDocumentoE2E, leerProcesoE2E } from './_datos'
 import { secuencia } from '@/lib/captura/modelo'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import type { Version } from '@/lib/captura/tipos'
@@ -10,7 +10,13 @@ import type { Version } from '@/lib/captura/tipos'
    marcada. Corre en los dos proyectos. Cada prueba crea su propio proceso. */
 
 let id: string | null = null
-test.afterEach(async () => { if (id) await borrarProcesoE2E(id); id = null })
+/** El del proceso que A3 crea desde la lista: si falla antes de leer el id de la URL, se borra por nombre. */
+let nombreNuevo: string | null = null
+test.afterEach(async () => {
+  if (id) await borrarProcesoE2E(id)
+  else if (nombreNuevo) await borrarProcesosPorNombreE2E(nombreNuevo)
+  id = null; nombreNuevo = null
+})
 
 type Doc = { versiones: { asis: Version } }
 const asis = async (): Promise<Version> => ((await leerProcesoE2E(id!)).documento as unknown as Doc).versiones.asis
@@ -45,7 +51,8 @@ test('A3 · un proceso vacío explica cómo empezar; tres fases con Enter y seis
   await page.goto('/procesos')
   await page.getByRole('button', { name: 'Nuevo proceso' }).click()
   const nuevo = page.getByRole('dialog')
-  await nuevo.getByLabel('Nombre del proceso').fill(`E2E · Listar vacío ${Date.now()}`)
+  nombreNuevo = `E2E · Listar vacío ${Date.now()}`
+  await nuevo.getByLabel('Nombre del proceso').fill(nombreNuevo)
   await nuevo.getByLabel('Cliente').selectOption({ label: 'Despacho Andrade & Vega' })
   await nuevo.getByRole('button', { name: 'Crear proceso' }).click()
   await expect(page).toHaveURL(/\/procesos\/[0-9a-f-]{36}/)
@@ -175,6 +182,7 @@ test.describe('en la semilla', () => {
 
   test('E7 · Suprimir elimina la tarjeta con foco, lo dice, y Ctrl+Z la recupera', async ({ page }) => {
     await abrirListar(page)
+    const antes = await asis()
     await tarjeta(page, 'a_investigar').focus()
     await page.keyboard.press('Delete')
     await expect(tarjeta(page, 'a_investigar')).toHaveCount(0)
@@ -186,7 +194,8 @@ test.describe('en la semilla', () => {
     await expect(tarjeta(page, 'a_investigar')).toHaveCount(1)
     expect(await rotulos(page, 'f_cuadre')).toEqual([
       'ACT-03: Ejecutar cuadre automático, fase Cuadre', 'ACT-04: Investigar diferencias, fase Cuadre', 'ACT-05: Registrar partidas conciliatorias, fase Cuadre'])
-    await expect.poll(async () => 'a_investigar' in (await asis()).actividades).toBe(true)
+    // Lo guardado tras deshacer es exactamente lo de antes: la actividad, su sitio y las decisiones.
+    await expect.poll(asis).toEqual(antes)
   })
 
   test('E8 · Alt+← pasa «Revisar y aprobar» a Cuadre; su decisión queda por revisar y la pestaña avisa con «!»', async ({ page }) => {
@@ -208,8 +217,8 @@ test.describe('en la semilla', () => {
 
   test('E9 · un clic en el resto de la tarjeta abre «2 · Caracterizar» con esa actividad marcada', async ({ page }) => {
     await abrirListar(page)
-    const caja = (await tarjeta(page, 'a_registrar').locator('.kz-card__top').boundingBox())!
-    await page.mouse.click(caja.x + 70, caja.y + caja.height / 2)
+    // El número de la tarjeta: es «el resto de la tarjeta» (ni el nombre, que lo corrige, ni un botón).
+    await tarjeta(page, 'a_registrar').locator('.kz-card__id').click()
     await expect(paso(page, 'Caracterizar')).toHaveAttribute('aria-pressed', 'true')
     await expect(page).toHaveURL(/[?&]sub=caracterizar/)
     await expect(page.getByRole('region', { name: 'Caracterizar' })).toContainText('ACT-05 · Registrar partidas conciliatorias')
@@ -294,6 +303,12 @@ test.describe('en la semilla', () => {
 
 /* Topes del documento (spec §5.3), en el tablero y en «Pegar lista». */
 test.describe('topes', () => {
+  /** Un campo en el tope: se puede enfocar (no pierde el foco al llenarse) pero no escribir, y dice por qué. */
+  async function apagado(campo: Locator, porque: string) {
+    await expect(campo).toHaveAttribute('aria-disabled', 'true')
+    await expect(campo).toHaveAttribute('readonly', '')
+    await expect(campo).toHaveAttribute('title', porque)
+  }
   /** La semilla con `n` actividades en total (las de más, en «Sin fase») o `fases` fases. */
   async function semillaCon({ actividades, fases }: { actividades?: number; fases?: number }) {
     const d = (await leerProcesoE2E(id!)).documento as unknown as Doc
@@ -328,13 +343,10 @@ test.describe('topes', () => {
     await expect(page.locator('#pegar-lista')).toHaveAttribute('maxlength', '50000')
   })
 
-  test('con 500 actividades, «+ Agregar actividad» y «Pegar lista» se apagan y dicen por qué', async ({ page }) => {
+  test('con 500 actividades, «+ Agregar actividad» y el «Agregar» de «Pegar lista» se apagan y dicen por qué', async ({ page }) => {
     await semillaCon({ actividades: 500 })
     await abrirListar(page)
-    for (const f of ['Preparación', 'Cuadre', 'Cierre', 'Sin fase']) {
-      await expect(alta(page, f)).toBeDisabled()
-      await expect(alta(page, f)).toHaveAttribute('title', 'Hasta 500 actividades')
-    }
+    for (const f of ['Preparación', 'Cuadre', 'Cierre', 'Sin fase']) await apagado(alta(page, f), 'Hasta 500 actividades')
     await page.getByRole('button', { name: 'Pegar lista' }).click()
     await page.locator('#pegar-lista').fill('Una más')
     const agregar = page.getByRole('dialog').getByRole('button', { name: 'Agregar 1 actividades' })
@@ -349,7 +361,24 @@ test.describe('topes', () => {
     await expect(brindis(page)).toHaveText('«Actividades» admite hasta 500: se agregaron las primeras.')
     await expect.poll(async () => { const m = await asis(); return m.fases[1].actividades.slice(3).map(k => m.actividades[k].nombre) }).toEqual(['Uno', 'Dos'])
     await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(500)
-    await expect(alta(page, 'Cuadre')).toBeDisabled()
+    await apagado(alta(page, 'Cuadre'), 'Hasta 500 actividades')
+  })
+
+  test('con 499 actividades, el alta que llena el tope deja el foco en el campo, que no agrega más y dice por qué', async ({ page }) => {
+    await semillaCon({ actividades: 499 })
+    await abrirListar(page)
+    await alta(page, 'Cuadre').fill('La última')
+    await alta(page, 'Cuadre').press('Enter')
+    await expect.poll(() => rotulos(page, 'f_cuadre')).toContain('ACT-06: La última, fase Cuadre')
+    await expect(alta(page, 'Cuadre')).toBeFocused()
+    await apagado(alta(page, 'Cuadre'), 'Hasta 500 actividades')
+    // Ni escribir ni pegar agregan nada.
+    await page.keyboard.type('Otra')
+    await expect(alta(page, 'Cuadre')).toHaveValue('')
+    await pegar(alta(page, 'Cuadre'), 'Una\nDos')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(500)
+    expect(await tarjetas(page, 'f_cuadre').count()).toBe(4)
   })
 
   test('con 499 actividades, «Pegar lista» agrega la que cabe y lo dice', async ({ page }) => {
@@ -369,5 +398,28 @@ test.describe('topes', () => {
     const nueva = page.getByRole('button', { name: '+ Nueva fase' })
     await expect(nueva).toBeDisabled()
     await expect(nueva).toHaveAttribute('title', 'Hasta 1000 fases')
+  })
+
+  test('con 999 fases, la que llena el tope deja el foco en su campo, y tras deshacer el campo no vuelve a robarlo', async ({ page }) => {
+    await semillaCon({ fases: 999 })
+    await abrirListar(page)
+    await page.getByRole('button', { name: '+ Nueva fase' }).click()
+    const nombre = page.getByRole('textbox', { name: 'Nombre de la nueva fase' })
+    await nombre.fill('La última')
+    await nombre.press('Enter')
+    await expect(page.getByRole('region', { name: 'Fase 1000: La última' })).toHaveCount(1)
+    await expect(nombre).toBeFocused()
+    await apagado(nombre, 'Hasta 1000 fases')
+    await page.keyboard.type('Otra')
+    await page.keyboard.press('Enter')
+    await expect(nombre).toHaveValue('')
+    // Al salir del campo se cierra; deshacer (999 fases) vuelve a mostrar el botón y el foco no salta al campo.
+    await page.locator('.nota--barra').click()
+    await expect(nombre).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '+ Nueva fase' })).toBeDisabled()
+    await page.keyboard.press('Control+z')
+    await expect(page.getByRole('button', { name: '+ Nueva fase' })).toBeEnabled()
+    await expect(nombre).toHaveCount(0)
+    await expect.poll(async () => (await asis()).fases.length).toBe(999)
   })
 })
