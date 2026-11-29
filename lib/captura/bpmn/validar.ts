@@ -12,14 +12,14 @@
      literal, así que TypeScript no la estrecha con la comprobación directa).
    · `(m.actividades[k] || {}).nombre` → `m.actividades[k]?.nombre`; las invariantes que el
      original daba por hechas (una actividad de `enFase` siempre tiene `codigo`) se expresan
-     con `!`. */
-import { secuencia, tieneValor, TIPOS_EVENTO } from '../modelo'
+     con `!`.
+   · `plural` es el de `../modelo` (la misma función; antes había una copia aquí). */
+import { plural, secuencia, tieneValor, TIPOS_EVENTO } from '../modelo'
 import { indiceCruces } from './rutas'
 import type { ConectorGeo, EntradaMapa, ResultadoBPMN, ResultadoBPMNCompleto } from './generar'
 import type { ProcesoDoc, Version } from '../tipos'
 
 const limpio = (s: unknown): string => String(s).replace(/[^A-Za-z0-9_]/g, '_')
-const plural = (n: number, uno: string, varios: string): string => n + ' ' + (n === 1 ? uno : varios)
 
 /** Lo que la revisión lee del proceso (sirve igual un `ProcesoDoc` que un `ProcesoVista`). */
 export type ProcesoValidar = Pick<ProcesoDoc, 'disparador'>

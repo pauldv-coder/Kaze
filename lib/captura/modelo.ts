@@ -35,6 +35,10 @@ export const uid = (p = 'k'): string => {
 
 export const ahora = (): string => new Date().toISOString()
 
+/** «2 actividades pasarán», «1 actividad pasará». La de actividades.jsx:77 y validar.js; una sola para la
+ *  pestaña Fases, el tablero y la revisión del diagrama. */
+export const plural = (n: number, uno: string, varios: string): string => n + ' ' + (n === 1 ? uno : varios)
+
 export const DESCONOCIDO = 'desconocido'
 export const NA = 'na'
 export const esEspecial = (v: unknown): v is typeof DESCONOCIDO | typeof NA => v === DESCONOCIDO || v === NA

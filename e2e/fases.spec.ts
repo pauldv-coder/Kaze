@@ -153,7 +153,11 @@ test('topes (spec §5.3): con 100 entregables, «Agregar» se apaga y dice por q
   await expect(agregar).toHaveAttribute('title', 'Hasta 100 entregables por fase')
 })
 
-test('topes (spec §5.3): con 1000 fases, «+ Nueva fase» se apaga y dice por qué', async ({ page }) => {
+test('topes (spec §5.3): con 1000 fases, «+ Nueva fase» se apaga y dice por qué', async ({ page }, info) => {
+  // Pintar 1000 fases con sus campos tarda ~21 s por proyecto (medido, 2026-11-29): con margen, y solo en escritorio,
+  // porque el tope no depende del ancho (lo cubre tests/captura/fases.test.ts).
+  test.skip(info.project.name !== 'escritorio', 'el tope no depende del ancho')
+  test.slow()
   await reescribir(fases => {
     fases.push(...Array.from({ length: 997 }, (_, i): FaseDoc => ({ id: 'x' + i, nombre: 'F' + i, objetivo: null, entrada: null, entregables: [], salida: null, actividades: [] })))
   })

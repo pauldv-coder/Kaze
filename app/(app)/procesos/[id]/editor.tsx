@@ -132,6 +132,7 @@ const conInfo = (h: Historia<ProcesoVista>, info: InfoVersiones): Historia<Proce
 const TITULO_PESTANA: Record<Pestana, string> = {
   resumen: 'el resumen', fases: 'las fases', actividades: 'las actividades', diagrama: 'el diagrama', aprobacion: 'la aprobación',
 }
+const TITULO_MODAL: Record<ModalPestana['tipo'], string> = { pegar: 'la lista para pegar' }
 
 function Marcador({ titulo }: { titulo: string } & Partial<ComunPestana>) {
   return <div className="tarjeta"><h2 className="tarjeta__t">{titulo}</h2></div>
@@ -498,7 +499,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           versiones={versiones} version={version}
           onCambiarVersion={v => { setSeleccion(null); setVista(x => ({ ...x, version: v })) }}
           onCrearTobe={local.versiones.tobe ? undefined : () => setConfTobe(true)}
-          tab={vista.tab} onCambiarTab={t => ir(t)}
+          tab={vista.tab} onCambiarTab={t => { setModal(null); ir(t) }}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
           alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)} />
         <DocumentoAjeno.Provider value={ajeno}>
@@ -523,11 +524,18 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
             {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
           </LimitePestana>
+          {/* El modal, con su propio límite: si revienta, el aviso sale aquí, bajo la pestaña, y el editor sigue en
+              pie. Cambiar de pestaña lo cierra (con el modal abierto no se llega a las pestañas), así que el «prueba
+              otra pestaña» del aviso también vale para él. */}
+          {modal && modal.tipo === 'pegar' && (
+            <LimitePestana key={'modal:' + vista.tab + ':' + version} titulo={TITULO_MODAL[modal.tipo]}>
+              <ModalPegar modelo={modelo} destinoInicial={modal.destino} cambiar={cambiar} avisar={setAviso} onCerrar={() => setModal(null)} />
+            </LimitePestana>
+          )}
         </div>
         </BorradoresSinGuardar.Provider>
         </DocumentoAjeno.Provider>
       </div>
-      {modal && modal.tipo === 'pegar' && <ModalPegar modelo={modelo} destinoInicial={modal.destino} cambiar={cambiar} avisar={setAviso} onCerrar={() => setModal(null)} />}
       <div className="brindis" role="status" aria-live="polite">{aviso && <span>{aviso}</span>}</div>
     </div>
   )

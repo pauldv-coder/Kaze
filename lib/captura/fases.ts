@@ -2,7 +2,7 @@
    y su entorno (`normal`, línea 797; `vacioOPregunta`, línea 300) hacen sin tocar la interfaz.
    Los topes (spec §5.3): las fases son una lista de hasta `TOPES.lista`, y los entregables de una fase,
    una lista interna de hasta `TOPES.listaInterna`. */
-import { DESCONOCIDO, tieneValor } from './modelo'
+import { DESCONOCIDO, plural, tieneValor } from './modelo'
 import { TOPES } from './documento'
 import type { Actividad, Fase } from './tipos'
 
@@ -12,8 +12,8 @@ export const normal = (t: unknown): string => String(t || '').toLowerCase().norm
 /** `vacioOPregunta` de actividades.jsx:300: vacío o «?» (desconocido). N/A cuenta como respuesta. */
 export const vacioOPregunta = (v: unknown): boolean => v == null || v === '' || v === DESCONOCIDO
 
-/** «2 actividades pasarán», «1 actividad pasará». */
-export const plural = (n: number, uno: string, varios: string): string => n + ' ' + (n === 1 ? uno : varios)
+/** «2 actividades pasarán», «1 actividad pasará» (vive en modelo.ts; se reexporta para la pestaña Fases). */
+export { plural }
 
 /** Los entregables de las actividades de la fase que la fase aún no tiene (sin repetirse, sin tildes ni
  *  mayúsculas de por medio), en el orden de las actividades (actividades.jsx:832-833). */

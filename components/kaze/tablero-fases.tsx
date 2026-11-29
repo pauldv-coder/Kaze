@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { codigoActividad, numerarActividades, secuenciaActividades, type ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { ActividadTablero, FaseTablero } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
+import { limpiarLinea } from '@/lib/captura/listar'
 import { ColumnaFase } from './columna-fase'
 import { cx } from './cx'
 import { TarjetaActividad } from './tarjeta-actividad'
@@ -43,12 +44,11 @@ export interface TableroFasesProps {
   /** Enlace «Objetivo y criterios» de cada fase. */
   onEditarFase?: (id: string) => void
   /** Topes del documento (spec §5.3, Task 4.9): con texto, «+ Agregar actividad» (`llenoActividades`) o
-   *  «+ Nueva fase» (`llenoFases`) se apagan y lo dicen en su `title`. */
+   *  «+ Nueva fase» (`llenoFases`) dejan de agregar y lo dicen en su `title`. Un campo que puede tener el foco no
+   *  se apaga con `disabled` (al llenar el tope el foco caería al body): queda `readOnly` y `aria-disabled`. */
   llenoActividades?: string | null
   llenoFases?: string | null
 }
-
-const limpiarLinea = (s: string) => String(s).replace(/^\s*(?:[-*•·]|\d+[.)-])\s*/, '').trim()
 
 /* Alta rápida al pie de una columna: Enter agrega y deja el cursor listo para la
    siguiente; pegar varias líneas crea una actividad por línea. */
@@ -63,29 +63,34 @@ function AltaEnColumna({ fase, onAgregar, lleno }: { fase: FaseTablero; onAgrega
   }
   return (
     <input ref={ref} className="kz-alta" value={t} placeholder="+ Agregar actividad" maxLength={TOPES.texto}
-      disabled={!!lleno} title={lleno || undefined}
+      readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined}
       aria-label={'Agregar actividad en ' + fase.nombre} onChange={e => setT(e.target.value)}
       onKeyDown={e => {
-        if (e.key === 'Enter') { e.preventDefault(); const v = limpiarLinea(t); if (v) agregar([v]) }
+        if (e.key === 'Enter') { e.preventDefault(); const v = limpiarLinea(t); if (v && !lleno) agregar([v]) }
         else if (e.key === 'Escape') { setT(''); e.currentTarget.blur() }
       }}
       onPaste={e => {
         const x = e.clipboardData.getData('text')
+        if (lleno) { e.preventDefault(); return }
         if (/\r?\n/.test(x.trim())) { e.preventDefault(); agregar(x.split(/\r?\n/).map(limpiarLinea).filter(Boolean)) }
       }} />
   )
 }
 
+/* En el tope (`lleno`) el botón se apaga. Si el campo estaba abierto (la fase que llenó el tope), sigue montado,
+   con el foco y `readOnly`, y se cierra al salir como siempre. Desmontarlo dejaba el foco en el body y `abierta`
+   en true: tras deshacer, el campo volvía a montarse con autoFocus y robaba el foco. */
 function NuevaFase({ onCrear, lleno }: { onCrear: (nombre: string) => void; lleno?: string | null }): React.ReactElement {
   const [abierta, setAbierta] = useState(false)
   const [t, setT] = useState('')
-  if (!abierta || lleno) return <button type="button" className="kz-phase-nueva" disabled={!!lleno} title={lleno || undefined} onClick={() => setAbierta(true)}>+ Nueva fase</button>
+  if (!abierta) return <button type="button" className="kz-phase-nueva" disabled={!!lleno} title={lleno || undefined} onClick={() => setAbierta(true)}>+ Nueva fase</button>
   return (
     <div className="kz-phase-nueva kz-phase-nueva--abierta">
       <input className="kz-input" autoFocus value={t} placeholder="Nombre de la fase" aria-label="Nombre de la nueva fase" maxLength={TOPES.texto}
+        readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined}
         onChange={e => setT(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter') { e.preventDefault(); const v = t.trim(); if (v) { onCrear(v); setT('') } }
+          if (e.key === 'Enter') { e.preventDefault(); const v = t.trim(); if (v && !lleno) { onCrear(v); setT('') } }
           else if (e.key === 'Escape') { setT(''); setAbierta(false) }
         }}
         onBlur={() => { if (!t.trim()) setAbierta(false) }} />
