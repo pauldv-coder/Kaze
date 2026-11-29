@@ -2982,6 +2982,10 @@ export default async function ProcesoPage({ params, searchParams }: {
 
 ### Task 4.8: Fases
 
+> **Antes de empezar (2026-11-29):** la pestaña Actividades todavía es un marcador (llega en la 4.9), así que D1 (el botón
+> «Criterios» del tablero) y D3 (volver a Actividades conserva la subvista) se prueban en el e2e de la **4.9**. Aquí: D2 y
+> que `ir('fases', null, { fase })` abre Fases con el foco en el objetivo de esa fase (el camino que usará «Criterios»).
+
 **Files:** Create `.../_components/tab-fases.tsx` · Test `e2e/fases.spec.ts`
 - [ ] **Step 1: Test (D1–D3):** «Criterios» en el tablero abre Fases con el foco en el objetivo de esa
   fase; «Agregar entregables de sus actividades» completa los entregables; volver a Actividades conserva
