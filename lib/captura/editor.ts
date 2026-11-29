@@ -78,9 +78,14 @@ export function borradorSigueAlValor(antes: VistoEntrada, ahora: VistoEntrada): 
  *  sin espacios alrededor), 'numero'. */
 export type ModoEntrada = 'texto' | 'especial' | 'numero'
 
-/** Lo que `Entrada` muestra de un valor guardado. */
+/** Lo que `Entrada` muestra de un valor guardado. Un número en modo 'numero' va con coma decimal y SIN
+ *  separador de miles: `mostrarTexto` (el del documento y el diagrama, para leer) da «1.234» en es-CO, y
+ *  `leerNumero('1.234')` es 1,234: pasar por el campo reescribía 1234 como 1,234 sin escribir nada. Bug del
+ *  prototipo (ui.jsx:12, mismo `mostrarTexto`); se corrige porque corrompe datos, no es un requisito del port. */
 export function textoDeEntrada(modo: ModoEntrada, valor: unknown): string {
-  return modo === 'texto' ? (valor == null ? '' : String(valor)) : mostrarTexto(valor)
+  if (modo === 'texto') return valor == null ? '' : String(valor)
+  if (modo === 'numero' && typeof valor === 'number') return String(valor).replace('.', ',')
+  return mostrarTexto(valor)
 }
 
 /** Lo que `Entrada` guarda de lo escrito. */
