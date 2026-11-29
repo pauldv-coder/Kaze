@@ -204,7 +204,13 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     const sinNadaPropio = () => debeConciliar({ revServidor: p.rev, revCola: cola.rev,
       hayHistoria: histRef.current.pila.length > 0 || histRef.current.rehacer.length > 0, hayPendientes: cola.hayPendientes() })
     if (motivo.tipo === 'conciliar') {
-      if (sinNadaPropio()) adoptar()
+      // Nada propio en juego salvo, quizá, un campo a medio escribir: si la copia que llega cambió ese campo,
+      // su borrador pasa a lo nuevo (`DocumentoAjeno`); que no sea en silencio (revisión de la 4.7b).
+      if (sinNadaPropio()) {
+        const habiaBorrador = borradores.current.size > 0
+        adoptar()
+        if (habiaBorrador) setAviso(AVISO_CONFLICTO)
+      }
       return
     }
     if (motivo.tipo === 'ajeno') {
