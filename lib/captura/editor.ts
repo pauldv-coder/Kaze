@@ -51,8 +51,24 @@ export function propsIndicador(e: EstadoCola, ahora = new Date()): PropsIndicado
 /** `beforeunload`: avisar si queda algo que no se sabe guardado. Salvo la copia que rechazó un bloqueo:
  *  la cola la conserva (no tiene `descartar()`), pero el editor ya la reemplazó por la del servidor y el
  *  servidor no la va a aceptar nunca, así que avisar por ella sería avisar por algo que no está en pantalla. */
-export function avisarAlSalir(e: EstadoCola, hayPendientes: boolean): boolean {
-  return hayPendientes && !(e.estado === 'error' && e.motivo === 'bloqueada')
+export function avisarAlSalir(e: EstadoCola, hayPendientes: boolean, hayBorrador = false): boolean {
+  // `hayBorrador`: un campo con el foco tiene texto que aún no pasó por `cambiar` (Task 4.7b, ESCENARIOS N5).
+  // No está en ninguna copia, tampoco en la de un bloqueo: Ctrl+W lo perdía sin avisar.
+  return hayBorrador || (hayPendientes && !(e.estado === 'error' && e.motivo === 'bloqueada'))
+}
+
+/** Lo que mira `Entrada` en cada render para decidir si su borrador pasa al valor (spec §5.2). `ajeno` sube
+ *  cada vez que el editor reemplaza el documento por el del servidor (conflicto, bloqueo, conciliación). */
+export interface VistoEntrada { texto: string; foco: boolean; ajeno: number }
+
+/** Sin foco, el borrador sigue al valor guardado. Con el foco, el valor cambia por el propio commit (Enter) y
+ *  el borrador es del usuario; pero si cambió porque llegó un documento ajeno, el borrador pasa al valor
+ *  nuevo: si no, al salir del campo haría commit de lo viejo y pisaría sin aviso el cambio de la otra persona.
+ *  Si el documento ajeno no cambió ESTE campo, lo que se está escribiendo se conserva: su commit es un
+ *  cambio sobre la copia vigente, no pisa nada (Task 4.7b). */
+export function borradorSigueAlValor(antes: VistoEntrada, ahora: VistoEntrada): boolean {
+  if (!ahora.foco) return antes.texto !== ahora.texto || antes.foco !== ahora.foco
+  return antes.ajeno !== ahora.ajeno && antes.texto !== ahora.texto
 }
 
 /** La cola emite el mismo estado varias veces: el editor recarga solo al ENTRAR en el bloqueo. */
@@ -172,6 +188,16 @@ const de = <T extends string>(lista: readonly T[], x: string | undefined): T | n
 /** `searchParams` de la página → enlace válido. Sin To-Be, `v=tobe` abre el As-Is. */
 export function leerEnlace(sp: Record<string, string | string[] | undefined>, hayTobe: boolean): Enlace {
   return { v: hayTobe && uno(sp.v) === 'tobe' ? 'tobe' : 'asis', tab: de(PESTANAS, uno(sp.tab)) ?? 'resumen', sub: de(SUBVISTAS, uno(sp.sub)) }
+}
+
+/** El enlace leído en el cliente, de `useSearchParams` (Task 4.7b): al volver con Atrás, Next restaura la
+ *  página de su caché con el `searchParams` de la primera carga, pero la URL (y `useSearchParams`, que Next
+ *  sigue al día con el `replaceState` nativo) tiene la pestaña y la versión de cuando se salió. Un parámetro
+ *  repetido llega como lista, igual que al servidor, y no vale. */
+export function enlaceDeBusqueda(sp: Pick<URLSearchParams, 'getAll'>, hayTobe: boolean): Enlace {
+  // Solo las tres claves que importan: copiar todas a un objeto dejaría entrar `__proto__`.
+  const de = (k: string): string | string[] | undefined => { const t = sp.getAll(k); return t.length === 0 ? undefined : t.length === 1 ? t[0] : t }
+  return leerEnlace({ v: de('v'), tab: de('tab'), sub: de('sub') }, hayTobe)
 }
 
 /** El `?…` del enlace, sin lo que es por defecto: abrir el editor sin parámetros no reescribe la URL. */
