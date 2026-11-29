@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { avisarAlSalir, borradorSigueAlValor, enlaceDeBusqueda } from '@/lib/captura/editor'
+import { avisarAlSalir, borradorCambiado, borradorSigueAlValor, enlaceDeBusqueda, leerEntrada, textoDeEntrada } from '@/lib/captura/editor'
+import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 
 /* Task 4.7b · Lo que decide el borrador de un campo (spec §5.2) y el enlace leído en el cliente. */
 
@@ -44,5 +45,31 @@ describe('enlaceDeBusqueda (useSearchParams → enlace)', () => {
   it('un parámetro repetido no vale (en el servidor llega como lista)', () => {
     expect(enlaceDeBusqueda(new URLSearchParams('tab=fases&tab=diagrama'), true).tab).toBe('resumen')
     expect(enlaceDeBusqueda(new URLSearchParams('v=tobe&v=tobe'), true).v).toBe('asis')
+  })
+})
+
+describe('borradorCambiado (Entrada: ¿hay algo que guardar?)', () => {
+  // Hallazgo 1 de la revisión de la 4.7b: se comparaba lo leído del borrador con el valor guardado CRUDO.
+  it('un campo de texto vaciado (guardado como \'\') no tiene nada que guardar al volver a pasar por él', () => {
+    expect(borradorCambiado('texto', textoDeEntrada('texto', ''), '')).toBe(false)
+    expect(borradorCambiado('texto', '', '')).toBe(false)
+    expect(borradorCambiado('texto', '', null)).toBe(false)
+  })
+  it('un «especial» guardado con espacios alrededor no cambia con solo pasar por él', () => {
+    expect(borradorCambiado('especial', textoDeEntrada('especial', '  abc '), '  abc ')).toBe(false)
+    expect(borradorCambiado('especial', '?', DESCONOCIDO)).toBe(false)
+    expect(borradorCambiado('especial', 'n/a', NA)).toBe(false)
+  })
+  it('lo que sí se escribió es un cambio', () => {
+    expect(borradorCambiado('texto', 'abc', '')).toBe(true)
+    expect(borradorCambiado('texto', '', 'abc')).toBe(true)
+    expect(borradorCambiado('especial', 'abd', 'abc')).toBe(true)
+    expect(borradorCambiado('especial', '?', 'abc')).toBe(true)
+  })
+  it('leerEntrada es la lectura de cada modo', () => {
+    expect(leerEntrada('texto', '  ')).toBeNull()
+    expect(leerEntrada('texto', ' a ')).toBe(' a ')
+    expect(leerEntrada('especial', ' a ')).toBe('a')
+    expect(leerEntrada('numero', '2,5')).toBe(2.5)
   })
 })
