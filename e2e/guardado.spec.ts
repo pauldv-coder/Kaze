@@ -48,12 +48,15 @@ async function irALista(page: Page) {
 }
 
 /** Las peticiones de la página del editor (un GET o el RSC de una navegación): con Atrás no debe haber
- *  ninguna, porque Next restaura de su caché. Si las hubiera, estas pruebas no probarían la restauración. */
+ *  ninguna, porque Next restaura de su caché. Si las hubiera, estas pruebas no probarían la restauración. Los
+ *  prefetch del `<Link>` de la lista no cuentan: no son la restauración, y su momento depende del navegador. */
 function pedidosDeLaPagina(page: Page): string[] {
   const vistos: string[] = []
   page.on('request', r => {
     const u = new URL(r.url())
-    if (r.method() === 'GET' && u.pathname === `/procesos/${id}`) vistos.push(u.pathname + u.search)
+    const h = r.headers()
+    const prefetch = 'next-router-prefetch' in h || 'next-router-segment-prefetch' in h
+    if (r.method() === 'GET' && u.pathname === `/procesos/${id}` && !prefetch) vistos.push(u.pathname + u.search)
   })
   return vistos
 }
@@ -326,4 +329,80 @@ test('«· hace N» no entra en la región viva del indicador (aria-hidden)', as
   await expect(estado.locator('[aria-hidden="true"]')).toHaveText(' · ahora')
   // Lo que oye un lector de pantalla: el estado, sin el reloj.
   await expect(estado).toMatchAriaSnapshot('- status: Guardado')
+})
+
+test('pasar por un campo vaciado («Nombre») no guarda nada ni pide confirmación al cerrar', async ({ page }) => {
+  await abrir(page)
+  // «Nombre» (modo texto) se guarda como '' al vaciarlo: lo leído del borrador vacío es null.
+  const nombreF = page.locator('#f-nombre')
+  await nombreF.click()
+  await nombreF.fill('')
+  await nombreF.press('Tab')
+  await expect(indicador(page)).toHaveText('Guardado · ahora', { timeout: 10_000 })
+  const rev = (await leerProcesoE2E(id)).rev
+  // Otra vez por el campo, sin escribir: ni un guardado, ni un paso en la historia.
+  await nombreF.click()
+  await soltarFoco(page)
+  await nombreF.click()
+  await page.waitForTimeout(1500)
+  expect((await leerProcesoE2E(id)).rev).toBe(rev)
+  await expect(indicador(page)).toHaveText(/^Guardado/)
+  await page.getByRole('button', { name: 'Historial', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Historial de cambios' }).getByRole('listitem')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  // Con el foco en el campo vacío y nada escrito, cerrar no pregunta.
+  await nombreF.click()
+  const dialogos: string[] = []
+  page.on('dialog', d => { dialogos.push(d.type()); void d.dismiss() })
+  await page.close({ runBeforeUnload: true })
+  await expect.poll(() => page.isClosed()).toBe(true)
+  expect(dialogos).toEqual([])
+})
+
+test('si la conciliación tras Atrás no vuelve, a los 10 s se puede editar igual (tope)', async ({ page }) => {
+  test.setTimeout(90_000)
+  const revision = idDeAccion('revisionProcesoAction')
+  test.skip(!revision, 'sin manifiesto del build (correr contra `next start`)')
+  await abrirDesdeLista(page)
+  await irALista(page)
+  // La conciliación del editor restaurado no vuelve nunca.
+  let retenida = false
+  await page.route(`**/procesos/${id}**`, async route => {
+    if (esAccion(route.request(), revision)) { retenida = true; return }
+    await route.continue()
+  })
+  await page.goBack()
+  await expect.poll(() => retenida).toBe(true)
+  const desde = Date.now()
+  const contenido = page.locator('.captura .contenido')
+  await expect(contenido).toHaveAttribute('inert', '')
+  await expect(contenido).not.toHaveAttribute('inert', '', { timeout: 20_000 })
+  expect(Date.now() - desde).toBeGreaterThan(8000)
+  await expect(contenido).not.toHaveAttribute('aria-busy', 'true')
+  await objetivo(page).focus()
+  expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe('f-obj')
+})
+
+test('si la conciliación trae otra versión con un campo a medio escribir, el campo pasa a lo nuevo y se avisa', async ({ page }) => {
+  const revision = idDeAccion('revisionProcesoAction')
+  test.skip(!revision, 'sin manifiesto del build (correr contra `next start`)')
+  let soltar!: () => void
+  const suelto = new Promise<void>(r => { soltar = r })
+  let retenida = false
+  await page.route(`**/procesos/${id}**`, async route => {
+    if (esAccion(route.request(), revision)) { retenida = true; await suelto }
+    await route.continue()
+  })
+  // Carga nueva (no se bloquea): mientras la conciliación viaja, otra persona guarda y aquí se escribe en el
+  // mismo campo, sin salir de él.
+  await abrir(page)
+  await expect.poll(() => retenida).toBe(true)
+  await guardarComoOtroE2E(id, { objetivo: 'Lo cambió otra persona' })
+  await objetivo(page).click()
+  await objetivo(page).fill('A medio escribir')
+  soltar()
+  await expect(page.getByText(AVISO_CONFLICTO)).toBeVisible({ timeout: 10_000 })
+  await expect(objetivo(page)).toBeFocused()
+  await expect(objetivo(page)).toHaveValue('Lo cambió otra persona')
+  expect((await doc()).objetivo).toBe('Lo cambió otra persona')
 })
