@@ -248,13 +248,12 @@ function SeccionVinculos({ vinculos, clientes, proyectos, cambiarVinculos }: Pic
     if (conTeclado.current) setBorrador(nuevo)
     else confirmar(campo, nuevo)
   }
-  const teclado = (campo: CampoVinculo) => ({
-    onKeyDown: (e: KeyboardEvent<HTMLSelectElement>) => {
-      if (e.key === 'Enter') { e.preventDefault(); confirmar(campo, borrador) } else conTeclado.current = true
-    },
-    onPointerDown: () => { conTeclado.current = false },
-    onBlur: () => { conTeclado.current = false; confirmar(campo, borrador) },
-  })
+  // Manejadores de evento, no un objeto armado en el render: así nada lee las refs al pintar (react-hooks/refs).
+  const alTecla = (campo: CampoVinculo, e: KeyboardEvent<HTMLSelectElement>) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmar(campo, borrador) } else conTeclado.current = true
+  }
+  const alPuntero = () => { conTeclado.current = false }
+  const alSalir = (campo: CampoVinculo) => { conTeclado.current = false; confirmar(campo, borrador) }
   const ligado = (campo: CampoVinculo) => error?.campo === campo
   return (
     <section className="tarjeta" aria-labelledby="t-vinculos" aria-busy={enVuelo || undefined}>
@@ -265,13 +264,15 @@ function SeccionVinculos({ vinculos, clientes, proyectos, cambiarVinculos }: Pic
             aria-invalid={ligado('cliente') || undefined} aria-describedby={ligado('cliente') ? ID_ERROR_VINCULOS : undefined}
             onChange={e => { const clientId = e.target.value
               // Volver (con las flechas) al cliente guardado no es cambiarlo: conserva su A3.
-              elegir('cliente', { clientId, projectId: clientId === vinculos.clientId ? vinculos.projectId : null }) }} {...teclado('cliente')}>
+              elegir('cliente', { clientId, projectId: clientId === vinculos.clientId ? vinculos.projectId : null }) }}
+            onKeyDown={e => alTecla('cliente', e)} onPointerDown={alPuntero} onBlur={() => alSalir('cliente')}>
             {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select></div>
         <div className="campo"><label className="campo__rot" htmlFor="f-va3">Proyecto A3</label>
           <select id="f-va3" className="kz-input" value={v.projectId ?? ''} aria-disabled={enVuelo || undefined}
             aria-invalid={ligado('a3') || undefined} aria-describedby={'f-va3-ayuda' + (ligado('a3') ? ' ' + ID_ERROR_VINCULOS : '')}
-            onChange={e => elegir('a3', { clientId: v.clientId, projectId: e.target.value || null })} {...teclado('a3')}>
+            onChange={e => elegir('a3', { clientId: v.clientId, projectId: e.target.value || null })}
+            onKeyDown={e => alTecla('a3', e)} onPointerDown={alPuntero} onBlur={() => alSalir('a3')}>
             <option value="">Sin proyecto A3</option>
             {delCliente.map(p => <option key={p.id} value={p.id}>{p.code} · {p.titulo}</option>)}
           </select>
