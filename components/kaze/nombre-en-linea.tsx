@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type * as React from 'react'
+import { TOPES } from '@/lib/captura/documento'
 
 export interface NombreEnLineaProps {
   valor: string
@@ -22,7 +23,7 @@ export function NombreEnLinea({ valor, onGuardar, onCancelar, className, etiquet
     if (v && v !== valor) onGuardar(v); else onCancelar()
   }
   return (
-    <input className={className} value={t} autoFocus aria-label={etiqueta}
+    <input className={className} value={t} autoFocus aria-label={etiqueta} maxLength={TOPES.texto}
       onFocus={e => e.target.select()} onChange={e => setT(e.target.value)} onBlur={guardar}
       onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); guardar() }

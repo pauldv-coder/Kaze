@@ -11,7 +11,9 @@
      siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11
-     (Resumen ya es la de verdad, Task 4.7a; Fases también, Task 4.8).
+     (Resumen ya es la de verdad, Task 4.7a; Fases también, Task 4.8; Actividades, Task 4.9).
+   - De los modales, solo «Pegar lista» (Task 4.9): vive aquí, como en el prototipo (app.jsx:204), y las
+     pestañas lo abren con `abrirModal`.
    - El prefijo y los vínculos (cliente y A3) son columnas, no documento: viven en su propio estado, fuera
      de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
@@ -44,6 +46,8 @@ import { useRevisionDiagrama } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
 import { TabFases } from './_components/tab-fases'
+import { TabActividades } from './_components/tab-actividades'
+import { ModalPegar } from './_components/modal-pegar'
 
 export interface OpcionesCambio {
   /** Versión a cambiar; por defecto, la que se ve. */
@@ -58,6 +62,9 @@ export type Cambiar = (etiqueta: string, fn: (p: ProcesoVista, m: VersionVista) 
 /** ir('actividades', 'caracterizar', { clave }) · ir('fases', null, { fase }). La subvista se recuerda. */
 export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fase?: string }) => void
 
+/** Los modales que abren las pestañas (app.jsx:31, `setModal`). Sin la IA, solo «Pegar lista». */
+export type ModalPestana = { tipo: 'pegar'; destino: string }
+
 /** Las columnas `client_id` y `project_id` del proceso (§5.5). */
 export interface Vinculos { clientId: string; projectId: string | null }
 
@@ -66,6 +73,7 @@ export interface ComunPestana {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; bloq: boolean
   cambiar: Cambiar; seleccion: string | null; setSeleccion: (clave: string | null) => void; ir: Ir
   extRev: number; sub: Subvista | null; focoFase: string | null; avisar: (texto: string) => void
+  abrirModal: (m: ModalPestana) => void
   /** La revisión del diagrama: calculándose (también en el servidor, que no la calcula), lista o fallida. */
   revision: EstadoRevision; deshacer: () => void; rehacer: () => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
@@ -147,6 +155,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const [guardado, setGuardado] = useState<EstadoCola>({ estado: 'guardado', en: inicial.updatedAt, pendientes: 0 })
   const [seleccion, setSeleccion] = useState<string | null>(null)
   const [historial, setHistorial] = useState(false)
+  const [modal, setModal] = useState<ModalPestana | null>(null)
   const [aviso, setAviso] = useState('')
   const [extRev, setExtRev] = useState(0)
   // Sube cuando el documento se reemplaza por el del servidor: los campos con el foco se resincronizan.
@@ -465,7 +474,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // En el servidor y en la hidratación es null; mientras se recalcula, se ve la anterior.
   const revision = useRevisionDiagrama(local, version)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
-    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
+    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
@@ -509,7 +518,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           {/* Si la pestaña revienta al pintar, sale un aviso en su lugar y el editor (y su cola) sigue vivo. */}
           <LimitePestana key={vista.tab + ':' + version} titulo={TITULO_PESTANA[vista.tab]}>
             {vista.tab === 'resumen' && <TabResumen {...comun} />}
-            {vista.tab === 'actividades' && <Marcador titulo="Actividades" {...comun} />}
+            {vista.tab === 'actividades' && <TabActividades {...comun} />}
             {vista.tab === 'fases' && <TabFases {...comun} />}
             {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
             {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
@@ -518,6 +527,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         </BorradoresSinGuardar.Provider>
         </DocumentoAjeno.Provider>
       </div>
+      {modal && modal.tipo === 'pegar' && <ModalPegar modelo={modelo} destinoInicial={modal.destino} cambiar={cambiar} avisar={setAviso} onCerrar={() => setModal(null)} />}
       <div className="brindis" role="status" aria-live="polite">{aviso && <span>{aviso}</span>}</div>
     </div>
   )

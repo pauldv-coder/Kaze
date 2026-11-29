@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { codigoActividad, numerarActividades, secuenciaActividades, type ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { ActividadTablero, FaseTablero } from '@/lib/captura/modelo'
+import { TOPES } from '@/lib/captura/documento'
 import { ColumnaFase } from './columna-fase'
 import { cx } from './cx'
 import { TarjetaActividad } from './tarjeta-actividad'
@@ -41,13 +42,17 @@ export interface TableroFasesProps {
   onRenombrarFase?: (id: string, nombre: string) => void
   /** Enlace «Objetivo y criterios» de cada fase. */
   onEditarFase?: (id: string) => void
+  /** Topes del documento (spec §5.3, Task 4.9): con texto, «+ Agregar actividad» (`llenoActividades`) o
+   *  «+ Nueva fase» (`llenoFases`) se apagan y lo dicen en su `title`. */
+  llenoActividades?: string | null
+  llenoFases?: string | null
 }
 
 const limpiarLinea = (s: string) => String(s).replace(/^\s*(?:[-*•·]|\d+[.)-])\s*/, '').trim()
 
 /* Alta rápida al pie de una columna: Enter agrega y deja el cursor listo para la
    siguiente; pegar varias líneas crea una actividad por línea. */
-function AltaEnColumna({ fase, onAgregar }: { fase: FaseTablero; onAgregar: (faseId: string, nombres: string[]) => void }): React.ReactElement {
+function AltaEnColumna({ fase, onAgregar, lleno }: { fase: FaseTablero; onAgregar: (faseId: string, nombres: string[]) => void; lleno?: string | null }): React.ReactElement {
   const [t, setT] = useState('')
   const ref = useRef<HTMLInputElement>(null)
   const agregar = (nombres: string[]) => {
@@ -57,7 +62,8 @@ function AltaEnColumna({ fase, onAgregar }: { fase: FaseTablero; onAgregar: (fas
     setTimeout(() => { if (ref.current) ref.current.scrollIntoView({ block: 'nearest' }) }, 40)
   }
   return (
-    <input ref={ref} className="kz-alta" value={t} placeholder="+ Agregar actividad"
+    <input ref={ref} className="kz-alta" value={t} placeholder="+ Agregar actividad" maxLength={TOPES.texto}
+      disabled={!!lleno} title={lleno || undefined}
       aria-label={'Agregar actividad en ' + fase.nombre} onChange={e => setT(e.target.value)}
       onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); const v = limpiarLinea(t); if (v) agregar([v]) }
@@ -70,13 +76,13 @@ function AltaEnColumna({ fase, onAgregar }: { fase: FaseTablero; onAgregar: (fas
   )
 }
 
-function NuevaFase({ onCrear }: { onCrear: (nombre: string) => void }): React.ReactElement {
+function NuevaFase({ onCrear, lleno }: { onCrear: (nombre: string) => void; lleno?: string | null }): React.ReactElement {
   const [abierta, setAbierta] = useState(false)
   const [t, setT] = useState('')
-  if (!abierta) return <button type="button" className="kz-phase-nueva" onClick={() => setAbierta(true)}>+ Nueva fase</button>
+  if (!abierta || lleno) return <button type="button" className="kz-phase-nueva" disabled={!!lleno} title={lleno || undefined} onClick={() => setAbierta(true)}>+ Nueva fase</button>
   return (
     <div className="kz-phase-nueva kz-phase-nueva--abierta">
-      <input className="kz-input" autoFocus value={t} placeholder="Nombre de la fase" aria-label="Nombre de la nueva fase"
+      <input className="kz-input" autoFocus value={t} placeholder="Nombre de la fase" aria-label="Nombre de la nueva fase" maxLength={TOPES.texto}
         onChange={e => setT(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); const v = t.trim(); if (v) { onCrear(v); setT('') } }
@@ -109,7 +115,7 @@ function soltarOyentes(pendiente: React.RefObject<Pendiente | null>, o: Oyentes)
 }
 
 export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada, onSeleccionar, onCambio,
-  compacto, soloLectura, onAgregar, onRenombrar, onEliminar, onNuevaFase, onRenombrarFase, onEditarFase }: TableroFasesProps): React.ReactElement {
+  compacto, soloLectura, onAgregar, onRenombrar, onEliminar, onNuevaFase, onRenombrarFase, onEditarFase, llenoActividades, llenoFases }: TableroFasesProps): React.ReactElement {
   const [fases, setFases] = useState(() => normalizarFases(fasesProp))
   const [drag, setDrag] = useState<Arrastre | null>(null)
   const [cambiadas, setCambiadas] = useState<Record<string, boolean>>({})
@@ -341,7 +347,7 @@ export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada,
   let nFase = 0
   const arrastrada = drag ? buscar(drag.clave, fases) : null
   const iSinFase = fases.findIndex(f => f.sinFase)
-  const botonFase = onNuevaFase && !soloLectura ? <NuevaFase key="__kz-nueva-fase" onCrear={onNuevaFase} /> : null
+  const botonFase = onNuevaFase && !soloLectura ? <NuevaFase key="__kz-nueva-fase" onCrear={onNuevaFase} lleno={llenoFases} /> : null
   const columnas: React.ReactElement[] = []
 
   fases.forEach((f, fi) => {
@@ -381,7 +387,7 @@ export function TableroFases({ fases: fasesProp, prefijo = 'ACT-', seleccionada,
         onRenombrar={v => { setEditandoFase(null); if (onRenombrarFase) onRenombrarFase(f.id, v) }}
         onCancelarRenombrar={() => setEditandoFase(null)}
         onEditar={onEditarFase ? () => onEditarFase(f.id) : undefined}
-        pie={onAgregar && !soloLectura ? <AltaEnColumna fase={f} onAgregar={onAgregar} /> : null}>
+        pie={onAgregar && !soloLectura ? <AltaEnColumna fase={f} onAgregar={onAgregar} lleno={llenoActividades} /> : null}>
         {hijos.length ? hijos : null}
       </ColumnaFase>
     )

@@ -60,7 +60,7 @@ test('A3 · un proceso vacío explica cómo empezar; tres fases con Enter y seis
   for (const f of ['Recepción', 'Validación', 'Pago']) { await nombre.fill(f); await nombre.press('Enter') }
   await nombre.press('Escape')
   await expect(page.getByRole('region', { name: /^Fase \d|^Actividades sin fase$/ })).toHaveCount(4)
-  expect(await page.locator('.kz-board > *').evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent)))
+  expect(await page.locator('.kz-board > :is(.kz-phase, .kz-phase-nueva)').evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent)))
     .toEqual(['Fase 1: Recepción', 'Fase 2: Validación', 'Fase 3: Pago', '+ Nueva fase', 'Actividades sin fase'])
   await expect(page.getByText('Escribe en «+ Agregar actividad» de cada fase y pulsa Enter: el cursor queda listo para la siguiente. Si pegas una lista, se crea una actividad por línea.')).toBeVisible()
 
@@ -146,22 +146,27 @@ test.describe('en la semilla', () => {
 
   test('E6 · arrastrar de «Sin fase» a una fase le da número', async ({ page }) => {
     await abrirListar(page)
-    // Al final del tablero: «Sin fase» a la derecha y el final de Cierre a la izquierda (a 400 px no caben enteras).
+    // «Sin fase» a la derecha y el final de Cierre a la izquierda: a 400 px no caben enteras, así que el tablero
+    // se desplaza hasta que el borde derecho de Cierre quede a 110 px del izquierdo del tablero.
     const tablero = page.locator('.kz-board')
+    const cierreCartas = columna(page, 'f_cierre').locator('.kz-phase__cards')
     await tablero.evaluate(b => { b.scrollLeft = b.scrollWidth })
     const cajaTablero = (await tablero.boundingBox())!
+    let cierre = (await cierreCartas.boundingBox())!
+    const falta = cajaTablero.x + 110 - (cierre.x + cierre.width)
+    if (falta > 0) { await tablero.evaluate((b, d) => { b.scrollLeft -= d }, falta); cierre = (await cierreCartas.boundingBox())! }
     const origen = (await tarjeta(page, 'a_tesoreria').boundingBox())!
-    const cierre = (await columna(page, 'f_cierre').locator('.kz-phase__cards').boundingBox())!
-    // Dentro de lo visible y lejos del borde izquierdo (a menos de 48 px el tablero se desplaza solo).
-    const x0 = Math.max(origen.x + 20, cajaTablero.x + 60)
+    // Dentro de lo visible, y el destino lejos del borde izquierdo (a menos de 48 px el tablero se desplaza solo;
+    // cerca del derecho, el primer movimiento lo desplaza 16 px, y por eso el margen).
+    const x0 = Math.min(origen.x + 20, cajaTablero.x + cajaTablero.width - 20)
     const y0 = origen.y + origen.height / 2
-    const x1 = Math.max(cierre.x + 20, cajaTablero.x + 70)
-    expect(x1).toBeLessThan(cierre.x + cierre.width)
-    expect(x0).toBeLessThan(cajaTablero.x + cajaTablero.width)
+    const x1 = Math.max(cierre.x + 20, cajaTablero.x + 60)
+    expect(x0).toBeGreaterThan(origen.x)
+    expect(x1).toBeLessThan(cierre.x + cierre.width - 30)
     await page.mouse.move(x0, y0)
     await page.mouse.down()
-    await page.mouse.move(x0 - 10, y0, { steps: 3 })
-    await page.mouse.move(x1, cierre.y + cierre.height - 4, { steps: 15 })
+    await page.mouse.move(x0 - 10, y0)
+    await page.mouse.move(x1, cierre.y + cierre.height - 4, { steps: 4 })
     await page.mouse.up()
     await expect.poll(() => rotulos(page, 'f_cierre')).toContain('ACT-09: Confirmar saldos con tesorería, fase Cierre')
     await expect(tarjetas(page, '__sin')).toHaveCount(0)
