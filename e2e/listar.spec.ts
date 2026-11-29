@@ -6,8 +6,8 @@ import type { Version } from '@/lib/captura/tipos'
 
 /* Task 4.9 · Actividades · 1 Listar y agrupar (ESCENARIOS A3, D1, D3 y E1–E9), el foco del `Modal` (de la 4.7b:
    «Pegar lista» es la primera pantalla que lo usa) y los topes del documento (spec §5.3) en el tablero.
-   «2 · Caracterizar» es de la 4.10: aquí solo se comprueba que la tarjeta abre esa subvista con la actividad
-   marcada. Corre en los dos proyectos. Cada prueba crea su propio proceso. */
+   «2 · Caracterizar» es de la 4.10 (e2e/ficha.spec.ts): aquí solo se comprueba que la tarjeta abre esa subvista con la
+   ficha de la actividad marcada. Corre en los dos proyectos. Cada prueba crea su propio proceso. */
 
 let id: string | null = null
 /** El del proceso que A3 crea desde la lista: si falla antes de leer el id de la URL, se borra por nombre. */
@@ -221,14 +221,19 @@ test.describe('en la semilla', () => {
     await tarjeta(page, 'a_registrar').locator('.kz-card__id').click()
     await expect(paso(page, 'Caracterizar')).toHaveAttribute('aria-pressed', 'true')
     await expect(page).toHaveURL(/[?&]sub=caracterizar/)
-    await expect(page.getByRole('region', { name: 'Caracterizar' })).toContainText('ACT-05 · Registrar partidas conciliatorias')
+    // La ficha de esa actividad, marcada en la lista de la izquierda (a 400 px no se ve: lo dice el selector «Actividad»).
+    await expect(page.locator('.ficha__t')).toHaveText('Registrar partidas conciliatorias')
+    await expect(page.locator('.ficha__cod')).toHaveText('ACT-05')
+    await expect(page.locator('#ficha-ir')).toHaveValue('a_registrar')
+    const marcada = page.getByRole('navigation', { name: 'Actividades por caracterizar' }).locator('.lf__i[aria-current="true"] .lf__nom')
+    if (await page.getByRole('navigation', { name: 'Actividades por caracterizar' }).isVisible()) await expect(marcada).toHaveText('Registrar partidas conciliatorias')
     // De vuelta en Listar, la tarjeta sigue marcada.
     await paso(page, 'Listar y agrupar').click()
     await expect(tarjeta(page, 'a_registrar')).toHaveAttribute('aria-current', 'true')
     await expect(tarjeta(page, 'a_registrar')).toHaveClass(/kz-card--sel/)
     // «Caracterizar una por una →» abre la marcada; «Tabla» se alterna con Listar.
     await page.getByRole('button', { name: 'Caracterizar una por una →' }).click()
-    await expect(page.getByRole('region', { name: 'Caracterizar' })).toContainText('Registrar partidas conciliatorias')
+    await expect(page.locator('.ficha__t')).toHaveText('Registrar partidas conciliatorias')
     await page.getByRole('button', { name: 'Tabla' }).click()
     await expect(page.getByRole('button', { name: 'Tabla' })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'Tabla' }).click()
