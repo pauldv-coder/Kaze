@@ -3,7 +3,7 @@ config({ path: '.env.local' })
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 /* Datos de los e2e de F4–F7. Igual que tests/data/_captura.ts, con el cliente de servicio: cada spec
@@ -88,4 +88,25 @@ export async function guardarComoOtroE2E(id: string, cambios: Record<string, unk
   const r = await db.from('procesos').update({ documento: documento as never, rev: data.rev + 1, ultimo_guardado: null }).eq('id', id).eq('rev', data.rev).select('rev').single()
   if (r.error) throw r.error
   return r.data.rev
+}
+
+/** Le da al proceso un To-Be v1 · Borrador, copia del As-Is, como lo dejaría `crear_version_siguiente`
+ *  (sin subir el rev: se usa antes de abrir el editor). */
+export async function crearTobeE2E(id: string): Promise<void> {
+  const db = adminDb()
+  const { data, error } = await db.from('procesos').select('documento').eq('id', id).single()
+  if (error) throw error
+  const documento = data.documento as { versiones: { asis: unknown; tobe: unknown } }
+  documento.versiones.tobe = structuredClone(documento.versiones.asis)
+  const r = await db.from('procesos').update({ documento: documento as never, numero_tobe: 1 }).eq('id', id)
+  if (r.error) throw r.error
+}
+
+/** El id de una server action en el build (`next start`), para reconocer sus peticiones (todas van por POST a
+ *  la misma ruta, con la cabecera `next-action`). null sin el manifiesto (con `next dev` vive en otro sitio). */
+export function idDeAccion(nombre: string): string | null {
+  const manifiesto = path.resolve(process.cwd(), '.next/server/server-reference-manifest.json')
+  if (!existsSync(manifiesto)) return null
+  const m = JSON.parse(readFileSync(manifiesto, 'utf8')) as { node: Record<string, { exportedName?: string }> }
+  return Object.entries(m.node).find(([, v]) => v.exportedName === nombre)?.[0] ?? null
 }

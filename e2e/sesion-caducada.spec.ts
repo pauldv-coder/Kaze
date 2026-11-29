@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { crearProcesoE2E, borrarProcesoE2E, contarProcesosE2E } from './_datos'
+import { crearProcesoE2E, borrarProcesoE2E, contarProcesosE2E, leerProcesoE2E } from './_datos'
 
 /* Task 4.6b · Con la sesión caducada, una server action lleva a /login.
 
@@ -11,8 +11,8 @@ import { crearProcesoE2E, borrarProcesoE2E, contarProcesosE2E } from './_datos'
 
    «Caducada» se reproduce borrando las cookies del contexto justo antes de disparar la acción: para el
    servidor es lo mismo que una sesión vencida que ya no se puede refrescar (getUser() sin usuario).
-   El del editor con un campo editable (editar → acaba en /login, sin quedarse reintentando) llega con la
-   4.7, que trae Resumen. Aquí va el camino del editor que ya existe: la conciliación al montar. */
+   Del editor: la conciliación al montar y, desde la 4.7b (con los campos de Resumen), editar un campo: acaba
+   en /login sin quedarse reintentando. */
 
 const caducar = (page: Page) => page.context().clearCookies()
 
@@ -71,6 +71,34 @@ test.describe('desde la interfaz', () => {
       await expect(page).toHaveURL(/\/login(\?|$)/)
       await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible()
       expect(acciones).toContain(`/procesos/${id}`)
+    } finally {
+      await borrarProcesoE2E(id)
+    }
+  })
+
+  test('editar un campo del editor lleva a /login, sin quedarse reintentando ni escribir', async ({ page }) => {
+    const nombre = `E2E · Sesión caducada en un campo ${Date.now()}`
+    const id = await crearProcesoE2E(nombre)
+    const guardados: number[] = []
+    page.on('request', r => {
+      if (r.method() === 'POST' && r.headers()['next-action'] && (r.postData() ?? '').includes('Objetivo sin sesión')) guardados.push(Date.now())
+    })
+    try {
+      await page.goto(`/procesos/${id}`)
+      const objetivo = page.getByLabel('Objetivo', { exact: true })
+      await expect(objetivo).toBeVisible()
+      const antes = await leerProcesoE2E(id)
+      await caducar(page)
+      await objetivo.fill('Objetivo sin sesión')
+      await objetivo.press('Tab')
+      // El guardado sale tras la demora, la acción redirige y la cola no lo toma por un corte de red.
+      await expect(page).toHaveURL(/\/login(\?|$)/, { timeout: 10_000 })
+      await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible()
+      // Más que la primera espera de un reintento (1 s) y que la demora: si reintentara, saldría otro.
+      await page.waitForTimeout(3000)
+      expect(guardados).toHaveLength(1)
+      const despues = await leerProcesoE2E(id)
+      expect([despues.rev, despues.documento.objetivo]).toEqual([antes.rev, antes.documento.objetivo])
     } finally {
       await borrarProcesoE2E(id)
     }

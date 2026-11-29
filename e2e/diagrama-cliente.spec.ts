@@ -32,4 +32,7 @@ test('el HTML del servidor no trae la revisión del diagrama; el cliente la pint
   const diagrama = page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: /^Diagrama/ })
   await expect(diagrama.locator('.tab__alerta')).toBeVisible()
   await expect(diagrama).toHaveAccessibleName(/hay algo por revisar/)
+  // El «!» es decoración (aria-hidden): un lector oye «Diagrama (hay algo por revisar)», no «Diagrama!».
+  await expect(diagrama).toHaveAccessibleName('Diagrama (hay algo por revisar)')
+  await expect(diagrama.locator('.tab__alerta [aria-hidden="true"]')).toHaveText('!')
 })
