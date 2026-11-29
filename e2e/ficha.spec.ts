@@ -267,6 +267,7 @@ test.describe('en la semilla', () => {
   test('decisiones por ubicar: una sin origen se abre desde el aviso y se ubica después de una actividad', async ({ page }) => {
     const d = await doc()
     d.versiones.asis.decisiones[0].origen = null
+    d.versiones.asis.decisiones[0].contexto = { faseOrigen: null }
     await escribirDocumentoE2E(id!, d)
     await page.goto(`/procesos/${id}`)
     await page.getByRole('button', { name: '1 decisión sin actividad de origen: ubícala.' }).click()
