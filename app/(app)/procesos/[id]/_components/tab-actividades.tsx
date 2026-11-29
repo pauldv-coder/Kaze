@@ -2,15 +2,16 @@
 
 /* La pestaña Actividades, de lo general a lo particular. Port de `TabActividades`
    (reference/captura/prototipo/src/actividades.jsx:80-110) sin cambiar textos, orden ni comportamiento:
-   «1 · Listar y agrupar» (Task 4.9, `VistaListar`), «2 · Caracterizar» (Task 4.10, `VistaCaracterizar`) y «Tabla» (Task 4.11).
+   «1 · Listar y agrupar» (Task 4.9, `VistaListar`), «2 · Caracterizar» (Task 4.10, `VistaCaracterizar`) y «Tabla» (Task 4.11, `VistaTabla`).
    La subvista vive en la URL y en el editor (`sub`): al volver a la pestaña sigue la que se usaba.
-   Mientras llega la 4.11, Tabla es un marcador. */
+ */
 import { plural } from '@/lib/captura/fases'
 import { datosDe, porcentaje } from '@/lib/captura/listar'
 import type { Subvista } from '@/lib/captura/editor'
 import type { ComunPestana } from '../editor'
 import { VistaListar } from './vista-listar'
 import { VistaCaracterizar } from './vista-caracterizar'
+import { VistaTabla } from './vista-tabla'
 
 export function TabActividades(props: ComunPestana) {
   const { modelo, sub, ir } = props
@@ -36,12 +37,8 @@ export function TabActividades(props: ComunPestana) {
       </div>
       {vista === 'listar' && <VistaListar {...props} />}
       {vista === 'caracterizar' && <VistaCaracterizar {...props} />}
-      {vista === 'tabla' && <VistaTabla />}
+      {vista === 'tabla' && <VistaTabla {...props} />}
     </div>
   )
 }
 
-/* Marcador de la 4.11. */
-function VistaTabla() {
-  return <div className="tarjeta"><h2 className="tarjeta__t">Tabla</h2></div>
-}

@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { crearProcesoE2E, crearTobeE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E } from './_datos'
-import { completitud } from '@/lib/captura/modelo'
+import { completitud, crearTobe } from '@/lib/captura/modelo'
 import type { Actividad, Version } from '@/lib/captura/tipos'
 
 /* Task 4.11 · Actividades · Tabla (ESCENARIOS G1 y G2), más lo que la tabla edita en su sitio (filtro, celdas,
@@ -185,6 +185,14 @@ test.describe('en la semilla', () => {
     await expect(celda(page, 'a_cuadre', 'Responsable')).toBeFocused()
     await celda(page, 'a_cuadre', 'Responsable').press('ArrowUp')
     await expect(celda(page, 'a_descargar', 'Responsable')).toBeFocused()
+
+    // Guardar con una flecha (que además suelta el foco) deja UNA entrada en el historial, no dos.
+    await celda(page, 'a_cuadre', 'Responsable').fill('Contador')
+    await celda(page, 'a_cuadre', 'Responsable').press('ArrowDown')
+    await expect.poll(async () => (await asis()).actividades.a_cuadre.responsable).toBe('Contador')
+    await page.getByRole('button', { name: 'Historial' }).click()
+    const hist = page.getByRole('dialog', { name: 'Historial de cambios' }).getByRole('listitem')
+    await expect(hist.filter({ hasText: 'Editó el responsable' })).toHaveCount(1)
   })
 
   test('el alta rápida agrega con Enter, en la fase elegida, y una lista pegada crea una actividad por línea', async ({ page }) => {
@@ -211,7 +219,7 @@ test.describe('en la semilla', () => {
     await expect(page.getByRole('dialog', { name: 'Historial de cambios' }).getByRole('listitem').first()).toContainText('Agregó 3 actividades')
   })
 
-  test('«Pegar lista» abre el modal, y las acciones de la barra y el alta no hay si la versión está bloqueada', async ({ page }) => {
+  test('«Pegar lista» abre su modal; no hay «Desde notas · IA» ni «Quitadas» en el As-Is', async ({ page }) => {
     await abrirTabla(page)
     await page.getByRole('button', { name: 'Pegar lista' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -238,12 +246,15 @@ test.describe('en el To-Be', () => {
   test.beforeEach(async ({}, info) => {
     id = await crearProcesoE2E(`E2E · Tabla To-Be ${info.project.name} ${Date.now()}`)
     await crearTobeE2E(id)
-    // Una actividad que el To-Be ya no tiene: sale en «Quitadas frente al As-Is».
+    // Como lo deja «crear versión»: claves nuevas con `origenClave`, y una actividad del As-Is que el To-Be ya
+    // no tiene (sale en «Quitadas frente al As-Is»).
     const d = await doc()
-    const t = d.versiones.tobe!
-    delete t.actividades.a_archivar
-    t.fases.forEach(f => { f.actividades = f.actividades.filter(k => k !== 'a_archivar') })
-    t.decisiones = t.decisiones.filter(x => x.origen !== 'a_archivar' && x.salidas.every(s => s.destino !== 'a_archivar'))
+    const t = crearTobe(d.versiones.asis)
+    const quitada = Object.values(t.actividades).find(x => x.origenClave === 'a_archivar')!.clave
+    delete t.actividades[quitada]
+    t.fases.forEach(f => { f.actividades = f.actividades.filter(k => k !== quitada) })
+    t.decisiones = t.decisiones.filter(x => x.origen !== quitada && x.salidas.every(sa => sa.destino !== quitada))
+    d.versiones.tobe = t
     await escribirDocumentoE2E(id, d)
   })
 
@@ -254,21 +265,19 @@ test.describe('en el To-Be', () => {
     await expect(page.getByText('Quitadas frente al As-Is: «Archivar la conciliación».')).toBeVisible()
 
     // Modificada: se cambia un dato de una actividad que viene del As-Is.
-    await celda(page, 'a_cargar', 'Responsable').fill('Asistente contable')
-    await celda(page, 'a_cargar', 'Responsable').press('Tab')
-    await expect(fila(page, 'a_cargar').locator('.cambio')).toHaveText('Modificada')
-    await expect(fila(page, 'a_cargar').locator('.cambio')).toHaveClass(/cambio--modificada/)
+    const cargar = Object.values((await tobe()).actividades).find(x => x.origenClave === 'a_cargar')!.clave
+    await celda(page, cargar, 'Responsable').fill('Asistente contable')
+    await celda(page, cargar, 'Responsable').press('Tab')
+    await expect(fila(page, cargar).locator('.cambio')).toHaveText('Modificada')
+    await expect(fila(page, cargar).locator('.cambio')).toHaveClass(/cambio--modificada/)
     // Nueva: se agrega desde el alta.
     await alta(page).fill('Conciliar con IA')
     await alta(page).press('Enter')
-    const nueva = filas(page).filter({ hasText: 'Conciliar con IA' }).or(page.locator('tr[data-clave]').filter({ has: page.locator('input[value="Conciliar con IA"]') }))
     await expect(page.locator('.cambio--nueva')).toHaveText('Nueva')
     await expect(page.locator('.cambio')).toHaveCount(2)
-    await expect(nueva.first()).toBeVisible()
     await expect.poll(async () => Object.values((await tobe()).actividades).filter(a => a.nombre === 'Conciliar con IA').length).toBe(1)
     // El As-Is no cambió ni tiene la columna.
     expect((await asis()).actividades.a_cargar.responsable).toBe('Auxiliar contable')
-    await page.getByRole('button', { name: /^As-Is/ }).first().click().catch(() => undefined)
   })
 
   test('el As-Is de ese mismo proceso no tiene la columna «Cambio»', async ({ page }) => {
