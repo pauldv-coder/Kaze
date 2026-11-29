@@ -166,6 +166,15 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   const fijarHist = useCallback((h: Historia<ProcesoVista>) => { histRef.current = h; setHist(h) }, [])
   const programar = useCallback((p: ProcesoVista) => { colaRef.current?.programar(sinInfoDeVersiones(p)) }, [])
+  /** La copia de trabajo pasa a ser una que viene del servidor (conflicto, bloqueo, conciliación): la historia
+   *  empieza de nuevo (deshacer no cruza la copia de otra persona), el tablero se resincroniza y los campos con
+   *  el foco también (`DocumentoAjeno`). TODOS esos caminos pasan por aquí: así ninguno puede olvidarse de los
+   *  campos (el del bloqueo lo hacía a mano y nada lo vigilaba; revisión de la 4.7b). */
+  const reemplazarDocumento = useCallback((p: ProcesoVista) => {
+    fijarHist(historiaInicial(p))
+    setExtRev(x => x + 1)
+    setAjeno(x => x + 1)
+  }, [fijarHist])
 
   /** Tras un conflicto, un bloqueo o al montar, lo que el servidor tiene. Solo lee, así que no va por
    *  `exclusivo`; el `fijarRev` que haga lleva el rev leído con el documento que pasa a ser la base. */
@@ -188,10 +197,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     setHaySolicitudes(p.haySolicitudes)
     const adoptar = () => {
       cola.fijarRev(p.rev)
-      fijarHist(historiaInicial(conInfoDeVersiones(p.documento, infoDeCargado(p))))
+      reemplazarDocumento(conInfoDeVersiones(p.documento, infoDeCargado(p)))
       setSolicitudes(r.solicitudes)
-      setExtRev(x => x + 1)
-      setAjeno(x => x + 1)
       setGuardado(g => (g.estado === 'guardado' ? { ...g, en: p.updatedAt } : g))
     }
     const sinNadaPropio = () => debeConciliar({ revServidor: p.rev, revCola: cola.rev,
@@ -231,14 +238,12 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     // Mismo rev: el servidor es la base exacta de la copia rechazada. Las versiones bloqueadas vuelven a
     // lo del servidor y la ficha y la versión libre se conservan y se vuelven a guardar (spec §5.4).
     const { proceso, difiere } = fusionarTrasBloqueo(histRef.current.local, p.documento, infoDeCargado(p))
-    fijarHist(historiaInicial(proceso))
+    reemplazarDocumento(proceso)
     setSolicitudes(r.solicitudes)
-    setExtRev(x => x + 1)
-    setAjeno(x => x + 1)
     if (difiere) programar(proceso)
     const est = motivo.version === 'tobe' ? p.estados.tobe : p.estados.asis
     setAviso(est && bloqueada(est) ? avisoBloqueada(est) : AVISO_CONFLICTO)
-  }, [id, fijarHist, programar])
+  }, [id, fijarHist, programar, reemplazarDocumento])
 
   const alCambiarEstado = useEffectEvent((e: EstadoCola) => {
     const antes = estadoPrevio.current
@@ -254,9 +259,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const alConflicto = useEffectEvent((doc: ProcesoDoc, rev: number) => {
     // Lo pendiente ya se descartó en la cola (spec §5.3: el último guardado no gana). Deshacer no puede
     // cruzar la copia de otra persona: la historia empieza de nuevo.
-    fijarHist(historiaInicial(conInfoDeVersiones(doc, infoParaConflicto(doc, infoDe(histRef.current.local)))))
-    setExtRev(x => x + 1)
-    setAjeno(x => x + 1)
+    reemplazarDocumento(conInfoDeVersiones(doc, infoParaConflicto(doc, infoDe(histRef.current.local))))
     setAviso(AVISO_CONFLICTO)
     void recargar({ tipo: 'conflicto', rev })
   })

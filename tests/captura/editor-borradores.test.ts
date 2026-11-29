@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { avisarAlSalir, borradorCambiado, borradorSigueAlValor, enlaceDeBusqueda, leerEntrada, textoDeEntrada } from '@/lib/captura/editor'
+import { avisarAlSalir, borradorCambiado, borradorSigueAlValor, enlaceDeBusqueda, fusionarTrasBloqueo, leerEntrada, textoDeEntrada } from '@/lib/captura/editor'
+import type { ProcesoDoc, ProcesoVista } from '@/lib/captura/tipos'
 import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 
 /* Task 4.7b · Lo que decide el borrador de un campo (spec §5.2) y el enlace leído en el cliente. */
@@ -96,5 +97,24 @@ describe('Entrada en modo número: lo que se muestra se vuelve a leer igual', ()
     expect(textoDeEntrada('numero', DESCONOCIDO)).toBe('?')
     expect(textoDeEntrada('numero', NA)).toBe('N/A')
     expect(textoDeEntrada('numero', 'texto')).toBe('texto')
+  })
+})
+
+describe('un bloqueo con el foco en un campo (fusionarTrasBloqueo + borradorSigueAlValor)', () => {
+  // Hallazgo A de la revisión de la 4.7b. En el editor, el bloqueo reemplaza la copia por `reemplazarDocumento`,
+  // el mismo camino que el conflicto (cubierto por el e2e N2), que sube `ajeno`.
+  const ver = (n: string) => ({ fases: [{ id: 'f', nombre: n }], sinFase: [], actividades: {}, decisiones: [], diagrama: {} })
+  const local = { nombre: 'P', objetivo: 'Objetivo nuevo', versiones: {
+    asis: { ...ver('fase editada'), numero: 1, estado: 'borrador' }, tobe: null,
+  } } as unknown as ProcesoVista
+  const servidor = { nombre: 'P', objetivo: 'Objetivo viejo', versiones: { asis: ver('fase original'), tobe: null } } as unknown as ProcesoDoc
+  const info = { asis: { numero: 1, estado: 'revision' as const }, tobe: null }
+  const { proceso } = fusionarTrasBloqueo(local, servidor, info)
+  it('un campo de la versión bloqueada con el foco pasa a lo del servidor (no se guarda lo rechazado al salir)', () => {
+    const campo = (p: ProcesoVista) => p.versiones.asis.fases[0].nombre
+    expect(borradorSigueAlValor({ texto: campo(local), foco: true, ajeno: 0 }, { texto: campo(proceso), foco: true, ajeno: 1 })).toBe(true)
+  })
+  it('un campo de la ficha con el foco conserva lo que se escribe: la ficha se puede editar con la versión bloqueada', () => {
+    expect(borradorSigueAlValor({ texto: local.objetivo, foco: true, ajeno: 0 }, { texto: proceso.objetivo, foco: true, ajeno: 1 })).toBe(false)
   })
 })
