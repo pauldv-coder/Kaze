@@ -36,3 +36,20 @@ test('el HTML del servidor no trae la revisión del diagrama; el cliente la pint
   await expect(diagrama).toHaveAccessibleName('Diagrama (hay algo por revisar)')
   await expect(diagrama.locator('.tab__alerta [aria-hidden="true"]')).toHaveText('!')
 })
+
+test('si el cálculo de la revisión falla, se dice, la pestaña lo marca y no se ve «Nada pendiente»', async ({ page }) => {
+  // El worker de la revisión, cambiado por uno que responde que el cálculo falló (como si revisionDe lanzara).
+  let pedido = false
+  await page.route('**/_next/static/chunks/turbopack-worker-*', async route => {
+    pedido = true
+    await route.fulfill({ contentType: 'application/javascript',
+      body: 'self.onmessage = e => self.postMessage({ id: e.data.id, ok: false, error: "prueba e2e" })' })
+  })
+  await page.goto(`/procesos/${id}`)
+  await expect.poll(() => pedido).toBe(true)
+  const revision = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Revisión', exact: true }) })
+  await expect(revision.getByText('No se pudo revisar el diagrama.')).toBeVisible()
+  await expect(revision.getByText('Nada pendiente en esta versión.')).toHaveCount(0)
+  const diagrama = page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: /^Diagrama/ })
+  await expect(diagrama).toHaveAccessibleName('Diagrama (hay algo por revisar)')
+})

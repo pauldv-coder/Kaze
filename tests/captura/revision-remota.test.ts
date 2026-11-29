@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PlanificadorRevision, revisionDe } from '@/lib/captura/bpmn/revision'
+import { alertaDiagrama, estadoDeRespuesta, PlanificadorRevision, revisionBloquea, revisionDe, type EstadoRevision } from '@/lib/captura/bpmn/revision'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { conInfoDeVersiones } from '@/lib/captura/modelo'
@@ -70,5 +70,26 @@ describe('revisionDe', () => {
     expect(r.errores.length).toBeGreaterThan(0)
     // Una versión que no existe cae en el As-Is, como en el editor.
     expect(revisionDe(p, 'tobe')).toEqual(r)
+  })
+})
+
+describe('el estado de la revisión en el editor (hallazgo 3 de la revisión de la 4.7b)', () => {
+  const lista = (n: number): EstadoRevision => ({ tipo: 'lista', resultado: { errores: Array.from({ length: n }, (_, i) => ({ texto: 'e' + i, ir: { tab: 'diagrama' }, ids: [] })), avisos: [] } })
+  it('una respuesta que falla es un fallo, no «sin errores»', () => {
+    expect(estadoDeRespuesta({ id: 1, ok: false, error: 'x' })).toEqual({ tipo: 'fallo' })
+    const r = { errores: [], avisos: [] }
+    expect(estadoDeRespuesta({ id: 1, ok: true, revision: r })).toEqual({ tipo: 'lista', resultado: r })
+  })
+  it('la pestaña marca «!» con errores y también con un fallo; no mientras se calcula', () => {
+    expect(alertaDiagrama({ tipo: 'fallo' })).toBe(true)
+    expect(alertaDiagrama(lista(2))).toBe(true)
+    expect(alertaDiagrama(lista(0))).toBe(false)
+    expect(alertaDiagrama({ tipo: 'calculando' })).toBe(false)
+  })
+  it('lo que dependa de la revisión (exportar, enviar) se bloquea salvo con una revisión lista y sin errores', () => {
+    expect(revisionBloquea(lista(0))).toBe(false)
+    expect(revisionBloquea(lista(1))).toBe(true)
+    expect(revisionBloquea({ tipo: 'fallo' })).toBe(true)
+    expect(revisionBloquea({ tipo: 'calculando' })).toBe(true)
   })
 })
