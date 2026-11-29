@@ -2,16 +2,15 @@
 
 /* La pestaña Actividades, de lo general a lo particular. Port de `TabActividades`
    (reference/captura/prototipo/src/actividades.jsx:80-110) sin cambiar textos, orden ni comportamiento:
-   «1 · Listar y agrupar» (Task 4.9, `VistaListar`), «2 · Caracterizar» (Task 4.10) y «Tabla» (Task 4.11).
+   «1 · Listar y agrupar» (Task 4.9, `VistaListar`), «2 · Caracterizar» (Task 4.10, `VistaCaracterizar`) y «Tabla» (Task 4.11).
    La subvista vive en la URL y en el editor (`sub`): al volver a la pestaña sigue la que se usaba.
-   Mientras llegan la 4.10 y la 4.11, Caracterizar y Tabla son marcadores: Caracterizar dice qué actividad está
-   marcada (la que abrió la tarjeta o, si no hay, la primera de la secuencia), como hará la ficha. */
-import { secuencia } from '@/lib/captura/modelo'
+   Mientras llega la 4.11, Tabla es un marcador. */
 import { plural } from '@/lib/captura/fases'
 import { datosDe, porcentaje } from '@/lib/captura/listar'
 import type { Subvista } from '@/lib/captura/editor'
 import type { ComunPestana } from '../editor'
 import { VistaListar } from './vista-listar'
+import { VistaCaracterizar } from './vista-caracterizar'
 
 export function TabActividades(props: ComunPestana) {
   const { modelo, sub, ir } = props
@@ -39,17 +38,6 @@ export function TabActividades(props: ComunPestana) {
       {vista === 'caracterizar' && <VistaCaracterizar {...props} />}
       {vista === 'tabla' && <VistaTabla />}
     </div>
-  )
-}
-
-/* Marcador de la 4.10: la ficha la reemplaza. */
-function VistaCaracterizar({ modelo, seleccion }: ComunPestana) {
-  const seq = secuencia(modelo)
-  const actual = seleccion && modelo.actividades[seleccion] ? seq.find(s => s.clave === seleccion) : seq[0]
-  return (
-    <section className="tarjeta" aria-label="Caracterizar">
-      <h2 className="tarjeta__t">{actual ? (actual.codigo ? actual.codigo + ' · ' : '') + actual.nombre : 'Caracterizar'}</h2>
-    </section>
   )
 }
 
