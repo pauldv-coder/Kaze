@@ -71,9 +71,17 @@ test('B5–B6, N1 · guardar, deshacer y rehacer fuera de los campos, Historial 
   expect((await doc()).objetivo).toBe('Objetivo E2E')
   await expect(page.getByRole('button', { name: 'Deshacer (Ctrl+Z)' })).toBeEnabled()
 
-  // B5: dentro de un campo, Ctrl+Z es del campo, no del editor.
+  // B5: dentro de un campo, Ctrl+Z es del campo (el deshacer nativo del navegador), no del editor: no hay
+  // «Deshecho», no se guarda nada y la historia no cambia. (El deshacer nativo de Chromium es de todo el
+  // documento: lleva el foco al campo donde se escribió y deshace ahí; ese campo queda con un borrador sin
+  // guardar, como si el usuario lo hubiera borrado a mano. Esc lo descarta.)
   await disparador(page).focus()
   await page.keyboard.press('Control+z')
+  await page.waitForTimeout(1200)
+  await expect(brindis(page)).toHaveText('')
+  expect((await doc()).objetivo).toBe('Objetivo E2E')
+  await expect(indicador(page)).toHaveText(/^Guardado/)
+  await page.keyboard.press('Escape')
   await expect(objetivo(page)).toHaveValue('Objetivo E2E')
   await soltarFoco(page)
   await page.keyboard.press('Control+z')
@@ -96,6 +104,10 @@ test('B5–B6, N1 · guardar, deshacer y rehacer fuera de los campos, Historial 
   await page.getByRole('button', { name: 'Historial', exact: true }).click()
   const panel = page.getByRole('dialog', { name: 'Historial de cambios' })
   await expect(panel.getByRole('listitem')).toHaveCount(2)
+  // Cabe en la pantalla (a 400 px se salía por la izquierda).
+  const caja = (await panel.boundingBox())!
+  expect(caja.x).toBeGreaterThanOrEqual(0)
+  expect(caja.x + caja.width).toBeLessThanOrEqual(page.viewportSize()!.width)
   await expect(panel.getByRole('listitem').first()).toContainText('Editó el alcance')
   await panel.getByRole('listitem').filter({ hasText: 'Editó el alcance' }).getByRole('button', { name: 'Volver a antes' }).click()
   await expect(panel).toBeHidden()
@@ -148,7 +160,8 @@ test('N2 · si la otra pestaña no cambió el campo con el foco, lo que se está
   await expect(indicador(page)).toHaveText('Guardado · ahora', { timeout: 10_000 })
   await objetivo(b).fill('Objetivo de B')
   await disparador(b).click()
-  await disparador(b).pressSequentially('Escrito por B')
+  await disparador(b).press('End')     // el clic deja el cursor donde cae
+  await disparador(b).pressSequentially(' · Escrito por B')
   await expect(b.getByText(AVISO_CONFLICTO)).toBeVisible({ timeout: 10_000 })
   await expect(disparador(b)).toBeFocused()
   await expect(alcance(b)).toHaveValue('Alcance de A')
@@ -263,10 +276,15 @@ test('en una carga nueva la conciliación no bloquea: lo cargado es del servidor
   await abrir(page)
   await expect.poll(() => retenida).toBe(true)
   await expect(page.locator('.captura .contenido')).not.toHaveAttribute('inert', '')
+  // Se edita mientras la conciliación sigue en vuelo. (El guardado sale cuando ella vuelve: Next corre las
+  // server actions de una en una.)
   await objetivo(page).fill('Objetivo sin esperar')
+  await expect(objetivo(page)).toBeFocused()
   await objetivo(page).press('Tab')
-  await expect(indicador(page)).toHaveText('Guardado · ahora', { timeout: 10_000 })
+  await expect(objetivo(page)).toHaveValue('Objetivo sin esperar')
+  await expect(indicador(page)).toHaveText('Guardando…')
   soltar()
+  await expect(indicador(page)).toHaveText('Guardado · ahora', { timeout: 10_000 })
   await expect(page.getByText(AVISO_CONFLICTO)).toHaveCount(0)
   await expect.poll(async () => (await doc()).objetivo).toBe('Objetivo sin esperar')
 })

@@ -444,6 +444,12 @@
        región viva y un lector de pantalla no se enteraba de «Sin conexión» ni de «No se pudo guardar». */
     .cab-herr .kz-save__txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
     .kz-head__top { align-items: center; }
+    /* En el teléfono las herramientas van a la izquierda: anclado al ícono con right:0, el panel del Historial
+       se salía de la pantalla por la izquierda (x = -262 a 400 px, visto en el e2e de B5, Task 4.7b). Se ancla a
+       las herramientas y abre hacia la derecha, dentro del ancho. */
+    .cab-herr { position: relative; }
+    .guardado-wrap { position: static; }
+    .historial { left: 0; right: auto; width: min(380px, calc(100vw - 32px)); }
     /* En el teléfono la miga actual repite el título: queda solo el regreso. */
     .kz-head__crumbs > span, .kz-head__crumbs .miga-act { display: none; }
     .kz-head__crumbs .miga::before { content: '‹ '; text-decoration: none; display: inline-block; margin-right: 2px; }
