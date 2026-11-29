@@ -2991,6 +2991,10 @@ export default async function ProcesoPage({ params, searchParams }: {
 
 ### Task 4.9: Actividades · 1 Listar y agrupar
 
+> **De la 4.7b (2026-11-29):** el e2e del **foco inicial del `Modal`** pasa aquí: `ModalPegar` es la primera pantalla que
+> usa `Modal`, y en la 4.7 no había ninguna. (En la 4.7b, el botón de Historial dice «Volver a antes», como el prototipo;
+> ESCENARIOS B5 dice «Volver a este punto»: manda el prototipo.)
+
 **Files:** Create `.../_components/tab-actividades.tsx`, `.../_components/vista-listar.tsx`, `.../_components/modal-pegar.tsx` · Test `e2e/listar.spec.ts`
 - [ ] **Step 1: Test (A3, E1–E9):** proceso vacío (crear uno nuevo desde la lista) con tres fases por
   Enter y seis actividades ACT-01…ACT-06; en la semilla: alta en Cuadre queda al final y renumera
