@@ -64,8 +64,11 @@ export interface VistoEntrada { texto: string; foco: boolean; ajeno: number }
 /** Sin foco, el borrador sigue al valor guardado. Con el foco, el valor cambia por el propio commit (Enter) y
  *  el borrador es del usuario; pero si cambió porque llegó un documento ajeno, el borrador pasa al valor
  *  nuevo: si no, al salir del campo haría commit de lo viejo y pisaría sin aviso el cambio de la otra persona.
- *  Si el documento ajeno no cambió ESTE campo, lo que se está escribiendo se conserva: su commit es un
- *  cambio sobre la copia vigente, no pisa nada (Task 4.7b). */
+ *  Lo que se compara es el valor del campo en la copia LOCAL de antes (con los cambios propios aún sin
+ *  guardar, que el conflicto descarta, spec §5.3) contra el de la copia que llega; no contra lo que la otra
+ *  persona escribió. Si ese valor no cambió, lo que se está escribiendo se conserva: su commit es un cambio
+ *  sobre la copia vigente, no pisa nada. Si cambió (porque lo cambió la otra persona, o porque se descartó un
+ *  cambio propio a ese campo), el borrador pasa al valor de la copia que llega (Task 4.7b). */
 export function borradorSigueAlValor(antes: VistoEntrada, ahora: VistoEntrada): boolean {
   if (!ahora.foco) return antes.texto !== ahora.texto || antes.foco !== ahora.foco
   return antes.ajeno !== ahora.ajeno && antes.texto !== ahora.texto
