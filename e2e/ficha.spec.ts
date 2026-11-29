@@ -52,7 +52,8 @@ const avance = (a: Actividad): string => {
 async function apagado(control: Locator, porque: string) {
   await expect(control).toHaveAttribute('aria-disabled', 'true')
   await expect(control).toHaveAttribute('title', porque)
-  await expect(control).toBeEnabled()
+  // Sin `disabled`: el que llena el tope no suelta el foco (Playwright cuenta `aria-disabled` como apagado).
+  await expect(control).not.toHaveAttribute('disabled')
 }
 
 test.describe('en la semilla', () => {
@@ -149,7 +150,7 @@ test.describe('en la semilla', () => {
     await abrirCaracterizar(page)
     await irA(page, 'ACT-04 · Investigar diferencias')
     const eventos = seccion(page, 'Eventos y ciclo')
-    await expect(eventos.locator('.ciclo .campo__ayuda')).toContainText('Se hace por cada partida sin cruce, uno tras otro.')
+    await expect(eventos.locator('.ciclo > .campo__ayuda')).toContainText('Se hace por cada partida sin cruce, uno tras otro.')
     await expect(eventos.getByRole('group', { name: '¿Cómo se hacen?' }).getByRole('button', { name: 'Uno tras otro' })).toHaveAttribute('aria-pressed', 'true')
     await expect(eventos.locator('.ev__txt')).toHaveText(['Al terminar espera «Respuesta del cliente» de Tesorería del cliente.'])
     await expect(eventos.locator('.ficha__sn')).toHaveText('1 evento · se repite')
@@ -179,7 +180,7 @@ test.describe('en la semilla', () => {
 
     // Todos a la vez: la frase del ciclo cambia.
     await eventos.getByRole('button', { name: 'Todos a la vez' }).click()
-    await expect(eventos.locator('.ciclo .campo__ayuda')).toContainText('Se hace por cada partida sin cruce, todos a la vez.')
+    await expect(eventos.locator('.ciclo > .campo__ayuda')).toContainText('Se hace por cada partida sin cruce, todos a la vez.')
     await expect.poll(async () => (await act('a_investigar')).ciclo).toEqual({ tipo: 'porCada', condicion: 'partida sin cruce', paralelo: true })
 
     // Quitar el límite.
@@ -367,8 +368,8 @@ test('A4 · en un proceso nuevo, «Caracterizar» empieza por ACT-01 y en ACT-02
   await paso(page, 'Caracterizar').click()
   await expect(titulo(page)).toHaveText('Recibir factura')
   await expect(page.locator('.ficha__cod')).toHaveText('ACT-01')
-  await page.getByLabel('Responsable (rol)').fill('Auxiliar de cuentas por pagar'); await page.getByLabel('Responsable (rol)').press('Tab')
-  await page.getByLabel('Entregable o resultado').fill('Factura radicada'); await page.getByLabel('Entregable o resultado').press('Tab')
+  await page.getByLabel('Responsable (rol)', { exact: true }).fill('Auxiliar de cuentas por pagar'); await page.getByLabel('Responsable (rol)', { exact: true }).press('Tab')
+  await page.getByLabel('Entregable o resultado', { exact: true }).fill('Factura radicada'); await page.getByLabel('Entregable o resultado', { exact: true }).press('Tab')
   await pieSiguiente(page).click()
   await expect(titulo(page)).toHaveText('Registrar radicado')
   const sug = seccion(page, 'Entradas y entregable').locator('.sug')
@@ -376,7 +377,7 @@ test('A4 · en un proceso nuevo, «Caracterizar» empieza por ACT-01 y en ACT-02
   // Y la del responsable, que suele repetirse.
   await expect(seccion(page, 'Básico').locator('.sug')).toHaveText('↳Usar «Auxiliar de cuentas por pagar» · responsable de ACT-01')
   await sug.click()
-  await expect(page.getByLabel('Entradas requeridas')).toHaveValue('Factura radicada')
+  await expect(page.getByLabel('Entradas requeridas', { exact: true })).toHaveValue('Factura radicada')
   await expect(seccion(page, 'Entradas y entregable').locator('.sug')).toHaveCount(0)
   await expect.poll(async () => { const m = await asis(); return Object.values(m.actividades).find(a => a.nombre === 'Registrar radicado')?.entradas }).toBe('Factura radicada')
 })
@@ -430,8 +431,8 @@ test.describe('topes', () => {
     const eventos = seccion(page, 'Eventos y ciclo')
     for (const b of ['+ Límite de tiempo', '+ Error', '+ Aviso', '+ Hito']) await apagado(eventos.getByRole('button', { name: b }), 'Hasta 50 eventos por actividad')
     for (const b of await eventos.getByRole('button', { name: '+ Espera' }).all()) await apagado(b, 'Hasta 50 eventos por actividad')
-    await eventos.getByRole('button', { name: '+ Hito' }).click()
-    await eventos.getByRole('button', { name: '+ Espera' }).first().click()
+    await eventos.getByRole('button', { name: '+ Hito' }).click({ force: true })
+    await eventos.getByRole('button', { name: '+ Espera' }).first().click({ force: true })
     await expect(eventos.getByRole('group', { name: '¿Qué espera?' })).toHaveCount(0)
     await expect.poll(async () => (await act('a_cuadre')).eventos.length).toBe(50)
     await expect(eventos.locator('.ev')).toHaveCount(50)
@@ -459,9 +460,13 @@ test.describe('topes', () => {
     const formatos = seccion(page, 'Formatos y adjuntos')
     await apagado(formatos.getByRole('button', { name: '+ Adjuntar formato' }), 'Hasta 50 formatos por actividad')
     await apagado(formatos.getByLabel('Usar un formato ya registrado'), 'Hasta 50 formatos por actividad')
-    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click({ force: true })
     await expect(formatos.getByRole('form', { name: 'Adjuntar formato' })).toHaveCount(0)
-    await formatos.getByLabel('Usar un formato ya registrado').selectOption({ label: 'FT-CON-01 · Formato de conciliación bancaria' })
+    // Playwright no elige en un control con `aria-disabled`: se elige como lo haría el navegador, con su evento `change`.
+    await formatos.getByLabel('Usar un formato ya registrado').evaluate((el: HTMLSelectElement) => {
+      el.value = Array.from(el.options).find(o => o.text === 'FT-CON-01 · Formato de conciliación bancaria')!.value
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     await expect.poll(async () => (await act('a_registrar')).formatos.length).toBe(50)
     await expect(formatos.locator('.fmt')).toHaveCount(50)
   })
@@ -472,7 +477,7 @@ test.describe('topes', () => {
     await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
     const agregar = seccion(page, 'Decisión').getByRole('button', { name: '+ Agregar decisión' })
     await apagado(agregar, 'Hasta 500 decisiones')
-    await agregar.click()
+    await agregar.click({ force: true })
     await expect(page.getByRole('form', { name: 'Editar decisión' })).toHaveCount(0)
 
     // Las salidas, en el editor de una decisión que ya existe.
