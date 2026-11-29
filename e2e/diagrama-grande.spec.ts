@@ -41,7 +41,6 @@ test('escribir en un proceso de 200 pasos no espera al diagrama', async ({ page 
   const diagrama = page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: /^Diagrama/ })
   await expect(diagrama.locator('.tab__alerta')).toBeVisible({ timeout: 30_000 })
   await expect(errorDiagrama(page)).toBeVisible()
-  expect(page.workers().length).toBeGreaterThanOrEqual(1)
 
   const tareas = await medirTareasLargas(page)
   // Cada vuelta cambia el documento (y pide otra revisión) y sigue escribiendo enseguida en otro campo.
@@ -54,9 +53,12 @@ test('escribir en un proceso de 200 pasos no espera al diagrama', async ({ page 
   await page.waitForTimeout(2500)
   const largas = await tareas()
   console.log('tareas largas (ms):', JSON.stringify(largas))
-  // Sin el worker, cada cambio dejaba una tarea de ~0,4–0,6 s. Un render del editor cabe de sobra.
-  expect(Math.max(0, ...largas)).toBeLessThan(200)
+  // Sin el worker (el cálculo en el hilo, como en la 4.6c), cada cambio deja una tarea de ~210–300 ms en
+  // Chromium (medido en la 4.7b); con el worker, ninguna pasa de 50 ms. 150 deja margen a los dos lados.
+  expect(Math.max(0, ...largas)).toBeLessThan(150)
   await expect(errorDiagrama(page)).toBeVisible()
+  // Se calculó fuera del hilo principal.
+  expect(page.workers().length).toBeGreaterThanOrEqual(1)
 
   // Y la revisión sigue al documento: si otra persona le pone nombre a la actividad, al llegar su versión
   // (por el conflicto) el error desaparece.
