@@ -928,8 +928,8 @@ describe('ColaGuardado · id por defecto', () => {
 
 /* Task 4.12, «Antes de empezar». Tras un `bloqueada` la cola conserva la copia rechazada y `exclusivo` no
    corre; el editor, al aplicar la recarga del bloqueo, ya la reemplazó por la del servidor: `descartar()`
-   la suelta. Las carreras: lo que esté en vuelo al descartar no puede volver a la cola ni dejar el
-   indicador en rojo, y lo programado DESPUÉS de descartar sale con normalidad. */
+   la suelta. Su contrato (revisión de la 4.12): solo vale SIN nada en vuelo ni esperando un reintento, que
+   es como la llama el editor; con algo en vuelo lanza, en vez de prometer qué pasa con esa copia. */
 describe('ColaGuardado · descartar()', () => {
   const bloqueada = { ok: false, motivo: 'bloqueada', version: 'asis' } as const
 
@@ -938,6 +938,7 @@ describe('ColaGuardado · descartar()', () => {
     c.programar('a'); await tick(800)
     expect(estados.at(-1)).toMatchObject({ estado: 'error', motivo: 'bloqueada' })
     expect(c.hayPendientes()).toBe(true)
+    expect(c.enVuelo).toBe(false)
     c.descartar()
     expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
     expect(c.estado).toMatchObject({ estado: 'guardado', pendientes: 0 })
@@ -960,6 +961,18 @@ describe('ColaGuardado · descartar()', () => {
     expect(c.rev).toBe(1)
   })
 
+  it('el uso del editor: descartar, fijarRev al de la copia adoptada y programar: sale con id nuevo y ese rev', async () => {
+    let bloquear = true
+    const { c, enviar, estados } = armar(async (_d, rev) => (bloquear ? bloqueada : { ok: true, rev: rev + 1 }))
+    c.programar('a'); await tick(800)
+    c.descartar(); c.fijarRev(5); bloquear = false
+    c.programar('fusion'); await tick(800)
+    expect(enviar).toHaveBeenCalledTimes(2)
+    expect(enviar).toHaveBeenLastCalledWith('fusion', 5, 'g2')
+    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
+    expect(c.rev).toBe(6)
+  })
+
   it('despierta a quien esperaba en ahoraMismo() lo que retenía un exclusivo', async () => {
     const { c } = armar(okMasUno)
     let soltar!: () => void
@@ -977,108 +990,29 @@ describe('ColaGuardado · descartar()', () => {
     soltar(); await ex
   })
 
-  it('carrera: la copia en vuelo al descartar que vuelve rechazada no regresa a la cola ni deja el rojo', async () => {
-    let soltar!: (r: unknown) => void
-    const { c, enviar, estados } = armar(() => new Promise(r => { soltar = r }))
+  it('contrato: con un guardado en vuelo lanza y no toca nada', async () => {
+    let soltar!: () => void
+    const { c, enviar, estados } = armar((_d, rev) => new Promise(r => { soltar = () => r({ ok: true, rev: rev + 1 }) }))
     c.programar('a'); await tick(800)
-    expect(enviar).toHaveBeenCalledTimes(1)
-    c.descartar()
-    soltar(bloqueada); await tick(0)
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
-    expect(c.hayPendientes()).toBe(false)
-    await expect(c.ahoraMismo()).resolves.toEqual({ ok: true })
-    await tick(60_000)
-    expect(enviar).toHaveBeenCalledTimes(1)
+    expect(c.enVuelo).toBe(true)
+    c.programar('b')
+    const n = estados.length
+    expect(() => c.descartar()).toThrow(/en vuelo/)
+    expect(estados.length).toBe(n)
+    soltar(); await tick(0)
+    expect(enviar).toHaveBeenLastCalledWith('b', 1, 'g2')    // 'b' no se soltó
   })
 
-  it('carrera: lo programado tras descartar sale aunque la copia descartada vuelva rechazada', async () => {
-    const soltar: ((r: unknown) => void)[] = []
-    const { c, enviar, estados } = armar((_d, rev) => new Promise(r => { soltar.push(x => r(x ?? { ok: true, rev: rev + 1 })) }))
-    c.programar('a'); await tick(800)
-    c.descartar()
-    c.programar('b'); await tick(800)
-    soltar[0](bloqueada); await tick(0)
-    expect(enviar).toHaveBeenCalledTimes(2); expect(enviar).toHaveBeenLastCalledWith('b', 0, 'g2')
-    soltar[1](undefined); await tick(0)
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
-    expect(c.rev).toBe(1)
-  })
-
-  it('carrera: una copia descartada que esperaba por un corte de red no se reintenta', async () => {
-    const { c, enviar, estados } = armar(async () => { throw sinRed() })
+  it('contrato: esperando el reintento de un corte de red también lanza', async () => {
+    const { c, estados } = armar(async () => { throw sinRed() })
     c.programar('a'); await tick(800)
     expect(estados.at(-1)).toMatchObject({ estado: 'cola' })
-    c.descartar()
-    await tick(60_000)
-    expect(enviar).toHaveBeenCalledTimes(1)
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
-    expect(c.hayPendientes()).toBe(false)
+    expect(c.enVuelo).toBe(true)
+    expect(() => c.descartar()).toThrow(/en vuelo/)
+    expect(c.estado.estado).toBe('cola')
   })
 
-  it('carrera: tras un corte, el reintento lleva lo programado después de descartar (mismo id y rev)', async () => {
-    let falla = 1
-    const { c, enviar, estados } = armar(async (_d, rev) => { if (falla-- > 0) throw sinRed(); return { ok: true, rev: rev + 1 } })
-    c.programar('a'); await tick(800)
-    c.descartar()
-    c.programar('b')
-    await tick(1000)
-    expect(enviar).toHaveBeenNthCalledWith(2, 'b', 0, 'g1')
-    // El ok de un reintento con otra copia no garantiza que entrara 'b': sale otra vez, con id nuevo.
-    await tick(0)
-    expect(enviar).toHaveBeenCalledTimes(3); expect(enviar).toHaveBeenLastCalledWith('b', 1, 'g2')
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
-  })
-
-  it('carrera: el ok dudoso de un reintento con una copia descartada no la reenvía', async () => {
-    // 'a' sale y se corta; en la espera llega 'b', que el reintento lleva con el id de 'a'; mientras
-    // viaja se descarta. Su ok es dudoso (pudo entrar 'a'): sin descartar, 'b' saldría otra vez.
-    let i = 0
-    let soltar!: () => void
-    const { c, enviar, estados } = armar((_d, rev) => (i++ === 0 ? Promise.reject(sinRed()) : new Promise(r => { soltar = () => r({ ok: true, rev: rev + 1 }) })))
-    c.programar('a'); await tick(800)
-    c.programar('b'); await tick(1000)
-    expect(enviar).toHaveBeenLastCalledWith('b', 0, 'g1')
-    c.descartar()
-    soltar(); await tick(0)
-    await tick(60_000)
-    expect(enviar).toHaveBeenCalledTimes(2)
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
-    expect(c.rev).toBe(1)
-  })
-
-  it('carrera: la copia en vuelo que entra después de descartar cuenta como guardada', async () => {
-    let soltar!: () => void
-    const { c, estados } = armar((_d, rev) => new Promise(r => { soltar = () => r({ ok: true, rev: rev + 1 }) }))
-    c.programar('a'); await tick(800)
-    c.descartar()
-    // Aún viaja: no se finge guardado, pero lo descartado ya no cuenta como cambio por guardar.
-    expect(c.estado).toMatchObject({ estado: 'guardando', pendientes: 0 })
-    soltar(); await tick(0)
-    expect(estados.at(-1)).toMatchObject({ estado: 'guardado', en: 'T', pendientes: 0 })
-    expect(c.rev).toBe(1)
-  })
-
-  it('carrera: un conflicto de la copia en vuelo se sigue entregando (el servidor cambió)', async () => {
-    let soltar!: () => void
-    const { c, conflictos } = armar(() => new Promise(r => { soltar = () => r({ ok: false, motivo: 'conflicto', rev: 4, documento: 's' }) }))
-    c.programar('a'); await tick(800)
-    c.descartar()
-    soltar(); await tick(0)
-    expect(conflictos).toEqual([['s', 4]])
-    expect(c.rev).toBe(4)
-  })
-
-  it('carrera: una excepción de la copia en vuelo se sigue relanzando, pero la copia no vuelve', async () => {
-    let soltar!: () => void
-    const { c, excepciones } = armar(() => new Promise((_r, no) => { soltar = () => no(new Redireccion()) }))
-    c.programar('a'); await tick(800)
-    c.descartar()
-    soltar(); await tick(0)
-    expect(excepciones).toHaveLength(1); expect(excepciones[0]).toBeInstanceOf(Redireccion)
-    expect(c.hayPendientes()).toBe(false)
-  })
-
-  it('sin nada que descartar no cambia nada; después de destruir no hace nada', async () => {
+  it('sin nada que descartar no cambia nada; después de destruir no hace nada (ni lanza con lo suyo en vuelo)', async () => {
     let falla = 1
     const { c, enviar, estados } = armar(async (_d, rev) => { if (falla-- > 0) throw sinRed(); return { ok: true, rev: rev + 1 } })
     c.descartar()
