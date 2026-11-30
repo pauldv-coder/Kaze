@@ -6,7 +6,8 @@ import {
   crearProceso, eliminarProceso, esErrorDeDominio, guardarProceso, obtenerProceso, cambiarVinculos, cambiarPrefijo,
   type ProcesoCargado, type ResultadoGuardado, type ResultadoPrefijo,
 } from '@/lib/data/procesos'
-import { leerAprobaciones, type SolicitudVista } from '@/lib/data/aprobaciones'
+import { crearTobe, crearVersionSiguiente, leerAprobaciones, type ResultadoVersion, type SolicitudVista } from '@/lib/data/aprobaciones'
+import { createAdminClient } from '@/lib/supabase/admin'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 
 // Una server action es un endpoint POST público: el gate de la página no la protege.
@@ -171,5 +172,49 @@ export async function cambiarPrefijoAction(id: unknown, prefijo: unknown, revEsp
     return { ok: false, error: esErrorDeDominio(e) ? e.message : 'No se pudo cambiar el prefijo' }
   }
   if (r.ok) revalidatePath('/procesos')   // la lista muestra el código
+  return r
+}
+
+/* ---------- versiones (Task 4.12, §5.7) ---------- */
+
+/**
+ * «+ Crear To-Be desde el As-Is». Sube el rev: el editor la llama SIEMPRE dentro de
+ * `cola.exclusivo(rev => …)`. `crearTobe` comprueba con la sesión que el proceso es visible antes de
+ * usar la clave de servicio (las funciones de 20260924000002 solo las ejecuta service_role). Sus códigos
+ * (`rev`, `ya_existe`, `documento`, `no_existe`, `invalido`) se devuelven tal cual; si la capa de datos
+ * lanza, el genérico de siempre.
+ */
+export async function crearTobeAction(id: unknown, revEsperada: unknown): Promise<ResultadoVersion | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id) || !esRevValido(revEsperada)) return { ok: false, error: 'Datos inválidos' }
+  let r: ResultadoVersion
+  try {
+    r = await crearTobe(supabase, createAdminClient(), { procesoId: id, rev: revEsperada })
+  } catch (e) {
+    console.error('[procesos] crearTobe falló', e)
+    return { ok: false, error: 'No se pudo crear el To-Be' }
+  }
+  if (r.ok) revalidatePath('/procesos')   // la lista muestra las versiones
+  return r
+}
+
+/**
+ * «Crear As-Is v2 para editar» (o To-Be vN+1): desde revisión o aprobado; una solicitud abierta queda
+ * retirada. Sube el rev: SIEMPRE dentro de `cola.exclusivo`. Códigos de `crearVersionSiguiente`: `rev`,
+ * `estado`, `no_existe`, `invalido`, `documento`.
+ */
+export async function crearVersionSiguienteAction(id: unknown, version: unknown, revEsperada: unknown): Promise<ResultadoVersion | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof id !== 'string' || !UUID.test(id) || (version !== 'asis' && version !== 'tobe') || !esRevValido(revEsperada)) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  let r: ResultadoVersion
+  try {
+    r = await crearVersionSiguiente(supabase, createAdminClient(), { procesoId: id, version, rev: revEsperada })
+  } catch (e) {
+    console.error('[procesos] crearVersionSiguiente falló', e)
+    return { ok: false, error: 'No se pudo crear la versión nueva' }
+  }
+  if (r.ok) revalidatePath('/procesos')
   return r
 }
