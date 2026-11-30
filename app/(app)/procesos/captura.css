@@ -446,6 +446,11 @@
     /* Original: display:none. Oculto solo a la vista (como .kz-sr): con display:none el texto salía de la
        región viva y un lector de pantalla no se enteraba de «Sin conexión» ni de «No se pudo guardar». */
     .cab-herr .kz-save__txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+    /* Salvo un error (Task 4.13): el punto rojo solo no le dice a quien mira el teléfono que no se guardó. El
+       texto se ve, en rojo, y las herramientas toman la línea entera para que quepa (el texto parte línea). */
+    .cab-herr:has(.kz-save__dot--error) { flex: 1 1 100%; min-width: 0; }
+    .cab-herr .kz-save:has(.kz-save__dot--error) { flex: 1 1 auto; min-width: 0; }
+    .cab-herr .kz-save:has(.kz-save__dot--error) .kz-save__txt { position: static; width: auto; height: auto; overflow: visible; clip: auto; clip-path: none; white-space: normal; color: var(--color-estado-mal); }
     .kz-head__top { align-items: center; }
     /* En el teléfono las herramientas van a la izquierda: anclado al ícono con right:0, el panel del Historial
        se salía de la pantalla por la izquierda (x = -262 a 400 px, visto en el e2e de B5, Task 4.7b). Se ancla a
