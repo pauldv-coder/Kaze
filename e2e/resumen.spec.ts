@@ -424,6 +424,32 @@ test('topes · los «agregar» apagados se pueden enfocar, no agregan y dicen po
   await expect(page.locator('.chip-sel[aria-disabled="true"]').first()).toHaveCSS('opacity', '0.5')
 })
 
+test('topes · pegar más de lo que cabe en un campo avisa nombrando el campo (Task 4.13)', async ({ page }) => {
+  await abrir(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const pegar = async (campo: Locator, texto: string) => {
+    await page.evaluate(t => navigator.clipboard.writeText(t), texto)
+    await campo.fill('')
+    await campo.focus()
+    await page.keyboard.press('ControlOrMeta+V')
+  }
+  // El navegador lo recorta al tope (`maxLength`) y ahora se dice, nombrando el campo.
+  const alcance = page.getByLabel('Alcance', { exact: true })
+  await pegar(alcance, 'x'.repeat(50_001))
+  await expect(page.locator('.brindis')).toHaveText('«Alcance» admite hasta 50.000 caracteres: se pegó solo el principio.')
+  expect((await alcance.inputValue()).length).toBe(50_000)
+  // Un campo de tabla, con su `aria-label` como nombre.
+  const nombre = contactos(page).getByRole('textbox', { name: 'Nombre' }).first()
+  await pegar(nombre, 'y'.repeat(50_001))
+  await expect(page.locator('.brindis')).toHaveText('«Nombre» admite hasta 50.000 caracteres: se pegó solo el principio.')
+  // Lo que cabe no avisa.
+  await expect(page.locator('.brindis')).toHaveText('', { timeout: 6_000 })
+  await pegar(alcance, 'Alcance pegado')
+  await expect(alcance).toHaveValue('Alcance pegado')
+  await page.waitForTimeout(300)
+  await expect(page.locator('.brindis')).toHaveText('')
+})
+
 test('topes · si aun así un campo pasa del tope, el aviso dice cuál', async ({ page }) => {
   await abrir(page)
   const alcance = page.getByLabel('Alcance', { exact: true })

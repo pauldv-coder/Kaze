@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avisarAlSalir, borradorCambiado, borradorSigueAlValor, enlaceDeBusqueda, fusionarTrasBloqueo, leerEntrada, textoDeEntrada } from '@/lib/captura/editor'
+import { avisarAlSalir, avisoPegadoRecortado, pegadoSeRecorta, borradorCambiado, borradorSigueAlValor, enlaceDeBusqueda, fusionarTrasBloqueo, leerEntrada, textoDeEntrada } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista } from '@/lib/captura/tipos'
 import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 
@@ -116,5 +116,22 @@ describe('un bloqueo con el foco en un campo (fusionarTrasBloqueo + borradorSigu
   })
   it('un campo de la ficha con el foco conserva lo que se escribe: la ficha se puede editar con la versión bloqueada', () => {
     expect(borradorSigueAlValor({ texto: local.objetivo, foco: true, ajeno: 0 }, { texto: proceso.objetivo, foco: true, ajeno: 1 })).toBe(false)
+  })
+})
+
+/* Task 4.13 · Pegar en un campo con tope (`maxLength`): el navegador recorta en silencio. Se avisa nombrando el campo. */
+describe('pegadoSeRecorta y avisoPegadoRecortado (Entrada)', () => {
+  it('se recorta si lo que queda más lo pegado pasa del tope (lo seleccionado se reemplaza)', () => {
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 10, tope: 10 })).toBe(false)
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 11, tope: 10 })).toBe(true)
+    expect(pegadoSeRecorta({ largo: 5, desde: 5, hasta: 5, pegado: 6, tope: 10 })).toBe(true)
+    // Con 4 caracteres seleccionados, pegar 9 en un campo de 5 deja 1 + 9 = 10: cabe justo.
+    expect(pegadoSeRecorta({ largo: 5, desde: 0, hasta: 4, pegado: 9, tope: 10 })).toBe(false)
+    // Sin selección conocida (un input numérico), cuenta como el cursor al final.
+    expect(pegadoSeRecorta({ largo: 5, desde: null, hasta: null, pegado: 6, tope: 10 })).toBe(true)
+  })
+  it('el aviso nombra el campo y el tope con separador de miles', () => {
+    expect(avisoPegadoRecortado('Alcance', 50_000)).toBe('«Alcance» admite hasta 50.000 caracteres: se pegó solo el principio.')
+    expect(avisoPegadoRecortado('', 4)).toBe('Este campo admite hasta 4 caracteres: se pegó solo el principio.')
   })
 })
