@@ -2,7 +2,8 @@
    navegador. Nada de Next, del DOM ni de `server-only`. */
 import type { EstadoCola, MotivoError, ResultadoExclusivo } from '@/lib/captura/guardado'
 import type { EntradaMapa } from '@/lib/captura/bpmn/generar'
-import type { EstadoVersion, ProcesoDoc, ProcesoVista, Version, VersionId } from '@/lib/captura/tipos'
+import type { EstadoVersion, ProcesoDoc, ProcesoVista, Version, VersionId, VersionVista } from '@/lib/captura/tipos'
+import type { ErrorVersion } from '@/lib/data/aprobaciones'
 import { bloqueada, conInfoDeVersiones, leerNumero, leerTexto, mostrarTexto, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { leerDocumento, TOPES } from '@/lib/captura/documento'
@@ -152,6 +153,77 @@ export function volverA<T>(h: Historia<T>, i: number, en: string): Historia<T> |
   const e = h.pila[i]
   if (!e) return null
   return { local: e.estado, pila: h.pila.slice(0, i).concat([{ etiqueta: 'Volvió a antes de «' + e.etiqueta + '»', estado: h.local, en }]), rehacer: [] }
+}
+
+/* ---------- deshacer con versiones bloqueadas (Task 4.12) ---------- */
+
+/** El estado de la primera versión bloqueada de `p` (As-Is antes que To-Be), o null. */
+function estadoBloqueado(p: ProcesoVista): EstadoVersion | null {
+  if (bloqueada(p.versiones.asis.estado)) return p.versiones.asis.estado
+  const t = p.versiones.tobe
+  return t && bloqueada(t.estado) ? t.estado : null
+}
+
+/** El destino de deshacer, rehacer o «Volver a antes» visto con lo vigente (`actual`). Número y estado de
+ *  cada versión, y si existe el To-Be, los decide el servidor: salen de `actual`, nunca de la copia a la
+ *  que se vuelve. Y una versión bloqueada en `actual` se queda exactamente como está. Sin esto, tras un
+ *  bloqueo que no reinició la historia (enviar a revisión va por `exclusivo`), Ctrl+Z devolvía el As-Is
+ *  anterior y con él su «Borrador»: la pantalla lo dejaba editar y el servidor respondía `bloqueada`. */
+export function respetarBloqueo(destino: ProcesoVista, actual: ProcesoVista): ProcesoVista {
+  const de = (a: VersionVista, d: VersionVista | null): VersionVista =>
+    bloqueada(a.estado) || !d ? a : { ...d, numero: a.numero, estado: a.estado }
+  const t = actual.versiones.tobe
+  return { ...destino, versiones: { asis: de(actual.versiones.asis, destino.versiones.asis), tobe: t ? de(t, destino.versiones.tobe) : null } }
+}
+
+/** ¿`a` y `b` dicen lo mismo en lo que deshacer puede cambiar con `actual` a la vista? (Sin número ni
+ *  estado, y sin las versiones bloqueadas en `actual`, que `respetarBloqueo` ya igualó.) */
+function mismoEditable(a: ProcesoVista, b: ProcesoVista, actual: ProcesoVista): boolean {
+  const libre = (p: ProcesoVista) => {
+    const d = sinInfoDeVersiones(p)
+    const t = actual.versiones.tobe
+    return { ...d, versiones: { asis: bloqueada(actual.versiones.asis.estado) ? null : d.versiones.asis, tobe: t && bloqueada(t.estado) ? null : d.versiones.tobe } }
+  }
+  return mismoJson(libre(a), libre(b))
+}
+
+/** Lo que hace deshacer, rehacer o «Volver a antes» en el editor. `etiqueta`: se aplicó un paso. `bloqueo`:
+ *  los pasos que quedaban solo tocaban una versión que ya no se edita (con ese estado), así que no se
+ *  aplica nada; esos pasos salen de la historia (no se pueden deshacer, y quedarse impediría deshacer lo
+ *  de debajo). null: no había nada. */
+export type PasoEditor =
+  | { historia: Historia<ProcesoVista>; etiqueta: string }
+  | { historia: Historia<ProcesoVista>; bloqueo: EstadoVersion }
+  | null
+
+/** `deshacerUno` o `rehacerUno` con `respetarBloqueo`: los pasos que solo tocaban una versión bloqueada se
+ *  saltan (y se quitan) hasta dar con uno que cambie algo. */
+function pasoRespetando(h: Historia<ProcesoVista>, en: string, lado: 'pila' | 'rehacer'): PasoEditor {
+  const bloqueo = estadoBloqueado(h.local)
+  let actual = h
+  for (;;) {
+    const r = lado === 'pila' ? deshacerUno(actual, en) : rehacerUno(actual, en)
+    if (!r) return bloqueo && actual !== h ? { historia: actual, bloqueo } : null
+    const local = respetarBloqueo(r.historia.local, h.local)
+    if (!bloqueo || !mismoEditable(local, h.local, h.local)) return { historia: { ...r.historia, local }, etiqueta: r.etiqueta }
+    actual = { ...actual, [lado]: actual[lado].slice(0, -1) }
+  }
+}
+
+/** Deshacer del editor (Ctrl+Z): nunca cruza lo que decide el servidor (`respetarBloqueo`). */
+export const deshacerEnEditor = (h: Historia<ProcesoVista>, en: string): PasoEditor => pasoRespetando(h, en, 'pila')
+/** Rehacer del editor (Ctrl+Y): igual que `deshacerEnEditor`. */
+export const rehacerEnEditor = (h: Historia<ProcesoVista>, en: string): PasoEditor => pasoRespetando(h, en, 'rehacer')
+
+/** «Volver a antes» del paso `i` del historial, con `respetarBloqueo`. Si con eso no cambia nada, no se
+ *  apila un regreso vacío: es un `bloqueo`. */
+export function volverAEnEditor(h: Historia<ProcesoVista>, i: number, en: string): PasoEditor {
+  const r = volverA(h, i, en)
+  if (!r) return null
+  const local = respetarBloqueo(r.local, h.local)
+  const bloqueo = estadoBloqueado(h.local)
+  if (bloqueo && mismoEditable(local, h.local, h.local)) return { historia: h, bloqueo }
+  return { historia: { ...r, local }, etiqueta: h.pila[i].etiqueta }
 }
 
 /* ---------- número y estado de cada versión ---------- */
@@ -343,6 +415,45 @@ export function leerCambioPrefijo(cola: ResultadoExclusivo | 'sin_red', accion: 
   if (!accion) return { ok: false, recargar: true, error: 'El prefijo no se cambió: ' + TEXTO_MOTIVO.respuesta + '.' }
   if (accion.ok) return { ok: true }
   if ('motivo' in accion) return { ok: false, recargar: true, error: 'Alguien más actualizó este proceso: el prefijo no se cambió. Vuelve a intentarlo.' }
+  return { ok: false, recargar: true, error: /[.!?]$/.test(accion.error) ? accion.error : accion.error + '.' }
+}
+
+/* ---------- To-Be y versión siguiente (Task 4.12) ---------- */
+
+/** La respuesta de `crearTobeAction` / `crearVersionSiguienteAction`: el `ResultadoVersion` de
+ *  lib/data/aprobaciones.ts (su `error` es un código) o el `ErrorAccion` de la acción (un mensaje). */
+export type RespuestaVersion = { ok: true; numero: number; rev: number } | { ok: false; error: string }
+/** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. */
+export type CambioVersion = { ok: true } | { ok: false; error: string; recargar: boolean }
+
+/** Cada código de las funciones (20260924000002 y `crearTobe`). Un Record: si la capa de datos suma uno,
+ *  esto no compila hasta darle su texto. `que`: «el To-Be», «el As-Is v2»… */
+const ERROR_VERSION: Record<ErrorVersion, (que: string) => { error: string; recargar: boolean }> = {
+  rev: () => ({ error: AVISO_CONFLICTO, recargar: true }),
+  estado: que => ({ error: 'No se creó ' + que + ': la versión ya no está en revisión ni aprobada. Ves su estado actual.', recargar: true }),
+  ya_existe: () => ({ error: 'Alguien más ya creó el To-Be: ves el más reciente.', recargar: true }),
+  no_existe: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.no_existe + '.', recargar: false }),
+  documento: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.estructura + '.', recargar: false }),
+  invalido: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.respuesta + '.', recargar: false }),
+}
+const esErrorVersion = (e: string): e is ErrorVersion => Object.hasOwn(ERROR_VERSION, e)
+
+/** Lo que ve el usuario tras `cola.exclusivo(rev => crear…Action(…, rev))`, como `leerCambioPrefijo`.
+ *  `cola`: lo que devolvió `exclusivo`, o 'sin_red' si rechazó por un corte (en el vaciado o en la
+ *  acción, que pudo llegar a correr: por eso recarga); `accion`, la respuesta si la acción corrió. */
+export function leerCambioVersion(cola: ResultadoExclusivo | 'sin_red', accion: RespuestaVersion | undefined, que: string): CambioVersion {
+  const sinRed = { ok: false, recargar: true, error: 'Sin conexión: no se creó ' + que + '. Vuelve a intentarlo cuando vuelva la conexión.' } as const
+  if (cola === 'sin_red') return sinRed
+  if (!cola.ok) {
+    if (cola.motivo === 'sin_conexion') return sinRed
+    // La cola ya trató el conflicto (alConflicto: lo vigente a la vista y su aviso).
+    if (cola.motivo === 'conflicto') return { ok: false, recargar: false,
+      error: 'No se creó ' + que + ': alguien más actualizó este proceso mientras se guardaban tus cambios. Vuelve a intentarlo.' }
+    return { ok: false, recargar: false, error: 'No se creó ' + que + ': tus cambios pendientes no se pudieron guardar (' + TEXTO_MOTIVO[cola.motivo] + ').' }
+  }
+  if (!accion) return { ok: false, recargar: true, error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.respuesta + '.' }
+  if (accion.ok) return { ok: true }
+  if (esErrorVersion(accion.error)) return { ok: false, ...ERROR_VERSION[accion.error](que) }
   return { ok: false, recargar: true, error: /[.!?]$/.test(accion.error) ? accion.error : accion.error + '.' }
 }
 
