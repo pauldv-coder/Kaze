@@ -330,6 +330,7 @@ test.describe('topes', () => {
     await expect(alta(page)).toHaveAttribute('aria-disabled', 'true')
     await expect(alta(page)).toHaveAttribute('readonly', '')
     await expect(alta(page)).toHaveAttribute('title', 'Hasta 500 actividades')
+    await expect(alta(page)).toHaveAccessibleDescription('Hasta 500 actividades')
     await expect(alta(page)).not.toHaveAttribute('disabled')
     await expect(alta(page)).toHaveCSS('opacity', '0.5')
     await page.keyboard.type('Otra')

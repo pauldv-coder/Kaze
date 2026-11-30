@@ -31,6 +31,15 @@ const valorDe = async (sel: Locator, texto: string): Promise<string> => {
 }
 const esAccion = (m: string, h: Record<string, string>) => m === 'POST' && !!h['next-action']
 
+/** Task 4.13: un control apagado por un tope se puede enfocar (`aria-disabled`, sin `disabled`) y dice por qué
+ *  también al lector de pantalla (`aria-describedby`), no solo en el `title`. */
+async function apagadoConMotivo(control: Locator, porque: string) {
+  await expect(control).toHaveAttribute('aria-disabled', 'true')
+  await expect(control).not.toHaveAttribute('disabled')
+  await expect(control).toHaveAttribute('title', porque)
+  await expect(control).toHaveAccessibleDescription(porque)
+}
+
 async function abrir(page: Page) {
   await page.goto(`/procesos/${id}`)
   await expect(contactos(page)).toBeVisible()
@@ -389,6 +398,29 @@ test('topes · los campos llevan maxlength y «+ Contacto» se apaga al tope', a
   await expect(page.getByPlaceholder('Nueva pregunta…')).toHaveAttribute('maxlength', '50000')
   await expect(prefijo(page)).toHaveAttribute('maxlength', '4')
   await expect(contactos(page).getByRole('button', { name: '+ Contacto' })).toBeDisabled()
+})
+
+test('topes · los «agregar» apagados se pueden enfocar, no agregan y dicen por qué al lector (Task 4.13)', async ({ page }) => {
+  const d = await doc()
+  const preguntas = Array.from({ length: 1000 }, (_, i) => ({ id: 'q_x' + i, texto: 'P' + i, origen: 'manual', resuelta: true, fecha: '2026-01-01T00:00:00.000Z' }))
+  const sesion = { id: 's_tope', fecha: '2026-01-02', participantes: Array.from({ length: 100 }, (_, i) => 'u_x' + i), notas: '' }
+  await escribirDocumentoE2E(id, { ...d, numSiguiente: 1_000_000, preguntas, sesiones: [sesion] })
+  await abrir(page)
+  const contacto = contactos(page).getByRole('button', { name: '+ Contacto' })
+  await apagadoConMotivo(contacto, 'Hasta 1000 contactos')
+  await contacto.focus()
+  await expect(contacto).toBeFocused()
+  await contacto.click({ force: true })
+  await expect(contactos(page).getByRole('textbox', { name: 'Nombre' })).toHaveCount(5)
+  const agregar = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Preguntas para la próxima sesión' }) }).getByRole('button', { name: 'Agregar' })
+  await apagadoConMotivo(agregar, 'Hasta 1000 preguntas')
+  // Los participantes que no están en la sesión llena: su chip se apaga igual.
+  const chip = page.getByRole('group', { name: 'Participantes de la sesión' }).getByRole('button').first()
+  await expect(chip).toHaveAttribute('aria-pressed', 'false')
+  await apagadoConMotivo(chip, 'Hasta 100 participantes por sesión')
+  await chip.click({ force: true })
+  await expect(chip).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('.chip-sel[aria-disabled="true"]').first()).toHaveCSS('opacity', '0.5')
 })
 
 test('topes · si aun así un campo pasa del tope, el aviso dice cuál', async ({ page }) => {

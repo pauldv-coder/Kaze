@@ -67,6 +67,8 @@ async function apagado(control: Locator, porque: string) {
   await expect(control).toHaveAttribute('title', porque)
   // Sin `disabled`: el que llena el tope no suelta el foco (Playwright cuenta `aria-disabled` como apagado).
   await expect(control).not.toHaveAttribute('disabled')
+  // Y lo dice también al lector de pantalla, no solo en el `title` (Task 4.13).
+  await expect(control).toHaveAccessibleDescription(porque)
 }
 
 test.describe('en la semilla', () => {

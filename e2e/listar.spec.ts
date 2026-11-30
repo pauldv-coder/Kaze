@@ -314,6 +314,7 @@ test.describe('topes', () => {
     await expect(campo).toHaveAttribute('aria-disabled', 'true')
     await expect(campo).toHaveAttribute('readonly', '')
     await expect(campo).toHaveAttribute('title', porque)
+    await expect(campo).toHaveAccessibleDescription(porque)
   }
   /** La semilla con `n` actividades en total (las de más, en «Sin fase») o `fases` fases. */
   async function semillaCon({ actividades, fases }: { actividades?: number; fases?: number }) {
@@ -358,6 +359,8 @@ test.describe('topes', () => {
     const agregar = page.getByRole('dialog').getByRole('button', { name: 'Agregar 1 actividades' })
     await expect(agregar).toBeDisabled()
     await expect(agregar).toHaveAttribute('title', 'Hasta 500 actividades')
+    await expect(agregar).toHaveAccessibleDescription('Hasta 500 actividades')
+    await expect(agregar).not.toHaveAttribute('disabled')
   })
 
   test('con 498 actividades, pegar tres en el tablero agrega las dos que caben y lo dice', async ({ page }) => {
@@ -404,6 +407,11 @@ test.describe('topes', () => {
     const nueva = page.getByRole('button', { name: '+ Nueva fase' })
     await expect(nueva).toBeDisabled()
     await expect(nueva).toHaveAttribute('title', 'Hasta 1000 fases')
+    // Task 4.13: se puede enfocar y lo dice al lector; pulsarlo no abre el campo.
+    await expect(nueva).toHaveAccessibleDescription('Hasta 1000 fases')
+    await expect(nueva).not.toHaveAttribute('disabled')
+    await nueva.click({ force: true })
+    await expect(page.getByRole('textbox', { name: 'Nombre de la nueva fase' })).toHaveCount(0)
   })
 
   test('con 999 fases, la que llena el tope deja el foco en su campo, y tras deshacer el campo no vuelve a robarlo', async ({ page }) => {

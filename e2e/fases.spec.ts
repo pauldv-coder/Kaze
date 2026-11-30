@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E } from './_datos'
 
 /* Task 4.8 · La pestaña Fases (ESCENARIOS D2, y el camino de D1: `ir('fases', null, { fase })`).
@@ -22,6 +22,15 @@ const cuadre = async (): Promise<FaseDoc> => {
 const fase = (page: Page, n: number, nombre: string) => page.getByRole('region', { name: `Fase ${n}: ${nombre}` })
 const entregables = (page: Page) => page.locator('#fg-f_cuadre')
 const brindis = (page: Page) => page.locator('.brindis')
+
+/** Task 4.13: un control apagado por un tope se puede enfocar (`aria-disabled`, sin `disabled`) y dice por qué
+ *  también al lector de pantalla (`aria-describedby`), no solo en el `title`. */
+async function apagadoConMotivo(control: Locator, porque: string) {
+  await expect(control).toHaveAttribute('aria-disabled', 'true')
+  await expect(control).not.toHaveAttribute('disabled')
+  await expect(control).toHaveAttribute('title', porque)
+  await expect(control).toHaveAccessibleDescription(porque)
+}
 
 async function abrirFases(page: Page) {
   await page.goto(`/procesos/${id}`)
@@ -184,7 +193,10 @@ test('topes (spec §5.3): con 100 entregables, «Agregar» se apaga y dice por q
   await abrirFases(page)
   const agregar = page.getByRole('button', { name: /^Agregar «Reporte de partidas sin cruce»/ })
   await expect(agregar).toBeDisabled()
-  await expect(agregar).toHaveAttribute('title', 'Hasta 100 entregables por fase')
+  await apagadoConMotivo(agregar, 'Hasta 100 entregables por fase')
+  await expect(agregar).toHaveCSS('opacity', '0.5')
+  await agregar.click({ force: true })
+  await expect.poll(async () => (await cuadre()).entregables.length).toBe(100)
 })
 
 test('topes (spec §5.3): con 1000 fases, «+ Nueva fase» se apaga y dice por qué', async ({ page }, info) => {
@@ -198,5 +210,5 @@ test('topes (spec §5.3): con 1000 fases, «+ Nueva fase» se apaga y dice por q
   await abrirFases(page)
   const nueva = page.getByRole('button', { name: '+ Nueva fase' })
   await expect(nueva).toBeDisabled()
-  await expect(nueva).toHaveAttribute('title', 'Hasta 1000 fases')
+  await apagadoConMotivo(nueva, 'Hasta 1000 fases')
 })
