@@ -164,6 +164,16 @@ function estadoBloqueado(p: ProcesoVista): EstadoVersion | null {
   return t && bloqueada(t.estado) ? t.estado : null
 }
 
+/** El estado de la versión bloqueada en `actual` que `destino` cambiaba (la que el paso saltado tocaba), o el de
+ *  `estadoBloqueado`. Con el As-Is aprobado y el To-Be en revisión, un paso del To-Be avisa «en revisión». */
+function estadoTocado(destino: ProcesoVista, actual: ProcesoVista): EstadoVersion | null {
+  const d = sinInfoDeVersiones(destino).versiones, a = sinInfoDeVersiones(actual).versiones
+  const { asis, tobe } = actual.versiones
+  if (bloqueada(asis.estado) && !mismoJson(d.asis, a.asis)) return asis.estado
+  if (tobe && bloqueada(tobe.estado) && !mismoJson(d.tobe, a.tobe)) return tobe.estado
+  return estadoBloqueado(actual)
+}
+
 /** El destino de deshacer, rehacer o «Volver a antes» visto con lo vigente (`actual`). Número y estado de
  *  cada versión, y si existe el To-Be, los decide el servidor: salen de `actual`, nunca de la copia a la
  *  que se vuelve. Y una versión bloqueada en `actual` se queda exactamente como está. Sin esto, tras un
@@ -200,12 +210,14 @@ export type PasoEditor =
  *  saltan (y se quitan) hasta dar con uno que cambie algo. */
 function pasoRespetando(h: Historia<ProcesoVista>, en: string, lado: 'pila' | 'rehacer'): PasoEditor {
   const bloqueo = estadoBloqueado(h.local)
+  let tocado: EstadoVersion | null = null   // el de la versión que tocaba el primer paso saltado
   let actual = h
   for (;;) {
     const r = lado === 'pila' ? deshacerUno(actual, en) : rehacerUno(actual, en)
-    if (!r) return bloqueo && actual !== h ? { historia: actual, bloqueo } : null
+    if (!r) return bloqueo && actual !== h ? { historia: actual, bloqueo: tocado ?? bloqueo } : null
     const local = respetarBloqueo(r.historia.local, h.local)
     if (!bloqueo || !mismoEditable(local, h.local, h.local)) return { historia: { ...r.historia, local }, etiqueta: r.etiqueta }
+    tocado ??= estadoTocado(r.historia.local, h.local)
     actual = { ...actual, [lado]: actual[lado].slice(0, -1) }
   }
 }
@@ -222,7 +234,7 @@ export function volverAEnEditor(h: Historia<ProcesoVista>, i: number, en: string
   if (!r) return null
   const local = respetarBloqueo(r.local, h.local)
   const bloqueo = estadoBloqueado(h.local)
-  if (bloqueo && mismoEditable(local, h.local, h.local)) return { historia: h, bloqueo }
+  if (bloqueo && mismoEditable(local, h.local, h.local)) return { historia: h, bloqueo: estadoTocado(r.local, h.local) ?? bloqueo }
   return { historia: { ...r, local }, etiqueta: h.pila[i].etiqueta }
 }
 
@@ -272,6 +284,16 @@ export function fusionarTrasBloqueo(local: ProcesoVista, servidor: ProcesoDoc, i
   const tobe = st === null ? null : (!loc.versiones.tobe || (info.tobe !== null && bloqueada(info.tobe.estado)) ? st : loc.versiones.tobe)
   const doc: ProcesoDoc = { ...loc, versiones: { asis, tobe } }
   return { proceso: conInfoDeVersiones(doc, info), difiere: !mismoJson(doc, servidor) }
+}
+
+/** Un guardado rechazado con `estructura` porque el To-Be existe en el servidor y no en la copia local, o al
+ *  revés (se creó y su recarga falló; revisión de la 4.12): lo que el servidor tiene manda sobre la
+ *  existencia del To-Be, y el As-Is y la ficha locales se quedan (como tras un bloqueo, `fusionarTrasBloqueo`;
+ *  también una versión bloqueada sale del servidor). Nunca se arma un To-Be local: `crearTobe` saca ids
+ *  nuevos del As-Is GUARDADO. null si no hay desacuerdo sobre el To-Be (el `estructura` es por otra cosa). */
+export function curarTobe(local: ProcesoVista, servidor: ProcesoDoc, info: InfoVersiones): { proceso: ProcesoVista; difiere: boolean } | null {
+  if ((local.versiones.tobe === null) === (servidor.versiones.tobe === null)) return null
+  return fusionarTrasBloqueo(local, servidor, info)
 }
 
 /* ---------- enlace: pestaña, subvista y versión en la URL ---------- */
@@ -429,9 +451,9 @@ export type CambioVersion = { ok: true } | { ok: false; error: string; recargar:
 /** Cada código de las funciones (20260924000002 y `crearTobe`). Un Record: si la capa de datos suma uno,
  *  esto no compila hasta darle su texto. `que`: «el To-Be», «el As-Is v2»… */
 const ERROR_VERSION: Record<ErrorVersion, (que: string) => { error: string; recargar: boolean }> = {
-  rev: () => ({ error: AVISO_CONFLICTO, recargar: true }),
+  rev: que => ({ error: 'Alguien más actualizó este proceso: no se creó ' + que + '. Vuelve a intentarlo.', recargar: true }),
   estado: que => ({ error: 'No se creó ' + que + ': la versión ya no está en revisión ni aprobada. Ves su estado actual.', recargar: true }),
-  ya_existe: () => ({ error: 'Alguien más ya creó el To-Be: ves el más reciente.', recargar: true }),
+  ya_existe: () => ({ error: 'El To-Be ya existe: ves el más reciente.', recargar: true }),
   no_existe: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.no_existe + '.', recargar: false }),
   documento: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.estructura + '.', recargar: false }),
   invalido: que => ({ error: 'No se creó ' + que + ': ' + TEXTO_MOTIVO.respuesta + '.', recargar: false }),
