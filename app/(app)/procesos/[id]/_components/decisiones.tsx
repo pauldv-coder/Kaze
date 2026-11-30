@@ -8,13 +8,16 @@
      llena el tope conserva el foco, como en la 4.9) y su `title` nombra la lista. Los textos llevan `maxLength`
      (Entrada y Campo lo ponen).
    - El foco: el editor abre con el foco en «¿Qué se decide?» (o donde lo pida `foco`, como en el prototipo), y
-     al cerrarlo vuelve a «Editar» o a «+ Agregar decisión». En el prototipo caía al `body`.
+     al cerrarlo vuelve a «Editar» (el de la decisión recién guardada, si era nueva) o, si se canceló una nueva, a
+     «+ Agregar decisión». En el prototipo caía al `body`.
+   - «Mantener así» deja en `aceptados` solo lo que la revisión aún reporta, sin repetir (`aceptadosAlMantener`):
+     el prototipo concatenaba, y los ids viejos de cada renumeración se acumulaban hasta pasar del tope.
    - «Propuesta por la IA» sin «, a partir de: …»: `Decision` no tiene `evidencia` (tipos.ts; el lector del documento
      la descarta), así que esa rama del prototipo no puede darse. La IA no está en esta fase. */
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Boton, TarjetaDecision } from '@/components/kaze'
 import { clonar, faseDe, nuevaDecision, secuencia } from '@/lib/captura/modelo'
-import { topeDecisiones, topeSalidas } from '@/lib/captura/ficha'
+import { aceptadosAlMantener, topeDecisiones, topeSalidas } from '@/lib/captura/ficha'
 import type { ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { Decision, VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
@@ -125,7 +128,7 @@ function ItemDecision({ d, seq, bloq, cambiar, editando, onEditar, onFinEdicion,
       {borrar && <Confirmar texto={'¿Eliminar la decisión «' + d.pregunta + '»?'} onSi={() => { cambiar('Eliminó la decisión «' + d.pregunta + '»', (_p, m) => { m.decisiones = m.decisiones.filter(x => x.clave !== d.clave) }); setBorrar(false) }} onNo={() => setBorrar(false)} />}
       <TarjetaDecision {...d} estado={d.estado === 'sugerencia' ? 'sugerencia' : d.estado} secuencia={seq}
         onEditar={bloq ? undefined : () => onEditar({})}
-        onMantener={bloq ? undefined : ids => upd('Mantuvo la decisión «' + d.pregunta + '»', x => { x.aceptados = (x.aceptados || []).concat(ids) })}
+        onMantener={bloq ? undefined : ids => upd('Mantuvo la decisión «' + d.pregunta + '»', (x, m) => { x.aceptados = aceptadosAlMantener(x, secuencia(m), ids) })}
         onReasignarOrigen={bloq ? undefined : () => onEditar({ foco: 'origen' })}
         onEliminar={bloq ? undefined : () => setBorrar(true)}
         onMarcarRetrabajo={bloq ? undefined : i => upd('Marcó un retrabajo en «' + d.pregunta + '»', x => { x.salidas[i].clase = 'retrabajo' })}
@@ -134,18 +137,24 @@ function ItemDecision({ d, seq, bloq, cambiar, editando, onEditar, onFinEdicion,
   )
 }
 
-/** Al cerrar el editor, el foco vuelve a la acción que lo abrió: «Editar» de esa decisión o «+ Agregar
- *  decisión». `cerrada` es la clave de la decisión que se editaba (o `__nueva`). */
+/** Al cerrar el editor, el foco va al «Editar» de la decisión que se editaba; si era una nueva, al de la que
+ *  se acaba de guardar (con la clave de su borrador), y si se canceló, a «+ Agregar decisión», que vuelve a
+ *  estar (revisión de la 4.10: tras guardar una nueva, «+ Agregar decisión» ya no existe y el foco caía al
+ *  `body`). */
 function useFocoAlCerrar(edit: Edicion | null) {
   const raiz = useRef<HTMLDivElement>(null)
-  const previa = useRef<string | null>(null)
+  const previa = useRef<{ clave: string; nueva: boolean } | null>(null)
   useEffect(() => {
     const cerrada = previa.current
-    previa.current = edit ? edit.clave : null
-    if (edit || !cerrada || !raiz.current) return
-    const caja = cerrada === '__nueva' ? raiz.current.querySelector('.dec-vacia') : raiz.current.querySelector('[data-decision="' + CSS.escape(cerrada) + '"]')
-    const boton = caja && Array.from(caja.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === (cerrada === '__nueva' ? '+ Agregar decisión' : 'Editar'))
-    boton?.focus()
+    previa.current = edit ? { clave: edit.clave === '__nueva' && edit.d ? edit.d.clave : edit.clave, nueva: edit.clave === '__nueva' } : null
+    const caja = raiz.current
+    if (edit || !cerrada || !caja) return
+    const boton = (sel: string, texto: string) => {
+      const zona = caja.querySelector(sel)
+      return zona ? Array.from(zona.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === texto) : undefined
+    }
+    const destino = boton('[data-decision="' + CSS.escape(cerrada.clave) + '"]', 'Editar') ?? (cerrada.nueva ? boton('.dec-vacia', '+ Agregar decisión') : undefined)
+    destino?.focus()
   }, [edit])
   return raiz
 }

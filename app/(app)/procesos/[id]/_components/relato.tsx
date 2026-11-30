@@ -6,13 +6,15 @@
    - El paso lo narra `narrar`, que la vista Caracterizar arma UNA vez por versión con `narradorDePasos`
      (Task 4.6c): `narrarActividad` rehacía el flujo, la frecuencia común y los anexos en cada llamada.
    - La agrupación de las ramas es `bloquesDelRelato` (lib/captura/ficha.ts), pura y con su test.
+   - «Escribir mi propio texto» parte del automático recortado a `TOPES.texto` (`semillaDelRelato`): el automático
+     junta varios campos de la ficha y no pasa por el `maxLength` de un campo (revisión de la 4.10).
    - El foco: «Escribir mi propio texto» lo lleva a «Tu texto para este paso», y «Volver al texto automático»
      lo devuelve a «Escribir mi propio texto». En el prototipo los dos botones desaparecían con el foco
      dentro, que caía al `body`. */
 import { Fragment, useEffect, useRef } from 'react'
 import { Boton } from '@/components/kaze'
 import { tieneValor } from '@/lib/captura/modelo'
-import { bloquesDelRelato } from '@/lib/captura/ficha'
+import { bloquesDelRelato, semillaDelRelato } from '@/lib/captura/ficha'
 import type { Fragmento, PasoNarrado } from '@/lib/captura/narrador'
 import type { Cambiar } from '../editor'
 import type { VersionVista } from '@/lib/captura/tipos'
@@ -74,7 +76,7 @@ export function VistaRelato({ modelo, clave, bloq, cambiar, etq, narrar }: Vista
           </>
         ) : <p className="campo__ayuda">El documento Word cuenta cada paso así, en tercera persona, con los datos de esta ficha. Lo que falta confirmar sale en color.</p>}
         <Relato paso={paso} />
-        {!propio && !bloq && <div className="kz-row relato__acc"><Boton tamano="sm" onClick={() => { enfocar.current = 'texto'; poner(paso.automatico || a.nombre, 'Escribió su propio texto del procedimiento') }}>Escribir mi propio texto</Boton>
+        {!propio && !bloq && <div className="kz-row relato__acc"><Boton tamano="sm" onClick={() => { enfocar.current = 'texto'; poner(semillaDelRelato(paso, a.nombre), 'Escribió su propio texto del procedimiento') }}>Escribir mi propio texto</Boton>
           <span className="nota">Parte del texto automático; lo que escribas reemplaza el párrafo de este paso.</span></div>}
       </> : <p className="vacio">Cuando la ubiques en una fase, aquí verás cómo se cuenta en el procedimiento.</p>}
     </section>

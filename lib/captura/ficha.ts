@@ -10,7 +10,8 @@
      documento, y un `javascript:` en un `href` se ejecutaría al pulsarlo. */
 import { TOPES } from './documento'
 import { esNumero, finito } from './leer'
-import type { Parrafo } from './narrador'
+import { revisarDecision, type ActividadSecuenciada, type DecisionRevisar } from './secuencia'
+import type { Parrafo, PasoNarrado } from './narrador'
 import type { Actividad, Decision, Numero, Version } from './tipos'
 
 /** `tamanoLegible` de archivos.js:88-92. */
@@ -75,4 +76,22 @@ export function bloquesDelRelato(parrafos: Parrafo[]): BloqueRelato[] {
     } else bloques.push({ ...q, k: i })
   })
   return bloques
+}
+
+/** Con qué texto empieza «Tu texto para este paso» («Escribir mi propio texto», actividades.jsx:70): el
+ *  automático del paso, o el nombre si no hay. Recortado a `TOPES.texto` (revisión de la 4.10): el automático
+ *  junta varios campos de la ficha, cada uno de hasta ese tope, y se escribe sin pasar por el `maxLength` de un
+ *  campo; uno más largo daba `estructura` y paraba todos los guardados siguientes. */
+export const semillaDelRelato = (paso: Pick<PasoNarrado, 'automatico'>, nombre: string): string =>
+  (paso.automatico || nombre).slice(0, TOPES.texto)
+
+/** Los `aceptados` de una decisión tras «Mantener así» con los motivos `nuevos` (decisiones.jsx:92 los
+ *  concatenaba): solo los que la revisión de la secuencia de ahora sigue reportando, sin repetir y hasta
+ *  `TOPES.listaInterna`. Los ids llevan números de paso: sin limpiar, cada renumeración dejaba ids muertos que se
+ *  acumulaban hasta pasar del tope y dar `estructura` (revisión de la 4.10). */
+export function aceptadosAlMantener(d: DecisionRevisar, seq: ActividadSecuenciada[], nuevos: string[]): string[] {
+  const vigentes = new Set(revisarDecision({ ...d, aceptados: [] }, seq).map(m => m.id))
+  const out: string[] = []
+  for (const id of (d.aceptados || []).concat(nuevos)) if (vigentes.has(id) && !out.includes(id)) out.push(id)
+  return out.slice(0, TOPES.listaInterna)
 }

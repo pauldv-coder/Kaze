@@ -146,8 +146,8 @@ describe('aceptadosAlMantener: «Mantener así» no acumula ids viejos (revisió
     const viejos = { ...d, aceptados: ['atras:0:5>3', 'atras:0:2>1', 'origen-sin-fase:zz'] }
     expect(aceptadosAlMantener(viejos, seq, vigente)).toEqual(['atras:0:2>1'])
   })
-  it('nunca pasa de TOPES.listaInterna', () => {
-    const muchos = { ...d, aceptados: Array.from({ length: TOPES.listaInterna + 20 }, (_, i) => 'atras:0:' + i) }
-    expect(aceptadosAlMantener(muchos, seq, ['atras:0:2>1']).length).toBeLessThanOrEqual(TOPES.listaInterna)
+  it('con más ids muertos que TOPES.listaInterna (los que dejaron las renumeraciones), queda dentro del tope: solo lo vigente', () => {
+    const muchos = { ...d, aceptados: Array.from({ length: TOPES.listaInterna + 20 }, (_, i) => 'atras:0:' + i + '>0') }
+    expect(aceptadosAlMantener(muchos, seq, ['atras:0:2>1', 'atras:0:2>1'])).toEqual(['atras:0:2>1'])
   })
 })

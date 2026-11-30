@@ -474,6 +474,19 @@ test.describe('topes', () => {
     await expect(relato(page).getByLabel('Tu texto para este paso')).toHaveAttribute('maxlength', '50000')
   })
 
+  test('«Escribir mi propio texto» con la descripción en el tope: el texto propio queda en el tope y los guardados siguen', async ({ page }) => {
+    const d = await doc()
+    d.versiones.asis.actividades.a_investigar.descripcion = 'x'.repeat(50_000)
+    await escribirDocumentoE2E(id!, d)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-04 · Investigar diferencias')
+    await relato(page).getByRole('button', { name: 'Escribir mi propio texto' }).click()
+    await expect.poll(async () => (await act('a_investigar')).relato?.length).toBe(50_000)
+    await page.getByLabel('Departamento', { exact: true }).fill('Tesorería')
+    await page.getByLabel('Departamento', { exact: true }).press('Tab')
+    await expect.poll(async () => (await act('a_investigar')).departamento).toBe('Tesorería')
+  })
+
   test('con 50 eventos en la actividad, los «agregar» de eventos se apagan y dicen por qué', async ({ page }) => {
     await semillaCon({ eventos: ['a_cuadre', 50] })
     await abrirCaracterizar(page)

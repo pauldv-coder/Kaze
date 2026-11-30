@@ -65,16 +65,17 @@ export function VistaTabla({ proc, modelo, version, bloq, cambiar, seleccion, ir
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.altKey)) { e.preventDefault(); commit(); enfocar(i + 1, c) }
     if (e.key === 'ArrowUp' && !e.altKey) { e.preventDefault(); commit(); enfocar(i - 1, c) }
   }
-  const set = (clave: string, campo: CampoCelda, et: string) => (v: unknown) => {
+  /** Guarda la celda con su tipo (como `cambiarCampo` de la ficha), salvo que sea el segundo guardado de lo mismo. */
+  const guardarCelda = <K extends CampoCelda>(clave: string, campo: K, et: string, v: Actividad[K]) => {
     const marca = clave + ':' + campo, json = JSON.stringify(v)
     if (recien.current.get(marca) === json) return
     recien.current.set(marca, json)
-    cambiar('Editó ' + et, (_p, m) => {
-      const a = m.actividades[clave]
-      if (a) (a as unknown as Record<CampoCelda, unknown>)[campo] = v
-    })
+    cambiar('Editó ' + et, (_p, m) => { const a = m.actividades[clave]; if (a) a[campo] = v })
   }
-  const setNumero = (clave: string, campo: 'tProceso' | 'tEspera', et: string) => (v: unknown) => { if (numeroDeFicha(v).ok) set(clave, campo, et)(v) }
+  /** Las celdas de texto: lo que lee `Entrada` es texto, «?», N/A o vacío (`Texto` de tipos.ts). */
+  const set = (clave: string, campo: 'responsable' | 'entregable', et: string) => (v: unknown) =>
+    guardarCelda(clave, campo, et, typeof v === 'string' ? v : null)
+  const setNumero = (clave: string, campo: 'tProceso' | 'tEspera', et: string) => (v: unknown) => { const r = numeroDeFicha(v); if (r.ok) guardarCelda(clave, campo, et, r.valor) }
   const agregar = (todos: string[]) => {
     const { nombres, recortada } = nombresQueCaben(modelo, todos)
     if (recortada) avisar(AVISO_TOPE_ACTIVIDADES)
@@ -108,7 +109,7 @@ export function VistaTabla({ proc, modelo, version, bloq, cambiar, seleccion, ir
               return (
                 <tr key={s.clave} data-clave={s.clave} className={cx(a.estado === 'sugerencia' && 'kz-grid__row--ia', seleccion === s.clave && 'kz-grid__row--sel')}>
                   <td className="kz-grid__id"><button type="button" className="celda-id" onClick={() => abrir(s.clave)} aria-label={'Abrir la ficha de ' + a.nombre}>{s.codigo || '—'}</button></td>
-                  <td className="kz-grid__name"><Entrada data-f={i} data-c={1} aria-label="Actividad" className="celda celda--nombre" disabled={bloq} valor={a.nombre} onCommit={v => { if (v) set(s.clave, 'nombre', 'el nombre')(v) }} onTecla={tecla(i, 1, s.clave)} /></td>
+                  <td className="kz-grid__name"><Entrada data-f={i} data-c={1} aria-label="Actividad" className="celda celda--nombre" disabled={bloq} valor={a.nombre} onCommit={v => { if (typeof v === 'string' && v) guardarCelda(s.clave, 'nombre', 'el nombre', v) }} onTecla={tecla(i, 1, s.clave)} /></td>
                   <td><select data-f={i} data-c={2} aria-label="Fase" className="celda" disabled={bloq} value={f ? f.id : '__sin'} onChange={e => { const fase = e.target.value; cambiar('Cambió de fase «' + a.nombre + '»', (_p, m) => { ponerEnFase(m, s.clave, fase) }) }}>
                     {modelo.fases.map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}<option value="__sin">Sin fase</option></select></td>
                   <td><Entrada data-f={i} data-c={3} aria-label="Responsable" list="roles-lista" modo="especial" className="celda" disabled={bloq} valor={a.responsable} onCommit={set(s.clave, 'responsable', 'el responsable')} onTecla={tecla(i, 3, s.clave)} /></td>

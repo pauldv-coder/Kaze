@@ -246,6 +246,9 @@
   .fmt__meta { font-size: 11.5px; line-height: 16px; color: var(--color-apagado); overflow-wrap: anywhere; }
   .fmt__acc { flex: none; gap: 10px; }
   .fmt__reusar { width: auto; max-width: 100%; padding-block: 5px; font-size: 12.5px; }
+  /* En el tope (spec §5.3) se apagan con aria-disabled, no con disabled (no sueltan el foco): que se vea, como
+     .kz-btn[aria-disabled] y el alta del tablero (kaze.css). */
+  .fmt__reusar[aria-disabled="true"], .alta__in[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   .fmt-form { display: flex; flex-direction: column; gap: var(--kz-spacing-3); padding: var(--kz-spacing-3); border: 2px solid var(--color-tinta); border-radius: var(--kz-radius-lg); }
   .fmt-drop { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px dashed var(--color-apagado); border-radius: var(--kz-radius-md); font-size: 12.5px; line-height: 1.5; }
   .evs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--kz-spacing-3); }
