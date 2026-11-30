@@ -313,6 +313,50 @@ test.describe('en la semilla', () => {
     await expect.poll(async () => (await asis()).decisiones.find(d => d.origen === 'a_enviar')?.pregunta).toBe('¿El cliente pidió el informe en PDF?')
   })
 
+  test('quitar un evento o un formato y eliminar la decisión no sueltan el foco (Task 4.13)', async ({ page }) => {
+    const enfocadoDentro = (zona: Locator) => zona.evaluate(z => z.contains(document.activeElement) && document.activeElement !== document.body)
+    await abrirCaracterizar(page)
+    // Eventos: con dos en «Mientras se hace», quitar el primero deja el foco en el siguiente; quitar el último, en el
+    // primer «+ …» de la columna.
+    await irA(page, 'ACT-04 · Investigar diferencias')
+    const eventos = seccion(page, 'Eventos y ciclo')
+    await eventos.getByRole('button', { name: '+ Límite de tiempo' }).click()
+    await eventos.getByRole('button', { name: '+ Error' }).click()
+    const durante = eventos.locator('.evs__col').filter({ has: page.getByRole('heading', { name: 'Mientras se hace' }) })
+    await expect(durante.locator('.ev')).toHaveCount(2)
+    await durante.locator('.ev').first().getByRole('button', { name: 'Quitar' }).click()
+    await expect(durante.locator('.ev')).toHaveCount(1)
+    expect(await enfocadoDentro(durante.locator('.ev'))).toBe(true)
+    await page.keyboard.press('Tab')   // del «Editar»/«Listo» al «Quitar» del que queda
+    await expect(durante.locator('.ev').getByRole('button', { name: 'Quitar' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(durante.locator('.ev')).toHaveCount(0)
+    await expect(durante.getByRole('button', { name: '+ Límite de tiempo' })).toBeFocused()
+    await expect.poll(async () => (await act('a_investigar')).eventos.map(e => e.tipo)).toEqual(['mensaje'])
+
+    // Formatos: igual, el siguiente de la lista o, sin ninguno, «+ Adjuntar formato».
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByLabel('Usar un formato ya registrado').selectOption({ label: 'FT-CON-02 · Registro de partidas conciliatorias' })
+    await expect(formatos.locator('.fmt')).toHaveCount(2)
+    await formatos.locator('.fmt').first().getByRole('button', { name: 'Quitar' }).click()
+    await expect(formatos.locator('.fmt')).toHaveCount(1)
+    expect(await enfocadoDentro(formatos.locator('.fmt'))).toBe(true)
+    await formatos.locator('.fmt').getByRole('button', { name: 'Quitar' }).click()
+    await expect(formatos.locator('.fmt')).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
+
+    // Decisión: cancelar la confirmación vuelve a «Eliminar decisión»; eliminarla, a «+ Agregar decisión».
+    const decision = seccion(page, 'Decisión')
+    await decision.getByRole('button', { name: 'Eliminar decisión' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
+    await expect(decision.getByRole('button', { name: 'Eliminar decisión' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
+    await expect(decision.getByRole('button', { name: '+ Agregar decisión' })).toBeFocused()
+    await expect.poll(async () => (await asis()).decisiones.filter(d => d.origen === 'a_revisar')).toEqual([])
+  })
+
   test('decisiones por ubicar: una sin origen se abre desde el aviso y se ubica después de una actividad', async ({ page }) => {
     const d = await doc()
     d.versiones.asis.decisiones[0].origen = null
