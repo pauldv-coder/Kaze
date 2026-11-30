@@ -116,6 +116,8 @@ function uuid(): string {
  *    quienes esperan en `ahoraMismo()`/`exclusivo()`, o si nadie espera, a `alExcepcion`. Nunca queda
  *    como rechazo suelto ni deja la cola en un estado imposible.
  *  - `exclusivo(fn)` corre las acciones que suben el rev sin cruzarse con un guardado (§5.2).
+ *  - `descartar()` suelta lo programado hasta ahora (la copia rechazada por un bloqueo, por ejemplo)
+ *    cuando el editor la reemplazó por la del servidor; lo que estuviera en vuelo ya no vuelve a la cola.
  *  - `destruir()` (desmontaje) sigue intentando en silencio hasta guardar o hasta 2 minutos.
  *  - El rev solo sube (el del servidor es monótono): ni una respuesta ni un `fijarRev` tardíos lo bajan. */
 export class ColaGuardado<D> {
@@ -123,6 +125,7 @@ export class ColaGuardado<D> {
   private readonly op: OpcionesCola<D>
   private n = 0                   // llamadas a programar()
   private confirmados = 0         // las copias hasta esta se saben guardadas (o descartadas)
+  private descartadas = 0         // las copias hasta esta las soltó descartar(): ninguna vuelve a la cola
   private pendiente: Copia<D> | null = null
   private temporizador: ReturnType<typeof setTimeout> | null = null
   private ocupada = false         // hay una cadena de envío (con sus reintentos) en marcha
@@ -224,6 +227,32 @@ export class ColaGuardado<D> {
     }
   }
 
+  /** El editor reemplazó su copia por la del servidor (al aplicar la recarga de un bloqueo, o la de una
+   *  versión nueva creada en el servidor): todo lo programado hasta ahora deja de importar, porque ya no
+   *  está en pantalla y lo que valía de ello va en la copia nueva, que el editor programa después.
+   *  - Lo pendiente (también la copia que paró la cola, `bloqueada` u otro motivo) se suelta y se quita
+   *    el error: el indicador deja de estar en rojo y `ahoraMismo()`/`exclusivo()` vuelven a correr.
+   *  - Lo que esté en vuelo sigue su curso, pero no vuelve: si entra, cuenta como guardado; si vuelve
+   *    rechazado, ni se conserva ni para la cola; si su ok es dudoso (reintento con otra copia), no se
+   *    reenvía; y si espera por un corte de red, no se reintenta (salvo que haya algo programado después,
+   *    que sale en su lugar con el mismo id y rev, como siempre). Un conflicto o una excepción suyos se
+   *    siguen entregando: dicen algo del servidor o de la sesión, no de la copia.
+   *  - Lo programado después de descartar se guarda con normalidad.
+   *  Tras `destruir()` no hace nada. */
+  descartar(): void {
+    if (this.destruida) return
+    this.descartadas = this.n
+    this.confirmados = Math.max(this.confirmados, this.n)
+    this.pendiente = null
+    this.limpiarTemporizador()
+    this.detenida = null
+    try {
+      this.emitir()
+    } finally {
+      this.avisar()                             // quien esperaba lo retenido por un exclusivo() vuelve a mirar
+    }
+  }
+
   /** Desmontaje del editor. Lo que esperaba la demora sale ya, y una espera por corte de red se corta con
    *  un intento en el acto. Desmontar no es descargar la página: lo que no entre sigue reintentándose en
    *  silencio, con la última copia, hasta guardar o hasta 2 minutos (spec §5.2), y después no queda
@@ -275,7 +304,8 @@ export class ColaGuardado<D> {
     try { this.op.alExcepcion(error) } catch (e) { queueMicrotask(() => { throw e }) }
   }
 
-  private restaurar(copia: Copia<D>) { if (this.pendiente === null) this.pendiente = copia }
+  /** La copia vuelve a la cola, salvo que ya haya otra más nueva o que `descartar()` la soltara. */
+  private restaurar(copia: Copia<D>) { if (this.pendiente === null && copia.n > this.descartadas) this.pendiente = copia }
 
   private reintentable(error: unknown): boolean {
     try { return this.op.esReintentable(error) === true } catch { return false }
@@ -370,6 +400,10 @@ export class ColaGuardado<D> {
           enJuego.copia = copia
           this.pendiente = null
           this.limpiarTemporizador()
+        } else if (copia.n <= this.descartadas) {    // descartada mientras esperaba: no se reintenta
+          this.sinConexion = false
+          enJuego.copia = null
+          return
         }
         continue
       }
@@ -416,8 +450,9 @@ export class ColaGuardado<D> {
       this.revActual = Math.max(this.revActual, r.rev)
       return
     }
+    enJuego.copia = null
+    if (copia.n <= this.descartadas) return    // la rechazada ya no estaba en pantalla: ni para ni vuelve
     this.detenida = r.version ? { motivo: r.motivo, version: r.version, hasta: copia.n } : { motivo: r.motivo, hasta: copia.n }
     this.restaurar(copia)
-    enJuego.copia = null
   }
 }

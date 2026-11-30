@@ -1051,7 +1051,8 @@ describe('ColaGuardado · descartar()', () => {
     const { c, estados } = armar((_d, rev) => new Promise(r => { soltar = () => r({ ok: true, rev: rev + 1 }) }))
     c.programar('a'); await tick(800)
     c.descartar()
-    expect(c.estado.estado).toBe('guardando')                // aún viaja: no se finge guardado
+    // Aún viaja: no se finge guardado, pero lo descartado ya no cuenta como cambio por guardar.
+    expect(c.estado).toMatchObject({ estado: 'guardando', pendientes: 0 })
     soltar(); await tick(0)
     expect(estados.at(-1)).toMatchObject({ estado: 'guardado', en: 'T', pendientes: 0 })
     expect(c.rev).toBe(1)
@@ -1078,14 +1079,18 @@ describe('ColaGuardado · descartar()', () => {
   })
 
   it('sin nada que descartar no cambia nada; después de destruir no hace nada', async () => {
-    const { c, enviar, estados } = armar(okMasUno)
+    let falla = 1
+    const { c, enviar, estados } = armar(async (_d, rev) => { if (falla-- > 0) throw sinRed(); return { ok: true, rev: rev + 1 } })
     c.descartar()
     expect(c.estado).toMatchObject({ estado: 'guardado', pendientes: 0 })
     c.programar('a'); c.destruir()
+    await tick(0)
+    expect(enviar).toHaveBeenCalledTimes(1)                  // se cortó: destruir() sigue en silencio
     const n = estados.length
     expect(() => c.descartar()).not.toThrow()
     expect(estados.length).toBe(n)
-    await tick(0)
-    expect(enviar).toHaveBeenCalledWith('a', 0, 'g1')         // destruir() sigue con lo suyo
+    await tick(1000)
+    expect(enviar).toHaveBeenCalledTimes(2)                  // el reintento de destruir() no se corta
+    expect(enviar).toHaveBeenLastCalledWith('a', 0, 'g1')
   })
 })
