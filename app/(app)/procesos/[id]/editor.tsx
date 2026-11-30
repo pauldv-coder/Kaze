@@ -124,7 +124,12 @@ const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
  *  o la versión siguiente (Task 4.12); `callada`: si falla, no se avisa (lo hace el aviso de reintento).
  *  `estructura`: un guardado se rechazó con `estructura` sin un campo fuera de tope (revisión de la 4.12). */
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
-  | { tipo: 'ajeno'; sinAviso?: boolean } | { tipo: 'version'; callada?: boolean } | { tipo: 'estructura' }
+  | { tipo: 'ajeno'; sinAviso?: boolean } | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
+/** Por qué no se pudo traer el proceso: un corte de red (reintentar puede servir) o la respuesta del servidor (no). */
+type FalloRecarga = 'red' | { error: string }
+/** El aviso fijo tras crear el To-Be con la recarga fallida (Task 4.13): se reintenta (`enVuelo`: una recarga viaja) o,
+ *  si el servidor respondió con un error, se para y pide recargar la página. */
+type RecargaTobe = { tipo: 'esperando'; enVuelo: boolean } | { tipo: 'perdido'; error: string }
 /** Las recargas que no responden a algo que el usuario está mirando: si fallan, no se avisa. */
 const callada = (m: Recarga): boolean =>
   m.tipo === 'conciliar' || m.tipo === 'ajeno' || m.tipo === 'estructura' || (m.tipo === 'version' && m.callada === true)
@@ -133,6 +138,10 @@ const esperaRecarga = (i: number): number => Math.min(8000, 1000 * 2 ** i)
 /** Aviso fijo mientras el To-Be creado no se pudo traer (revisión de la 4.12). */
 const AVISO_RECARGA_TOBE = 'El To-Be se creó, pero no pudimos traerlo del servidor. Lo seguimos intentando; mientras tanto el proceso no se puede editar.'
 const AVISO_TOBE_CURADO = 'El proceso ya tiene To-Be: lo trajimos del servidor y tus cambios se conservan.'
+/** Tras un error del servidor (Task 4.13): reintentar no lo arregla. */
+const AVISO_TOBE_PERDIDO = 'El To-Be se creó, pero no pudimos traerlo: recarga la página para seguir.'
+/** «Reintentar» pulsado con una recarga ya en vuelo (Task 4.13). */
+const AVISO_YA_INTENTANDO = 'Ya lo estamos intentando: espera un momento.'
 const esEstructura = (e: EstadoCola | null): boolean => e !== null && e.estado === 'error' && e.motivo === 'estructura'
 
 /** Reinyecta número y estado en cada copia de la historia (tras un conflicto, cuando llega la info real). */
@@ -183,9 +192,11 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // esperar al render; el estado pinta el contenido `inert` y los botones deshabilitados.
   const [creando, setCreando] = useState(false)
   const creandoRef = useRef(false)
-  // El To-Be se creó pero su recarga falló: se reintenta (`hastaAdoptar`) y el aviso fijo ofrece «Reintentar».
-  const [esperandoTobe, setEsperandoTobe] = useState(false)
+  // El To-Be se creó pero su recarga falló: se reintenta (`hastaAdoptar`) y el aviso fijo ofrece «Reintentar»; si el
+  // servidor respondió con un error, el aviso pide recargar la página.
+  const [recargaTobe, setRecargaTobe] = useState<RecargaTobe | null>(null)
   const despertarRecarga = useRef<(() => void) | null>(null)
+  const avisoTobe = useRef<HTMLDivElement>(null)
   const montado = useRef(false)
   useEffect(() => {
     montado.current = true
@@ -220,11 +231,17 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     try {
       r = await recargarProcesoAction(id)
     } catch (e) {
-      if (esCorteDeRed(e)) { if (!callada(motivo)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.') }
-      else relanzar(e)           // la sesión caducada: que Next navegue a /login
+      if (esCorteDeRed(e)) {
+        if (!callada(motivo)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.')
+        if (motivo.tipo === 'version') motivo.alFallar?.('red')
+      } else relanzar(e)           // la sesión caducada: que Next navegue a /login
       return false
     }
-    if (!r.ok) { if (!callada(motivo)) setAviso(r.error + '.'); return false }
+    if (!r.ok) {
+      if (!callada(motivo)) setAviso(r.error + '.')
+      if (motivo.tipo === 'version') motivo.alFallar?.({ error: r.error })
+      return false
+    }
     const cola = colaRef.current
     if (!cola) return false      // desmontado mientras viajaba
     const p = r.proceso
@@ -488,24 +505,40 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   /** Tras crear el To-Be con la recarga caída (revisión de la 4.12): reintenta la recarga con espera creciente
    *  (`esperaRecarga`) mientras el contenido sigue `inert`, con un aviso fijo cuyo «Reintentar» corta la espera.
-   *  true cuando adopta; false si el editor se desmontó (el desmontaje corta la espera: no queda ningún
-   *  temporizador). */
+   *  Solo un corte de red se reintenta (Task 4.13): si el servidor responde con un error, reintentar no lo arregla,
+   *  así que se para y el aviso pasa a pedir recargar la página (el contenido sigue `inert`: la copia no tiene el
+   *  To-Be y ningún guardado suyo entraría). true cuando adopta; false si no (también si el editor se desmontó: el
+   *  desmontaje corta la espera y no queda ningún temporizador). */
   const hastaAdoptar = useCallback(async (): Promise<boolean> => {
-    setEsperandoTobe(true)
+    setRecargaTobe({ tipo: 'esperando', enVuelo: false })
+    let perdido = false
     try {
       for (let i = 0; montado.current; i++) {
         await new Promise<void>(res => {
           const t = setTimeout(() => { despertarRecarga.current = null; res() }, esperaRecarga(i))
           despertarRecarga.current = () => { clearTimeout(t); despertarRecarga.current = null; res() }
         })
-        if (montado.current && await recargar({ tipo: 'version', callada: true })) return true
+        if (!montado.current) break
+        const vuelta: { fallo?: FalloRecarga } = {}
+        setRecargaTobe({ tipo: 'esperando', enVuelo: true })
+        if (await recargar({ tipo: 'version', callada: true, alFallar: f => { vuelta.fallo = f } })) return true
+        if (vuelta.fallo !== 'red') {
+          if (vuelta.fallo) { perdido = true; setRecargaTobe({ tipo: 'perdido', error: vuelta.fallo.error }) }
+          return false
+        }
+        setRecargaTobe({ tipo: 'esperando', enVuelo: false })
       }
       return false
     } finally {
       despertarRecarga.current = null
-      setEsperandoTobe(false)
+      if (!perdido) setRecargaTobe(null)
     }
   }, [recargar])
+  // Con el aviso del To-Be el contenido queda `inert` y el foco caía al body: va al botón del aviso (Task 4.13).
+  const tipoRecargaTobe = recargaTobe?.tipo
+  useEffect(() => {
+    if (tipoRecargaTobe) avisoTobe.current?.querySelector<HTMLButtonElement>('button')?.focus()
+  }, [tipoRecargaTobe])
 
   /** «+ Crear To-Be desde el As-Is» y «Crear As-Is vN para editar» (Task 4.12, §5.7). Suben el rev: van por
    *  `cola.exclusivo`, como el prefijo (guarda antes lo pendiente y pasa el rev vigente; dentro de `fn`, solo
@@ -533,8 +566,13 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       }).catch(redOLanzar)
       const res = leerCambioVersion(ex, vuelta.r, que.tipo === 'tobe' ? 'el To-Be' : 'el ' + que.etiqueta)
       if (res.ok) {
-        let adoptado = await recargar({ tipo: 'version', callada: que.tipo === 'tobe' })
-        if (!adoptado && que.tipo === 'tobe') adoptado = await hastaAdoptar()
+        const primera: { fallo?: FalloRecarga } = {}
+        let adoptado = await recargar({ tipo: 'version', callada: que.tipo === 'tobe', alFallar: f => { primera.fallo = f } })
+        if (!adoptado && que.tipo === 'tobe') {
+          // Solo un corte de red se reintenta (Task 4.13); un error del servidor para aquí y pide recargar la página.
+          if (primera.fallo && primera.fallo !== 'red') setRecargaTobe({ tipo: 'perdido', error: primera.fallo.error })
+          else adoptado = await hastaAdoptar()
+        }
         if (adoptado) {
           exito = true
           if (que.tipo === 'tobe') { setSeleccion(null); setVista(v => ({ ...v, version: 'tobe' })) }
@@ -666,13 +704,23 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           tab={vista.tab} onCambiarTab={t => { setModal(null); ir(t) }}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
           alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)} />
-        {/* Fuera de `.contenido`, que sigue `inert` mientras tanto: su «Reintentar» tiene que poder pulsarse. */}
-        {esperandoTobe && (
-          <Aviso tono="alerta" acciones={[<Boton key="r" tamano="sm" onClick={() => despertarRecarga.current?.()}>Reintentar</Boton>]}>{AVISO_RECARGA_TOBE}</Aviso>
+        {/* Fuera de `.contenido`, que sigue `inert` mientras tanto: su botón tiene que poder pulsarse. Con una recarga
+            en vuelo «Reintentar» no hace nada nuevo (`aria-disabled`, sin soltar el foco), pero lo dice. */}
+        {recargaTobe && (
+          <div ref={avisoTobe}>
+            {recargaTobe.tipo === 'esperando' ? (
+              <Aviso tono="alerta" acciones={[<Boton key="r" tamano="sm" aria-disabled={recargaTobe.enVuelo || undefined}
+                onClick={() => { if (despertarRecarga.current) despertarRecarga.current(); else setAviso(AVISO_YA_INTENTANDO) }}>Reintentar</Boton>]}>{AVISO_RECARGA_TOBE}</Aviso>
+            ) : (
+              <Aviso tono="alerta" acciones={[<Boton key="r" tamano="sm" onClick={() => window.location.reload()}>Recargar la página</Boton>]}>
+                {conPunto(recargaTobe.error) + ' ' + AVISO_TOBE_PERDIDO}
+              </Aviso>
+            )}
+          </div>
         )}
         <DocumentoAjeno.Provider value={ajeno}>
         <BorradoresSinGuardar.Provider value={registrarBorrador}>
-        <div className="contenido" inert={conciliando || creando || undefined} aria-busy={conciliando || creando || undefined}>
+        <div className="contenido" inert={conciliando || creando || recargaTobe?.tipo === 'perdido' || undefined} aria-busy={conciliando || creando || undefined}>
           {confTobe && (
             // La confirmación de app.jsx:357-361. Crear el To-Be es una server action (Task 4.12).
             <Aviso tono="info" acciones={[<Boton key="s" tamano="sm" variante="primario" disabled={creando} onClick={() => { crearVersion({ tipo: 'tobe' }).catch(relanzar) }}>Crear To-Be</Boton>, <Boton key="n" tamano="sm" disabled={creando} onClick={() => setConfTobe(false)}>Cancelar</Boton>]}>
