@@ -966,7 +966,9 @@ describe('ColaGuardado · descartar()', () => {
     const { c, enviar, estados } = armar(async (_d, rev) => (bloquear ? bloqueada : { ok: true, rev: rev + 1 }))
     c.programar('a'); await tick(800)
     c.descartar(); c.fijarRev(5); bloquear = false
-    c.programar('fusion'); await tick(800)
+    c.programar('fusion')
+    expect(c.estado).toMatchObject({ estado: 'guardando', pendientes: 1 })   // la rechazada ya no cuenta
+    await tick(800)
     expect(enviar).toHaveBeenCalledTimes(2)
     expect(enviar).toHaveBeenLastCalledWith('fusion', 5, 'g2')
     expect(estados.at(-1)).toMatchObject({ estado: 'guardado', pendientes: 0 })
@@ -999,7 +1001,7 @@ describe('ColaGuardado · descartar()', () => {
     const n = estados.length
     expect(() => c.descartar()).toThrow(/en vuelo/)
     expect(estados.length).toBe(n)
-    soltar(); await tick(0)
+    soltar(); await tick(800)
     expect(enviar).toHaveBeenLastCalledWith('b', 1, 'g2')    // 'b' no se soltó
   })
 

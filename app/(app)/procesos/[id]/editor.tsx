@@ -238,7 +238,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       // La acción entró (Task 4.12): número, estado o To-Be nuevos, y el rev que la acción subió. Mientras
       // viajaba el contenido estuvo `inert`; aun así, lo que la cola tuviera de antes es de la copia vieja
       // (sin el To-Be que ahora existe): se suelta, y la historia empieza de nuevo con lo del servidor.
-      cola.descartar()
+      if (!cola.enVuelo) cola.descartar()      // `descartar` exige nada en vuelo; si algo viaja, su respuesta sigue su curso
       adoptar()
       return true
     }
@@ -251,7 +251,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       if (p.rev === cola.rev && (p.documento.versiones.tobe === null) !== (histRef.current.local.versiones.tobe === null)) {
         // El To-Be existe en el servidor y no aquí (se creó y su recarga falló): sin él, ningún guardado entra
         // (`estructura`), así que lo de la cola no se puede guardar nunca. Lo vigente manda.
-        cola.descartar(); adoptar(); setAviso(AVISO_CONFLICTO); return true
+        if (!cola.enVuelo) cola.descartar()
+        adoptar(); setAviso(AVISO_CONFLICTO); return true
       }
       if (p.rev === cola.rev) fijarHist(conInfo(histRef.current, infoDeCargado(p)))
       setSolicitudes(r.solicitudes)
@@ -270,7 +271,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     }
     // Bloqueo: solo si la cola sigue parada en él. Si ya salió otra copia, esa sigue su curso.
     const e = cola.estado
-    if (e.estado !== 'error' || e.motivo !== 'bloqueada') return false
+    // Con algo en vuelo (salió otra copia, o la del bloqueo aún no cerró su cadena) tampoco: su respuesta trae
+    // el estado siguiente, y `descartar` exige que no haya nada viajando.
+    if (e.estado !== 'error' || e.motivo !== 'bloqueada' || cola.enVuelo) return false
     // Desde aquí la copia rechazada deja de estar en pantalla: la cola la suelta (`descartar`, Task 4.12).
     // Si no, se quedaba con ella, el indicador seguía en «No se pudo guardar» y `exclusivo` no corría (crear
     // la versión siguiente desde aquí fallaba con «tus cambios pendientes no se pudieron guardar»).
