@@ -3283,6 +3283,13 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
 
 ### Task 7.1: Enviar a revisión
 
+> **De F4 (2026-11-30):** (1) La puerta de «Enviar a revisión» (y la de exportar, 6.3) usa `revisionBloquea` de
+> `lib/captura/bpmn/revision.ts`: una revisión del diagrama `calculando` o `fallo` bloquea igual que una con errores (4.7b).
+> (2) El envío va por `cola.exclusivo` y no reinicia la historia: la guardia de deshacer (4.12, `respetarBloqueo`) ya impide
+> que Ctrl+Z toque la versión enviada, **siempre que el estado nuevo quede en la copia local** (`h.local`). (3) Si al aplicar
+> una recarga tras un bloqueo se descarta la cola, `descartar()` **solo vale sin nada en vuelo ni esperando reintento**
+> (contrato de la 4.12; dentro de `exclusivo`, tras su vaciado, se cumple).
+
 **Files:** Modify `actions.ts` · Create `.../_components/tab-aprobacion.tsx`
 
 - [ ] **Step 1: Acción:**
