@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AVISO_CONFLICTO, conCambio, deshacerEnEditor, historiaInicial, leerCambioVersion, rehacerEnEditor, respetarBloqueo, TEXTO_MOTIVO,
+  conCambio, curarTobe, deshacerEnEditor, historiaInicial, leerCambioVersion, rehacerEnEditor, respetarBloqueo, TEXTO_MOTIVO,
   volverAEnEditor, type Historia,
 } from '@/lib/captura/editor'
 import type { EstadoVersion, ProcesoVista } from '@/lib/captura/tipos'
@@ -111,19 +111,86 @@ describe('volverAEnEditor', () => {
   })
 })
 
+/* Revisión de la 4.12. Con el To-Be bloqueado y el As-Is libre, y con un paso que mezcla ficha y versión
+   bloqueada. */
+describe('deshacer con el To-Be bloqueado', () => {
+  const nombreTobe = (p: ProcesoVista) => p.versiones.tobe!.fases[0].nombre
+  /** Tres pasos: el As-Is ('a1' → 'a2'), el To-Be ('t1' → 't2') y otra vez el As-Is ('a2' → 'a3'); después el
+   *  To-Be pasa a `estadoTobe` (y el As-Is a `estadoAsis`) sin reiniciar la historia. */
+  function historia(estadoAsis: EstadoVersion, estadoTobe: EstadoVersion): Historia<ProcesoVista> {
+    let h = historiaInicial(proc('O', ver('a1', 1, 'borrador'), ver('t1', 1, 'borrador')))
+    h = conCambio(h, 'Editó el As-Is', proc('O', ver('a2', 1, 'borrador'), ver('t1', 1, 'borrador')), 't1')
+    h = conCambio(h, 'Editó el To-Be', proc('O', ver('a2', 1, 'borrador'), ver('t2', 1, 'borrador')), 't2')
+    return { ...h, local: proc('O', ver('a2', 1, estadoAsis), ver('t2', 1, estadoTobe)) }
+  }
+  it('salta el paso del To-Be en revisión y deshace el del As-Is, que es libre', () => {
+    const r = deshacerEnEditor(historia('borrador', 'revision'), 't9')
+    if (!r || !('etiqueta' in r)) throw new Error(JSON.stringify(r))
+    expect(r.etiqueta).toBe('Editó el As-Is')
+    expect(nombreAsis(r.historia.local)).toBe('a1')
+    expect(r.historia.local.versiones.tobe).toMatchObject({ fases: [{ nombre: 't2' }], estado: 'revision' })
+    expect(nombreTobe(r.historia.local)).toBe('t2')
+  })
+  it('el aviso es el de la versión que tocaban los pasos saltados, no siempre el del As-Is', () => {
+    // As-Is aprobado y To-Be en revisión: el paso de arriba solo tocaba el To-Be.
+    const h = historia('aprobado', 'revision')
+    const sinAsis = { ...h, pila: h.pila.slice(1) }                // solo queda el paso del To-Be
+    expect(deshacerEnEditor(sinAsis, 't9')).toEqual({ bloqueo: 'revision', historia: { ...sinAsis, pila: [] } })
+    expect(volverAEnEditor(sinAsis, 0, 't9')).toEqual({ bloqueo: 'revision', historia: sinAsis })
+  })
+  it('un solo paso que mezcla la ficha y la versión bloqueada: vuelve la ficha y la versión se queda', () => {
+    let h = historiaInicial(proc('A', ver('a1', 1, 'borrador')))
+    h = conCambio(h, 'Pegó la lista', proc('B', ver('a2', 1, 'borrador')), 't1')
+    h = { ...h, local: proc('B', ver('a2', 1, 'revision')) }
+    const r = deshacerEnEditor(h, 't9')
+    if (!r || !('etiqueta' in r)) throw new Error(JSON.stringify(r))
+    expect(r.etiqueta).toBe('Pegó la lista')
+    expect(r.historia.local.objetivo).toBe('A')
+    expect(r.historia.local.versiones.asis).toMatchObject({ fases: [{ nombre: 'a2' }], estado: 'revision' })
+  })
+})
+
+/* Revisión de la 4.12 (Important 1, red de seguridad). Un guardado rechazado con `estructura` porque el To-Be
+   existe en el servidor y no aquí (se creó y la recarga falló): se toma el To-Be del servidor y se conservan
+   el As-Is y la ficha locales. Nunca se arma un To-Be local: `crearTobe` saca ids nuevos del As-Is GUARDADO. */
+describe('curarTobe', () => {
+  const doc = (objetivo: string, asis: string, tobe: string | null) =>
+    ({ nombre: 'P', objetivo, versiones: { asis: ver(asis, 1, 'borrador'), tobe: tobe === null ? null : ver(tobe, 1, 'borrador') } }) as unknown as Parameters<typeof curarTobe>[1]
+  const info = (asis: EstadoVersion, tobe: EstadoVersion | null) => ({ asis: { numero: 1, estado: asis }, tobe: tobe === null ? null : { numero: 1, estado: tobe } })
+
+  it('el To-Be del servidor entra; el As-Is y la ficha locales se quedan, y hay que volver a guardar', () => {
+    const local = proc('Objetivo local', ver('as-is local', 1, 'borrador'))
+    const r = curarTobe(local, doc('Objetivo viejo', 'as-is viejo', 'to-be servidor'), info('borrador', 'borrador'))
+    expect(r).not.toBeNull()
+    expect(r!.proceso.objetivo).toBe('Objetivo local')
+    expect(nombreAsis(r!.proceso)).toBe('as-is local')
+    expect(r!.proceso.versiones.tobe).toMatchObject({ fases: [{ nombre: 'to-be servidor' }], numero: 1, estado: 'borrador' })
+    expect(r!.difiere).toBe(true)
+  })
+  it('sin desacuerdo sobre el To-Be no hay nada que curar', () => {
+    expect(curarTobe(proc('O', ver('a', 1, 'borrador')), doc('O', 'a', null), info('borrador', null))).toBeNull()
+    expect(curarTobe(proc('O', ver('a', 1, 'borrador'), ver('t', 1, 'borrador')), doc('O', 'a', 't'), info('borrador', 'borrador'))).toBeNull()
+  })
+  it('un As-Is que el servidor tiene aprobado sale del servidor', () => {
+    const r = curarTobe(proc('O', ver('as-is local', 1, 'borrador')), doc('O', 'as-is aprobado', 'to-be'), info('aprobado', 'borrador'))
+    expect(r!.proceso.versiones.asis).toMatchObject({ fases: [{ nombre: 'as-is aprobado' }], estado: 'aprobado' })
+  })
+})
+
 describe('leerCambioVersion', () => {
   const que = 'el As-Is v2'
   it('la acción entró', () => {
     expect(leerCambioVersion({ ok: true, rev: 5 }, { ok: true, numero: 2, rev: 5 }, que)).toEqual({ ok: true })
   })
-  it('rev: otra escritura llegó antes; el aviso de conflicto de siempre, y se recarga', () => {
-    expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'rev' }, que)).toEqual({ ok: false, recargar: true, error: AVISO_CONFLICTO })
+  it('rev: otra escritura llegó antes; dice que no se creó, como el prefijo, y se recarga', () => {
+    expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'rev' }, que)).toEqual({ ok: false, recargar: true,
+      error: 'Alguien más actualizó este proceso: no se creó el As-Is v2. Vuelve a intentarlo.' })
   })
   it('estado y ya_existe: el servidor cambió (un retiro, otra persona); se recarga', () => {
     expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'estado' }, que)).toEqual({ ok: false, recargar: true,
       error: 'No se creó el As-Is v2: la versión ya no está en revisión ni aprobada. Ves su estado actual.' })
     expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'ya_existe' }, 'el To-Be')).toEqual({ ok: false, recargar: true,
-      error: 'Alguien más ya creó el To-Be: ves el más reciente.' })
+      error: 'El To-Be ya existe: ves el más reciente.' })
   })
   it('no_existe, documento e invalido: dicen qué pasó y no recargan', () => {
     expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'no_existe' }, que))
