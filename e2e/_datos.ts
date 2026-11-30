@@ -3,6 +3,9 @@ config({ path: '.env.local' })
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import { armarFotografia } from '@/lib/captura/fotografia'
+import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
+import type { ProcesoDoc } from '@/lib/captura/tipos'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -117,4 +120,61 @@ export function idDeAccion(nombre: string): string | null {
   if (!existsSync(manifiesto)) return null
   const m = JSON.parse(readFileSync(manifiesto, 'utf8')) as { node: Record<string, { exportedName?: string }> }
   return Object.entries(m.node).find(([, v]) => v.exportedName === nombre)?.[0] ?? null
+}
+
+/** Pone el As-Is v1 en revisión como el servidor: `aprobacion_enviar` (sube el rev) con una sola persona en la
+ *  aprobación final, sin visto bueno. Devuelve la solicitud. Se usa antes de abrir el editor. */
+export async function enviarARevisionE2E(id: string): Promise<string> {
+  const db = adminDb()
+  const { data: p, error } = await db.from('procesos').select('rev, documento').eq('id', id).single()
+  if (error) throw error
+  const codigo = 'CBM-03-R4TN'
+  const r = await db.rpc('aprobacion_enviar', {
+    p_proceso: id, p_version: 'asis', p_rev: p.rev, p_con_vobo: false, p_token: nuevoToken(),
+    p_fotografia: armarFotografia(p.documento as unknown as ProcesoDoc, 'asis', 1) as never, p_svg: null as never,
+    p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
+    p_personas: [{ etapa: 'final', orden: 1, contacto_num: 3, nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', area: 'Contabilidad',
+      correo: 'rosa@ejemplo.co', codigo, codigo_hash: hashCodigo(codigo) }] as never,
+  })
+  if (r.error) throw r.error
+  const sol = (r.data as { solicitud?: string }).solicitud
+  if (!sol) throw new Error('aprobacion_enviar: ' + JSON.stringify(r.data))
+  return sol
+}
+
+/** La única persona de la solicitud aprueba (`aprobacion_registrar` por el enlace): la versión queda aprobada. */
+export async function aprobarE2E(solicitud: string): Promise<void> {
+  const db = adminDb()
+  const { data: per, error } = await db.from('aprobacion_personas').select('id').eq('solicitud_id', solicitud).single()
+  if (error) throw error
+  const r = await db.rpc('aprobacion_registrar', { p_solicitud: solicitud, p_persona: per.id, p_decision: 'aprobado',
+    p_comentario: null as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })
+  if (r.error) throw r.error
+  if (r.data !== 'ok') throw new Error('aprobacion_registrar: ' + JSON.stringify(r.data))
+}
+
+/** Una solicitud ABIERTA del As-Is v1 escrita directo en la base, SIN subir el rev: lo que ve un editor ya abierto
+ *  cuando otra persona envió y su guardado salió con el rev de antes (la cola recibe `bloqueada`, no un conflicto). */
+export async function abrirSolicitudSinRevE2E(procesoId: string): Promise<string> {
+  const { data, error } = await adminDb().from('aprobacion_solicitudes').insert({
+    proceso_id: procesoId, version: 'asis', numero: 1, ronda: 1, enlace_token: crypto.randomUUID().replace(/-/g, ''),
+    con_vobo: false, fotografia: {}, remitente_nombre: 'Carmen Vidal', remitente_correo: 'carmen@cota.test',
+  }).select('id').single()
+  if (error) throw error
+  return data.id
+}
+
+/** Estado de cada solicitud del proceso, de la más vieja a la más nueva. */
+export async function estadosSolicitudesE2E(procesoId: string): Promise<{ id: string; numero: number; estado: string }[]> {
+  const { data, error } = await adminDb().from('aprobacion_solicitudes').select('id, numero, ronda, estado')
+    .eq('proceso_id', procesoId).order('numero').order('ronda').order('id')
+  if (error) throw error
+  return data.map(s => ({ id: s.id, numero: s.numero, estado: s.estado }))
+}
+
+/** Números de versión del proceso, como los guarda el servidor. */
+export async function numerosE2E(id: string): Promise<{ asis: number; tobe: number | null; rev: number }> {
+  const { data, error } = await adminDb().from('procesos').select('numero_asis, numero_tobe, rev').eq('id', id).single()
+  if (error) throw error
+  return { asis: data.numero_asis, tobe: data.numero_tobe, rev: data.rev }
 }
