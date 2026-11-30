@@ -178,3 +178,10 @@ export async function numerosE2E(id: string): Promise<{ asis: number; tobe: numb
   if (error) throw error
   return { asis: data.numero_asis, tobe: data.numero_tobe, rev: data.rev }
 }
+
+/** Retira la solicitud como el servidor (`aprobacion_retirar`): la versión vuelve a borrador SIN subir el rev. */
+export async function retirarE2E(solicitud: string): Promise<void> {
+  const r = await adminDb().rpc('aprobacion_retirar', { p_solicitud: solicitud })
+  if (r.error) throw r.error
+  if (r.data !== 'ok') throw new Error('aprobacion_retirar: ' + JSON.stringify(r.data))
+}

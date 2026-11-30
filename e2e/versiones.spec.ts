@@ -1,6 +1,7 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Request } from '@playwright/test'
 import {
-  abrirSolicitudSinRevE2E, aprobarE2E, borrarProcesoE2E, crearProcesoE2E, enviarARevisionE2E, estadosSolicitudesE2E, leerProcesoE2E, numerosE2E,
+  abrirSolicitudSinRevE2E, aprobarE2E, borrarProcesoE2E, crearProcesoE2E, crearTobeE2E, enviarARevisionE2E, estadosSolicitudesE2E, idDeAccion,
+  leerProcesoE2E, numerosE2E, retirarE2E,
 } from './_datos'
 import type { Version } from '@/lib/captura/tipos'
 
@@ -41,6 +42,7 @@ test('J1 y J3 · en revisión, el tablero y la ficha son de solo lectura; «Crea
   const antes = await numerosE2E(id)
   await page.getByRole('button', { name: 'Crear As-Is v2 para editar' }).click()
   await expect(selector(page)).toHaveAccessibleName('Versión: Actual · As-Is v2')
+  await expect(selector(page)).toBeFocused()                // el foco no cae al body (revisión de la 4.12)
   await expect(aviso).toBeHidden()
   await expect(page.getByLabel('Nombre (verbo + objeto)')).toBeEnabled()
   await expect(indicador(page)).toHaveText(/^Guardado/)
@@ -77,6 +79,7 @@ test('J2 · con el As-Is aprobado, «+ Crear To-Be desde el As-Is» pide confirm
   await opcion(page, '+ Crear To-Be desde el As-Is').click()
   await page.getByRole('button', { name: 'Crear To-Be', exact: true }).click()
   await expect(selector(page)).toHaveAccessibleName('Versión: Propuesto · To-Be v1')
+  await expect(selector(page)).toBeFocused()
   await expect(confirmacion).toBeHidden()
   await selector(page).click()
   await expect(opcion(page, /Propuesto · To-Be v1\s*Borrador/)).toBeVisible()
@@ -107,6 +110,8 @@ test('un bloqueo mientras se edita: la recarga suelta la copia rechazada, el ind
   // La recarga dejó lo del servidor: la fase vuelve, el indicador no se queda en «No se pudo guardar».
   await expect(page.getByRole('region', { name: 'Fase 1: Preparación' }).getByRole('textbox', { name: 'Nombre de la fase' })).toHaveValue('Preparación')
   await expect(indicador(page)).toHaveText(/^Guardado/)
+  // Con la hora del último guardado conocido, no un «Guardado» sin hora (revisión de la 4.12).
+  await expect(indicador(page)).toHaveText(/^Guardado · /)
   await expect(page.getByText('As-Is v1 está en revisión: nadie la edita mientras los aprobadores la leen.', { exact: false })).toBeVisible()
   // Deshacer no tiene nada que cruzar: la historia empezó de nuevo con la copia del servidor.
   await expect(page.getByRole('button', { name: /^Deshacer/ })).toBeDisabled()
@@ -119,4 +124,115 @@ test('un bloqueo mientras se edita: la recarga suelta la copia rechazada, el ind
   await n.fill('Alistamiento')
   await n.press('Tab')
   await expect.poll(async () => ((await leerProcesoE2E(id!)).documento as unknown as { versiones: { asis: Version } }).versiones.asis.fases[0].nombre).toBe('Alistamiento')
+})
+
+/* Revisión de la 4.12. Important 1: el To-Be se creó pero su recarga falla. El editor no se suelta (la copia
+   local no tiene el To-Be y ningún guardado entraría): reintenta con espera creciente, avisa con «Reintentar» y
+   se suelta al adoptar. Y la red de seguridad: un `estructura` por un To-Be que existe en el servidor y no aquí
+   se cura tomando el To-Be del servidor y conservando el As-Is y la ficha locales. */
+
+const esRecarga = (r: Request, accion: string | null) => r.method() === 'POST' && !!accion && r.headers()['next-action'] === accion
+const AVISO_RECARGA = 'El To-Be se creó, pero no pudimos traerlo del servidor. Lo seguimos intentando; mientras tanto el proceso no se puede editar.'
+
+async function crearTobeDesdeSelector(page: Page) {
+  await selector(page).click()
+  await opcion(page, '+ Crear To-Be desde el As-Is').click()
+  await page.getByRole('button', { name: 'Crear To-Be', exact: true }).click()
+}
+
+test('To-Be creado y recarga caída: el editor espera inerte con «Reintentar» y se suelta al adoptar', async ({ page }) => {
+  const recarga = idDeAccion('recargarProcesoAction')
+  test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
+  id = await crearProcesoE2E('E2E · Versiones recarga caída')
+  await page.goto(`/procesos/${id}`)
+  await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+  let caida = true
+  let cortadas = 0
+  await page.route('**/*', async route => {
+    if (caida && esRecarga(route.request(), recarga)) { cortadas++; await route.abort('internetdisconnected') }
+    else await route.fallback()
+  })
+  await crearTobeDesdeSelector(page)
+  const aviso = page.getByText(AVISO_RECARGA)
+  await expect(aviso).toBeVisible()
+  expect((await numerosE2E(id)).tobe).toBe(1)              // la acción entró
+  await expect(page.locator('.contenido')).toHaveAttribute('inert', '')
+  await expect.poll(() => cortadas, { timeout: 10_000 }).toBeGreaterThanOrEqual(2)   // reintenta solo
+  await expect(selector(page)).toHaveAccessibleName('Versión: Actual · As-Is v1')
+  caida = false
+  await page.getByRole('button', { name: 'Reintentar' }).click()
+  await expect(selector(page)).toHaveAccessibleName('Versión: Propuesto · To-Be v1')
+  await expect(aviso).toBeHidden()
+  await expect(page.locator('.contenido')).not.toHaveAttribute('inert', '')
+  // Ya con el To-Be: un cambio se guarda (sin `estructura`).
+  await pestana(page, 'Resumen').click()
+  await page.getByLabel('Objetivo', { exact: true }).fill('Objetivo con To-Be')
+  await page.getByLabel('Objetivo', { exact: true }).press('Tab')
+  await expect.poll(async () => (await leerProcesoE2E(id!)).documento.objetivo).toBe('Objetivo con To-Be')
+  await expect(indicador(page)).toHaveText(/^Guardado/)
+})
+
+test('To-Be creado y recarga caída un rato: al volver la conexión se adopta solo', async ({ page }) => {
+  const recarga = idDeAccion('recargarProcesoAction')
+  test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
+  id = await crearProcesoE2E('E2E · Versiones recarga vuelve')
+  await page.goto(`/procesos/${id}`)
+  await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+  let cortadas = 0
+  await page.route('**/*', async route => {
+    if (cortadas < 2 && esRecarga(route.request(), recarga)) { cortadas++; await route.abort('internetdisconnected') }
+    else await route.fallback()
+  })
+  await crearTobeDesdeSelector(page)
+  await expect(page.getByText(AVISO_RECARGA)).toBeVisible()
+  await expect(selector(page)).toHaveAccessibleName('Versión: Propuesto · To-Be v1', { timeout: 15_000 })
+  await expect(page.getByText(AVISO_RECARGA)).toBeHidden()
+  expect(cortadas).toBe(2)
+})
+
+test('red de seguridad: un guardado rechazado por un To-Be que solo existe en el servidor se cura y se guarda', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Versiones estructura')
+  await page.goto(`/procesos/${id}`)
+  const objetivo = page.getByLabel('Objetivo', { exact: true })
+  await expect(objetivo).toBeEnabled()
+  await crearTobeE2E(id)                                    // el To-Be aparece en el servidor, sin subir el rev
+  await objetivo.fill('Objetivo que no se pierde')
+  await objetivo.press('Tab')
+  await expect(brindis(page)).toContainText('El proceso ya tiene To-Be: lo trajimos del servidor y tus cambios se conservan.')
+  await expect.poll(async () => (await leerProcesoE2E(id!)).documento.objetivo).toBe('Objetivo que no se pierde')
+  await expect(indicador(page)).toHaveText(/^Guardado/)
+  await expect(objetivo).toHaveValue('Objetivo que no se pierde')
+  await selector(page).click()
+  await expect(opcion(page, /Propuesto · To-Be v1\s*Borrador/)).toBeVisible()
+  await page.keyboard.press('Escape')
+})
+
+test('ya_existe: el aviso propio no se pisa y el To-Be del servidor entra sin perder lo local', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Versiones ya existe')
+  await page.goto(`/procesos/${id}`)
+  await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+  await crearTobeE2E(id)
+  await crearTobeDesdeSelector(page)
+  await expect(brindis(page)).toContainText('El To-Be ya existe: ves el más reciente.')
+  await selector(page).click()
+  await expect(opcion(page, /Propuesto · To-Be v1\s*Borrador/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(brindis(page)).not.toContainText('Alguien más')
+})
+
+test('estado: si la solicitud se retiró sin subir el rev, «Crear As-Is v2» lo dice y la pantalla pasa a borrador', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Versiones retirada')
+  const solicitud = await enviarARevisionE2E(id)
+  await page.goto(`/procesos/${id}`)
+  const aviso = page.getByText('As-Is v1 está en revisión: nadie la edita mientras los aprobadores la leen.', { exact: false })
+  await expect(aviso).toBeVisible()
+  await retirarE2E(solicitud)
+  await page.getByRole('button', { name: 'Crear As-Is v2 para editar' }).click()
+  await expect(brindis(page)).toContainText('No se creó el As-Is v2: la versión ya no está en revisión ni aprobada. Ves su estado actual.')
+  await expect(aviso).toBeHidden()
+  await expect(selector(page)).toHaveAccessibleName('Versión: Actual · As-Is v1')
+  await selector(page).click()
+  await expect(opcion(page, /Actual · As-Is v1\s*Borrador/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  expect((await numerosE2E(id)).asis).toBe(1)
 })
