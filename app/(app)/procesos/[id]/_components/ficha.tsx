@@ -15,7 +15,7 @@
    - El foco: «+ Adjuntar formato» abre el formulario con el foco en «Nombre del formato», y al guardar o
      cancelar vuelve a «+ Adjuntar formato». En el prototipo caía al `body`.
    - El relato lo narra `narrar` (lo arma la vista Caracterizar una vez por versión, Task 4.6c). */
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Boton, EstadoConfirmacion, IconoBPMN } from '@/components/kaze'
 import {
   completitud, EJECUCION, eliminarActividad, faseDe, fechaCorta, formatosDelModelo, normalizarTexto, nuevoFormato, plural,
@@ -29,7 +29,7 @@ import type { ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { PasoNarrado } from '@/lib/captura/narrador'
 import type { Actividad, ProcesoVista, VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
-import { Aviso, Campo, Confirmar, cx, Sugerencia } from './ui'
+import { apagadoPorTope, Aviso, BotonTope, Campo, Confirmar, cx, NotaTope, Sugerencia } from './ui'
 import { SeccionEventos } from './eventos'
 import { DecisionesDeActividad } from './decisiones'
 import { VistaRelato } from './relato'
@@ -216,6 +216,7 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
   const [form, setForm] = useState<BorradorFormato | null>(null)
   const [msg, setMsg] = useState('')
   const raiz = useRef<HTMLElement>(null)
+  const idTope = useId()
   /** Abrir enfoca «Nombre del formato»; cerrar devuelve el foco a «+ Adjuntar formato» (ver la cabecera). Lo pide
    *  el botón que se pulsó: el formulario abre y cierra solo por ellos. */
   const enfocar = useRef<'form' | 'boton' | null>(null)
@@ -293,13 +294,14 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
       )}
       {!bloq && !form && (
         <div className="kz-row">
-          <Boton tamano="sm" aria-disabled={tope ? true : undefined} title={tope ?? undefined} onClick={() => { if (tope) return; enfocar.current = 'form'; setForm(vacioFormato()); setMsg('') }}>+ Adjuntar formato</Boton>
+          <BotonTope tamano="sm" tope={tope} onClick={() => { enfocar.current = 'form'; setForm(vacioFormato()); setMsg('') }}>+ Adjuntar formato</BotonTope>
           {otros.length > 0 && (
-            <select className="kz-input fmt__reusar" aria-label="Usar un formato ya registrado" value="" aria-disabled={tope ? true : undefined} title={tope ?? undefined} onChange={e => reusar(e.target.value)}>
+            <select className="kz-input fmt__reusar" aria-label="Usar un formato ya registrado" value="" {...apagadoPorTope(tope, idTope)} onChange={e => reusar(e.target.value)}>
               <option value="">Usar uno ya registrado…</option>
               {otros.map(f => <option key={f.llave} value={f.llave}>{(f.codigo ? f.codigo + ' · ' : '') + f.nombre}</option>)}
             </select>
           )}
+          {otros.length > 0 && <NotaTope id={idTope} motivo={tope} />}
         </div>
       )}
       {form && (

@@ -11,14 +11,13 @@
    Y el foco (Task 4.13): mover una fase no lo suelta (si la flecha se apaga, pasa a la otra de la misma fase), y al
    eliminarla o cancelar va a un «Eliminar» vecino o a «+ Nueva fase», no al body. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Boton } from '@/components/kaze'
 import { secuencia, eliminarFase, nuevaFase, tieneValor } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
 import {
   entregablesDeActividades, entregablesDeTexto, entregablesLlenos, fasesLlenas, plural, vacioOPregunta,
 } from '@/lib/captura/fases'
 import type { ComunPestana } from '../editor'
-import { Campo, Confirmar, cx, Entrada, Sugerencia } from './ui'
+import { BotonTope, Campo, Confirmar, cx, Entrada, Sugerencia } from './ui'
 
 type CampoFase = 'nombre' | 'objetivo' | 'entrada' | 'salida' | 'entregables'
 type Lado = 'izquierda' | 'derecha'
@@ -92,8 +91,8 @@ export function TabFases({ proc, modelo, bloq, cambiar, ir, focoFase, avisar }: 
   return (
     <div className="fases-ed" ref={raiz}>
       <div className="barra">
-        <Boton tamano="sm" disabled={bloq || llenas} title={llenas ? 'Hasta ' + TOPES.lista + ' fases' : undefined}
-          onClick={() => cambiar('Agregó una fase', (_p, m) => { nuevaFase(m) })}>+ Nueva fase</Boton>
+        <BotonTope tamano="sm" disabled={bloq} tope={llenas ? 'Hasta ' + TOPES.lista + ' fases' : null}
+          onClick={() => cambiar('Agregó una fase', (_p, m) => { nuevaFase(m) })}>+ Nueva fase</BotonTope>
         <span className="nota nota--barra">Qué entra, qué se entrega y cuándo termina cada fase. Las actividades se listan y se ordenan en <button type="button" className="kz-link" onClick={() => ir('actividades', 'listar')}>Actividades · 1 · Listar y agrupar</button>.</span>
       </div>
       {modelo.fases.length === 0 && <p className="vacio tarjeta">Aún no hay fases. Créalas aquí o en el tablero de actividades, con «+ Nueva fase».</p>}
@@ -111,7 +110,7 @@ export function TabFases({ proc, modelo, bloq, cambiar, ir, focoFase, avisar }: 
         const topeEntregables = entregablesLlenos(f)
         const sugEntregables = !bloq && deActs.length
           ? <Sugerencia accion="Agregar" texto={deActs.join('», «')} de={deActs.length === 1 ? 'entregable de una de sus actividades' : 'entregables de sus actividades'}
-            disabled={topeEntregables} title={topeEntregables ? 'Hasta ' + TOPES.listaInterna + ' entregables por fase' : undefined}
+            tope={topeEntregables ? 'Hasta ' + TOPES.listaInterna + ' entregables por fase' : null}
             onUsar={() => setF(f.id, 'entregables', 'los entregables')(propios.concat(deActs).join(', '))} /> : null
         const sugSalida = !bloq && vacioOPregunta(f.salida) && ultima && tieneValor(ultima.criterio)
           ? <Sugerencia texto={String(ultima.criterio)} de={'criterio de ' + (cod[ultima.clave] || 'su última actividad')} onUsar={() => setF(f.id, 'salida', 'la salida')(ultima.criterio)} /> : null

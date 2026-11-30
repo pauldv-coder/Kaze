@@ -5,20 +5,21 @@
    comportamiento. Cambios:
    - Topes del documento (spec §5.3): con `TOPES.eventosPorActividad` eventos en la actividad, o
      `TOPES.eventosPorVersion` en la versión, todos los «agregar» de eventos se apagan. Con `aria-disabled` y no
-     con `disabled`: el que llena el tope conserva el foco (como en la 4.9). Su `title` nombra la lista.
+     con `disabled`: el que llena el tope conserva el foco (como en la 4.9). Su `title` nombra la lista, y desde la
+     4.13 también una nota para lectores de pantalla (`BotonTope`).
    - «Cuánto» guarda solo un número (o nada): el documento no admite «?» ni N/A en un evento, y guardarlos daba
      `estructura` y paraba los guardados siguientes (`duracionDeEvento`). Lo demás, el campo lo deshace al salir.
    - El foco: «+ Espera» abre «¿Qué espera?» con el foco en la primera opción, y al cerrarlo (con una opción o
      con «Cancelar») vuelve a «+ Espera». En el prototipo caía al `body`. Y «Quitar» (Task 4.13) lo deja en el
      evento que ocupa su lugar en la columna o, si no queda ninguno después, en el primer «+ …» de la columna. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Boton, IconoBPMN, type NombreIconoBPMN } from '@/components/kaze'
+import { IconoBPMN, type NombreIconoBPMN } from '@/components/kaze'
 import { CICLOS, fraseCiclo, fraseEvento, nuevoEvento, plural, TIPOS_EVENTO } from '@/lib/captura/modelo'
 import { duracionDeEvento, topeEventos } from '@/lib/captura/ficha'
 import type { ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { Actividad, Ciclo, Evento, TipoEvento, VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
-import { Campo, cx } from './ui'
+import { BotonTope, Campo, cx } from './ui'
 
 const ICONO_EVENTO: Record<TipoEvento, NombreIconoBPMN> = { tiempo: 'tiempo', fecha: 'tiempo', mensaje: 'mensaje', condicion: 'condicion', aviso: 'aviso', limite: 'tiempo', error: 'error', hito: 'hito' }
 const UNIDADES_EV: [string, string][] = [['min', 'minutos'], ['h', 'horas'], ['días', 'días']]
@@ -60,7 +61,6 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
   })
   const eventos = a.eventos || []
   const tope = topeEventos(modelo, clave)
-  const apagado = { 'aria-disabled': tope ? true : undefined, title: tope ?? undefined }
   const upd = (et: string, fn: (x: Actividad) => void) => cambiar(et + ' de ' + etq, (_p, m) => { const x = m.actividades[clave]; if (x) { x.eventos = (x.eventos || []).map(e => ({ ...e })); fn(x) } })
   const agregar = (tipo: TipoEvento, momento?: Momento) => {
     if (tope) return
@@ -87,7 +87,7 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
         {ESPERAS.map(t => <button key={t} type="button" className="evs__op" onClick={() => agregar(t, momento)}><IconoBPMN nombre={ICONO_EVENTO[t]} tamano={14} /> {TIPOS_EVENTO[t].nombre}</button>)}
         <button type="button" className="kz-link" onClick={() => setMenu(null)}>Cancelar</button>
       </div>)
-    : <Boton tamano="sm" data-espera={momento} {...apagado} onClick={() => { if (!tope) setMenu(momento) }}>+ Espera</Boton>
+    : <BotonTope tamano="sm" data-espera={momento} tope={tope} onClick={() => setMenu(momento)}>+ Espera</BotonTope>
   const columna = (momento: Momento, titulo: string, ayuda: string, botones: ReactNode) => {
     const lista = eventos.filter(e => e.momento === momento)
     return (
@@ -118,9 +118,9 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
       <div className="evs">
         {columna('antes', 'Antes de empezar', 'Sin esperas: empieza apenas termina lo anterior.', menuEspera('antes'))}
         {columna('durante', 'Mientras se hace', 'Sin límites de tiempo ni excepciones.',
-          <div className="kz-row"><Boton tamano="sm" {...apagado} onClick={() => agregar('limite')}>+ Límite de tiempo</Boton><Boton tamano="sm" {...apagado} onClick={() => agregar('error')}>+ Error</Boton></div>)}
+          <div className="kz-row"><BotonTope tamano="sm" tope={tope} onClick={() => agregar('limite')}>+ Límite de tiempo</BotonTope><BotonTope tamano="sm" tope={tope} onClick={() => agregar('error')}>+ Error</BotonTope></div>)}
         {columna('despues', 'Al terminar', 'Sigue directo con lo siguiente.',
-          <div className="kz-row">{menuEspera('despues')}{menu !== 'despues' && <Boton tamano="sm" {...apagado} onClick={() => agregar('aviso')}>+ Aviso</Boton>}{menu !== 'despues' && <Boton tamano="sm" {...apagado} onClick={() => agregar('hito')}>+ Hito</Boton>}</div>)}
+          <div className="kz-row">{menuEspera('despues')}{menu !== 'despues' && <BotonTope tamano="sm" tope={tope} onClick={() => agregar('aviso')}>+ Aviso</BotonTope>}{menu !== 'despues' && <BotonTope tamano="sm" tope={tope} onClick={() => agregar('hito')}>+ Hito</BotonTope>}</div>)}
       </div>
       <div className="campo ciclo">
         <span className="campo__rot" id={id('cil')}>Ciclo de ejecución</span>

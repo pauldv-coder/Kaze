@@ -28,7 +28,7 @@ import { listaDeTexto, topesResumen } from '@/lib/captura/editor'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { Contacto, Papel, ProcesoVista, Referencia } from '@/lib/captura/tipos'
 import type { ComunPestana, Vinculos } from '../editor'
-import { cx, Campo, Entrada } from './ui'
+import { apagadoPorTope, BotonTope, cx, Campo, Entrada, NotaTope } from './ui'
 
 const NIVEL: Record<string, string> = { alerta: 'Revisar', info: 'Falta', ia: 'IA' }
 
@@ -37,6 +37,7 @@ type ListaFicha = 'resultados' | 'proveedores' | 'departamentos'
 const texto = (v: unknown): string => (v == null ? '' : String(v))
 const textoONulo = (v: unknown): string | null => (v == null ? null : String(v))
 const TOPE_LISTA = 'Hasta ' + TOPES.lista
+const TOPE_PARTICIPANTES = 'Hasta ' + TOPES.listaInterna + ' participantes por sesión'
 
 export function TabResumen({
   proc, modelo, cambiar, ir, revision, avisar, clientes, proyectos,
@@ -95,8 +96,8 @@ export function TabResumen({
 
         <section className="tarjeta">
           <div className="tarjeta__cab"><h2 className="tarjeta__t">Referencias</h2>
-            <Boton tamano="sm" disabled={lleno.referencia} title={lleno.referencia ? TOPE_LISTA + ' referencias' : undefined}
-              onClick={() => cambiar('Agregó una referencia', p => { p.referencias = (p.referencias || []).concat([{ id: uid('r'), codigo: null, nombre: '', tipo: 'interna', enlace: null }]) }, { ficha: true })}>+ Referencia</Boton></div>
+            <BotonTope tamano="sm" tope={lleno.referencia ? TOPE_LISTA + ' referencias' : null}
+              onClick={() => cambiar('Agregó una referencia', p => { p.referencias = (p.referencias || []).concat([{ id: uid('r'), codigo: null, nombre: '', tipo: 'interna', enlace: null }]) }, { ficha: true })}>+ Referencia</BotonTope></div>
           {(proc.referencias || []).length === 0 && <p className="vacio">Normas, políticas, procedimientos relacionados o leyes que aplican. Van en la tabla de referencias del documento.</p>}
           {(proc.referencias || []).length > 0 && (
             <div className="tabla-scroll"><table className="lista-simple refs">
@@ -119,8 +120,8 @@ export function TabResumen({
 
         <section className="tarjeta" aria-labelledby="t-contactos">
           <div className="tarjeta__cab"><h2 className="tarjeta__t" id="t-contactos">Contactos y RACI</h2>
-            <Boton tamano="sm" disabled={lleno.contacto} title={lleno.contacto ? TOPE_LISTA + ' contactos' : undefined}
-              onClick={() => cambiar('Agregó un contacto', p => { p.participantes.push(nuevoContacto(p)); p.numSiguiente++ }, { ficha: true })}>+ Contacto</Boton></div>
+            <BotonTope tamano="sm" tope={lleno.contacto ? TOPE_LISTA + ' contactos' : null}
+              onClick={() => cambiar('Agregó un contacto', p => { p.participantes.push(nuevoContacto(p)); p.numSiguiente++ }, { ficha: true })}>+ Contacto</BotonTope></div>
           <p className="texto contactos__ayuda">Quienes participan en las entrevistas y en la aprobación. El papel arma el flujo: <b>da visto bueno</b> (C) revisa por su área, <b>aprueba</b> (A) firma al final, <b>informado</b> (I) recibe la versión aprobada y <b>elabora</b> (R) documenta el proceso. El código identifica a cada persona cuando responde.</p>
           <CampoPrefijo prefijo={prefijo} haySolicitudes={haySolicitudes} cambiarPrefijo={cambiarPrefijo} />
           {(proc.participantes || []).length === 0 && <p className="vacio">Aún no hay contactos. Agrega a quienes entrevistas y a quienes aprueban.</p>}
@@ -153,8 +154,8 @@ export function TabResumen({
 
         <section className="tarjeta">
           <div className="tarjeta__cab"><h2 className="tarjeta__t">Sesiones de entrevista</h2>
-            <Boton tamano="sm" disabled={lleno.sesion} title={lleno.sesion ? TOPE_LISTA + ' sesiones' : undefined}
-              onClick={() => { const fecha = diaDelNegocio(new Date()); cambiar('Agregó una sesión', p => { p.sesiones.push({ id: uid('s'), fecha, participantes: [], notas: '' }) }, { ficha: true }) }}>+ Sesión</Boton></div>
+            <BotonTope tamano="sm" tope={lleno.sesion ? TOPE_LISTA + ' sesiones' : null}
+              onClick={() => { const fecha = diaDelNegocio(new Date()); cambiar('Agregó una sesión', p => { p.sesiones.push({ id: uid('s'), fecha, participantes: [], notas: '' }) }, { ficha: true }) }}>+ Sesión</BotonTope></div>
           {(proc.sesiones || []).length === 0 && <p className="vacio">Registra cada entrevista con su fecha, quién participó y tus notas.</p>}
           {(proc.sesiones || []).map(s => {
             const setS = (et: string, f: (x: ProcesoVista['sesiones'][number]) => void) => cambiar(et, p => { const x = p.sesiones.find(y => y.id === s.id); if (x) f(x) }, { ficha: true })
@@ -166,9 +167,11 @@ export function TabResumen({
                   <div className="chips" role="group" aria-label="Participantes de la sesión">
                     {(proc.participantes || []).filter(u => u.nombre).map(u => {
                       const on = (s.participantes || []).indexOf(u.id) >= 0
-                      return <button key={u.id} type="button" className="chip-sel" aria-pressed={on} disabled={!on && llenaS} title={!on && llenaS ? 'Hasta ' + TOPES.listaInterna + ' participantes por sesión' : undefined}
-                        onClick={() => setS('Editó los participantes de una sesión', x => { const l = x.participantes; const j = l.indexOf(u.id); if (j >= 0) l.splice(j, 1); else l.push(u.id) })}>{u.nombre}</button>
+                      const tope = !on && llenaS ? TOPE_PARTICIPANTES : null
+                      return <button key={u.id} type="button" className="chip-sel" aria-pressed={on} {...apagadoPorTope(tope, 'se-tope-' + s.id)}
+                        onClick={() => { if (!tope) setS('Editó los participantes de una sesión', x => { const l = x.participantes; const j = l.indexOf(u.id); if (j >= 0) l.splice(j, 1); else l.push(u.id) }) }}>{u.nombre}</button>
                     })}
+                    <NotaTope id={'se-tope-' + s.id} motivo={llenaS ? TOPE_PARTICIPANTES : null} />
                   </div>
                 </div>
                 <Entrada id={'se-n-' + s.id} como="textarea" rows={5} className="kz-input kz-input--area" aria-label="Notas de la sesión" placeholder="Notas de la entrevista: qué se hace, quién, con qué, qué se entrega, qué pasa cuando algo falla…" valor={s.notas || null} onCommit={v => setS('Editó las notas de una sesión', x => { x.notas = texto(v) })} />
@@ -208,7 +211,7 @@ export function TabResumen({
           </ul>
           <form className="kz-row" onSubmit={e => { e.preventDefault(); const t = nuevaP.trim(); if (!t || lleno.pregunta) return; cambiar('Agregó una pregunta', p => { p.preguntas.push({ id: uid('q'), texto: t, origen: 'manual', resuelta: false, fecha: ahora() }) }, { ficha: true }); setNuevaP('') }}>
             <input id="nueva-pregunta" className="kz-input" style={{ flex: 1, minWidth: 0 }} aria-label="Nueva pregunta" placeholder="Nueva pregunta…" maxLength={TOPES.texto} value={nuevaP} onChange={e => setNuevaP(e.target.value)} />
-            <Boton tamano="sm" type="submit" disabled={lleno.pregunta} title={lleno.pregunta ? TOPE_LISTA + ' preguntas' : undefined}>Agregar</Boton>
+            <BotonTope tamano="sm" type="submit" tope={lleno.pregunta ? TOPE_LISTA + ' preguntas' : null}>Agregar</BotonTope>
           </form>
         </section>
       </aside>

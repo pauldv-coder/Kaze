@@ -69,6 +69,7 @@ async function apagado(control: Locator, porque: string) {
   await expect(control).not.toHaveAttribute('disabled')
   // Y lo dice también al lector de pantalla, no solo en el `title` (Task 4.13).
   await expect(control).toHaveAccessibleDescription(porque)
+  await expect(control).toHaveAttribute('aria-describedby', /.+/)
 }
 
 test.describe('en la semilla', () => {

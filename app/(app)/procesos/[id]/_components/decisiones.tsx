@@ -23,7 +23,7 @@ import { aceptadosAlMantener, topeDecisiones, topeSalidas } from '@/lib/captura/
 import type { ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { Decision, VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
-import { Aviso, Campo, Confirmar, Entrada } from './ui'
+import { Aviso, BotonTope, Campo, Confirmar, Entrada } from './ui'
 
 const TIPOS: [string, string][] = [['exclusiva', 'Solo uno de los caminos'], ['inclusiva', 'Uno o varios, según el caso'], ['paralela', 'Todos a la vez']]
 const CLASES: [string, string][] = [['', 'Normal'], ['retrabajo', 'Retrabajo'], ['rechazo', 'Rechazo'], ['cancelacion', 'Cancelación'], ['excepcion', 'Excepción']]
@@ -81,8 +81,8 @@ export function EditorDecision({ inicial, seq, onGuardar, onCancelar, foco, idp 
             </tr>
           ))}</tbody>
         </table></div>
-        <div><Boton tamano="sm" type="button" aria-disabled={tope ? true : undefined} title={tope ?? undefined}
-          onClick={() => { if (!tope) upd(x => { x.salidas.push({ condicion: '', destino: null, porDefecto: false, clase: null }) }) }}>+ Salida</Boton></div>
+        <div><BotonTope tamano="sm" type="button" tope={tope}
+          onClick={() => upd(x => { x.salidas.push({ condicion: '', destino: null, porDefecto: false, clase: null }) })}>+ Salida</BotonTope></div>
       </div>
       <div className="segmento" role="group" aria-label="Estado de confirmación">
         <button type="button" aria-pressed={d.estado !== 'pregunta'} onClick={() => upd(x => { x.estado = 'confirmado' })}>Confirmada</button>
@@ -200,8 +200,8 @@ export function DecisionesDeActividad({ modelo, clave, bloq, cambiar }: Decision
       {lista.length === 0 && !edit && (
         <div className="dec-vacia">
           <p className="nota">¿Después de esta actividad el camino se divide? Escríbelo como pregunta: «¿La solicitud está completa?». Kaze elige la compuerta.</p>
-          {!bloq && <Boton tamano="sm" aria-disabled={tope ? true : undefined} title={tope ?? undefined}
-            onClick={() => { if (!tope) setEdit({ clave: '__nueva', d: nuevaDecision({ origen: clave }) }) }}>+ Agregar decisión</Boton>}
+          {!bloq && <BotonTope tamano="sm" tope={tope}
+            onClick={() => setEdit({ clave: '__nueva', d: nuevaDecision({ origen: clave }) })}>+ Agregar decisión</BotonTope>}
         </div>
       )}
       {edit && edit.clave === '__nueva' && edit.d && (

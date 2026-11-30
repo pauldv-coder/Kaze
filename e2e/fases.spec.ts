@@ -30,6 +30,7 @@ async function apagadoConMotivo(control: Locator, porque: string) {
   await expect(control).not.toHaveAttribute('disabled')
   await expect(control).toHaveAttribute('title', porque)
   await expect(control).toHaveAccessibleDescription(porque)
+  await expect(control).toHaveAttribute('aria-describedby', /.+/)
 }
 
 async function abrirFases(page: Page) {

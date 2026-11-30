@@ -27,7 +27,7 @@ import { actividadesLlenas, AVISO_TOPE_ACTIVIDADES, lineasDe, nombresQueCaben, T
 import { columnasDeTabla, esListaPegada, FILTROS_TABLA, filasDeTabla, type FiltroTabla } from '@/lib/captura/tabla'
 import type { Actividad } from '@/lib/captura/tipos'
 import type { ComunPestana } from '../editor'
-import { cx, Entrada } from './ui'
+import { apagadoPorTope, cx, Entrada, NotaTope } from './ui'
 
 type CampoCelda = 'nombre' | 'responsable' | 'entregable' | 'tProceso' | 'tEspera'
 
@@ -132,10 +132,11 @@ export function VistaTabla({ proc, modelo, version, bloq, cambiar, seleccion, ir
                 <td colSpan={asis ? 9 : 8}>
                   <div className="alta">
                     <input id="alta-actividad" className="celda alta__in" value={nuevo} maxLength={TOPES.texto} placeholder="Escribe una actividad y pulsa Enter · pega una lista para crear varias"
-                      readOnly={llenas} aria-disabled={llenas ? true : undefined} title={llenas ? TITULO_TOPE_ACTIVIDADES : undefined}
+                      readOnly={llenas} {...apagadoPorTope(llenas ? TITULO_TOPE_ACTIVIDADES : null, 'alta-actividad-tope')}
                       onChange={e => setNuevo(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter' && nuevo.trim()) { e.preventDefault(); if (!llenas) agregar(lineasDe(nuevo)); setNuevo('') } }}
                       onPaste={e => { const t = e.clipboardData.getData('text'); if (esListaPegada(t)) { e.preventDefault(); if (!llenas) agregar(lineasDe(t)) } }} />
+                    <NotaTope id="alta-actividad-tope" motivo={llenas ? TITULO_TOPE_ACTIVIDADES : null} />
                     <label className="alta__dest">en <select id="alta-destino" className="celda" value={destino} onChange={e => setDestino(e.target.value)}>
                       <option value="__sin">Sin fase</option>{modelo.fases.map(x => <option key={x.id} value={x.id}>{x.nombre} (al final)</option>)}</select></label>
                   </div>

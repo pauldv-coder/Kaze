@@ -252,7 +252,7 @@
 .kz-alta::placeholder { color: var(--color-apagado); }
 .kz-alta:focus { border-style: solid; border-color: var(--color-tinta); }
 .kz-alta[aria-disabled="true"], .kz-phase-nueva .kz-input[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.kz-phase-nueva:disabled { opacity: .5; cursor: default; }
+.kz-phase-nueva:disabled, .kz-phase-nueva[aria-disabled="true"] { opacity: .5; cursor: default; }
 .kz-phase__nom { font: inherit; font-family: var(--font-display); font-size: 14px; line-height: 20px; font-weight: 700; padding: 0; border: 0; background: none; color: var(--color-tinta); cursor: text; text-align: left; min-width: 0; }
 .kz-phase__nom:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .kz-phase__input { font: inherit; font-family: var(--font-display); font-size: 14px; line-height: 20px; font-weight: 700; flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--color-tinta); border-radius: var(--kz-radius-sm); background: var(--color-blanco); color: var(--color-tinta); }

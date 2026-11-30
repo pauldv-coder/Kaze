@@ -55,6 +55,7 @@ export interface TableroFasesProps {
 function AltaEnColumna({ fase, onAgregar, lleno }: { fase: FaseTablero; onAgregar: (faseId: string, nombres: string[]) => void; lleno?: string | null }): React.ReactElement {
   const [t, setT] = useState('')
   const ref = useRef<HTMLInputElement>(null)
+  const idTope = useId()
   const agregar = (nombres: string[]) => {
     if (!nombres.length) return
     onAgregar(fase.id, nombres)
@@ -62,8 +63,9 @@ function AltaEnColumna({ fase, onAgregar, lleno }: { fase: FaseTablero; onAgrega
     setTimeout(() => { if (ref.current) ref.current.scrollIntoView({ block: 'nearest' }) }, 40)
   }
   return (
+    <>
     <input ref={ref} className="kz-alta" value={t} placeholder="+ Agregar actividad" maxLength={TOPES.texto}
-      readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined}
+      readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined} aria-describedby={lleno ? idTope : undefined}
       aria-label={'Agregar actividad en ' + fase.nombre} onChange={e => setT(e.target.value)}
       onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); const v = limpiarLinea(t); if (v && !lleno) agregar([v]) }
@@ -74,20 +76,25 @@ function AltaEnColumna({ fase, onAgregar, lleno }: { fase: FaseTablero; onAgrega
         if (lleno) { e.preventDefault(); return }
         if (/\r?\n/.test(x.trim())) { e.preventDefault(); agregar(x.split(/\r?\n/).map(limpiarLinea).filter(Boolean)) }
       }} />
+    {lleno && <span id={idTope} className="kz-sr">{lleno}</span>}
+    </>
   )
 }
 
-/* En el tope (`lleno`) el botón se apaga. Si el campo estaba abierto (la fase que llenó el tope), sigue montado,
+/* En el tope (`lleno`) el botón se apaga: con `aria-disabled` y no `disabled` (Task 4.13), así se puede enfocar, no abre
+   el campo y dice por qué también al lector de pantalla (`aria-describedby`), no solo en el `title`. Si el campo estaba abierto (la fase que llenó el tope), sigue montado,
    con el foco y `readOnly`, y se cierra al salir como siempre. Desmontarlo dejaba el foco en el body y `abierta`
    en true: tras deshacer, el campo volvía a montarse con autoFocus y robaba el foco. */
 function NuevaFase({ onCrear, lleno }: { onCrear: (nombre: string) => void; lleno?: string | null }): React.ReactElement {
   const [abierta, setAbierta] = useState(false)
   const [t, setT] = useState('')
-  if (!abierta) return <button type="button" className="kz-phase-nueva" disabled={!!lleno} title={lleno || undefined} onClick={() => setAbierta(true)}>+ Nueva fase</button>
+  const idTope = useId()
+  const nota = lleno ? <span id={idTope} className="kz-sr">{lleno}</span> : null
+  if (!abierta) return <><button type="button" className="kz-phase-nueva" aria-disabled={lleno ? true : undefined} title={lleno || undefined} aria-describedby={lleno ? idTope : undefined} onClick={() => { if (!lleno) setAbierta(true) }}>+ Nueva fase</button>{nota}</>
   return (
     <div className="kz-phase-nueva kz-phase-nueva--abierta">
       <input className="kz-input" autoFocus value={t} placeholder="Nombre de la fase" aria-label="Nombre de la nueva fase" maxLength={TOPES.texto}
-        readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined}
+        readOnly={!!lleno} aria-disabled={lleno ? true : undefined} title={lleno || undefined} aria-describedby={lleno ? idTope : undefined}
         onChange={e => setT(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); const v = t.trim(); if (v && !lleno) { onCrear(v); setT('') } }
@@ -95,6 +102,7 @@ function NuevaFase({ onCrear, lleno }: { onCrear: (nombre: string) => void; llen
         }}
         onBlur={() => { if (!t.trim()) setAbierta(false) }} />
       <p className="kz-phase-nueva__ayuda">Enter la crea y deja lista la siguiente · Esc cierra</p>
+      {nota}
     </div>
   )
 }

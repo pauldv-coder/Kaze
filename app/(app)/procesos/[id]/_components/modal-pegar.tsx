@@ -17,7 +17,7 @@ import { TOPES } from '@/lib/captura/documento'
 import { actividadesLlenas, AVISO_TOPE_ACTIVIDADES, lineasDe, nombresQueCaben, TITULO_TOPE_ACTIVIDADES } from '@/lib/captura/listar'
 import type { VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
-import { Modal } from './ui'
+import { BotonTope, Modal } from './ui'
 
 export function ModalPegar({ modelo, destinoInicial, cambiar, onCerrar, avisar }: {
   modelo: VersionVista
@@ -42,7 +42,7 @@ export function ModalPegar({ modelo, destinoInicial, cambiar, onCerrar, avisar }
   }
   return (
     <Modal titulo="Pegar una lista de actividades" onCerrar={onCerrar} pie={<>
-      <Boton variante="primario" disabled={!lineas.length || llenas} title={llenas ? TITULO_TOPE_ACTIVIDADES : undefined} onClick={agregar}>Agregar {lineas.length || ''} actividades</Boton>
+      <BotonTope variante="primario" disabled={!lineas.length && !llenas} tope={llenas ? TITULO_TOPE_ACTIVIDADES : null} onClick={agregar}>Agregar {lineas.length || ''} actividades</BotonTope>
       <Boton onClick={onCerrar}>Cancelar</Boton>
     </>}>
       <p className="texto" id="pegar-lista-ayuda">Una actividad por línea. Se quitan viñetas y numeración.</p>

@@ -315,6 +315,7 @@ test.describe('topes', () => {
     await expect(campo).toHaveAttribute('readonly', '')
     await expect(campo).toHaveAttribute('title', porque)
     await expect(campo).toHaveAccessibleDescription(porque)
+    await expect(campo).toHaveAttribute('aria-describedby', /.+/)
   }
   /** La semilla con `n` actividades en total (las de más, en «Sin fase») o `fases` fases. */
   async function semillaCon({ actividades, fases }: { actividades?: number; fases?: number }) {

@@ -6,6 +6,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type FocusEvent,
@@ -13,6 +14,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { Boton, type BotonProps } from '@/components/kaze'
 import { cx } from '@/components/kaze/cx'
 import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
@@ -432,29 +434,57 @@ export function Confirmar({
 }
 
 /* Sugerencia sacada del propio proceso (no de la IA): un clic la usa. Port de `Sugerencia`
-   (actividades.jsx:291-298). `disabled` y `title` son de la Task 4.8: la que agrega entregables se apaga en
-   el tope de la lista y dice por qué. */
+   (actividades.jsx:291-298). `tope` es de la Task 4.8 (la que agrega entregables se apaga en el tope de la lista y
+   dice por qué); desde la 4.13 se apaga como los demás controles en un tope (`apagadoPorTope`). */
 export function Sugerencia({
   texto,
   de,
   accion = 'Usar',
   onUsar,
-  disabled,
-  title,
+  tope,
 }: {
   texto: string
   de?: string
   accion?: string
   onUsar: () => void
-  disabled?: boolean
-  title?: string
+  tope?: string | null
 }) {
+  const idTope = useId()
   return (
-    <button type="button" className="sug" onClick={onUsar} disabled={disabled} title={title}>
-      <span aria-hidden="true">↳</span>
-      <span>
-        {accion} «{texto}»{de && <span className="sug__de"> · {de}</span>}
-      </span>
-    </button>
+    <>
+      <button type="button" className="sug" {...apagadoPorTope(tope, idTope)} onClick={() => { if (!tope) onUsar() }}>
+        <span aria-hidden="true">↳</span>
+        <span>
+          {accion} «{texto}»{de && <span className="sug__de"> · {de}</span>}
+        </span>
+      </button>
+      <NotaTope id={idTope} motivo={tope} />
+    </>
+  )
+}
+
+/* ---------- Controles apagados por un tope del documento (spec §5.3) ---------- */
+
+/** Las props de un control apagado por un tope (Task 4.13). `aria-disabled` y no `disabled`: sigue enfocable, así que
+ *  el que llena el tope no suelta el foco (como en la 4.9) y con el teclado se llega a él. El motivo va en `title`
+ *  (para el ratón) y, para el lector de pantalla y el teclado, en `NotaTope`, ligada con `aria-describedby`. Quien
+ *  lo usa no hace nada al pulsarlo si hay tope. Sin tope, nada. */
+export function apagadoPorTope(tope: string | null | undefined, id: string): { 'aria-disabled'?: true; title?: string; 'aria-describedby'?: string } {
+  return tope ? { 'aria-disabled': true, title: tope, 'aria-describedby': id } : {}
+}
+
+/** El motivo del tope, solo para lectores de pantalla (ver `apagadoPorTope`). */
+export function NotaTope({ id, motivo }: { id: string; motivo: string | null | undefined }) {
+  return motivo ? <span id={id} className="kz-sr">{motivo}</span> : null
+}
+
+/** Un `Boton` que en el tope no hace nada y dice por qué (`apagadoPorTope`). */
+export function BotonTope({ tope, onClick, ...rest }: BotonProps & { tope: string | null | undefined }) {
+  const id = useId()
+  return (
+    <>
+      <Boton {...rest} {...apagadoPorTope(tope, id)} onClick={e => { if (!tope) onClick?.(e) }} />
+      <NotaTope id={id} motivo={tope} />
+    </>
   )
 }
