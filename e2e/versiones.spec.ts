@@ -213,11 +213,11 @@ test('ya_existe: el aviso propio no se pisa y el To-Be del servidor entra sin pe
   await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
   await crearTobeE2E(id)
   await crearTobeDesdeSelector(page)
-  await expect(brindis(page)).toContainText('El To-Be ya existe: ves el más reciente.')
+  // Primero, que la recarga terminó (el To-Be ya está en el selector); después, que su aviso no pisó el propio.
   await selector(page).click()
   await expect(opcion(page, /Propuesto · To-Be v1\s*Borrador/)).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(brindis(page)).not.toContainText('Alguien más')
+  await expect(brindis(page)).toHaveText('El To-Be ya existe: ves el más reciente.')
 })
 
 test('estado: si la solicitud se retiró sin subir el rev, «Crear As-Is v2» lo dice y la pantalla pasa a borrador', async ({ page }) => {
