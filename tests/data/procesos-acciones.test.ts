@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
-import { adminDb, sesionDe, crearProcesoPrueba, limpiarProcesos, registrarProceso, clienteAndrade, type DB } from './_captura'
+import { adminDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, type DB } from './_captura'
 
 /* Una server action es un endpoint POST PÚBLICO: el gate de la página no la protege, lo que la
    protege es requireMiembro() DENTRO de la acción. Este archivo existe porque ese gate no lo
@@ -15,11 +15,13 @@ import { adminDb, sesionDe, crearProcesoPrueba, limpiarProcesos, registrarProces
 const gate = vi.hoisted(() => ({ llamadas: 0, responder: (() => { throw new Error('gate sin configurar') }) as () => unknown }))
 vi.mock('@/lib/auth/guards', () => ({ requireMiembro: async () => { gate.llamadas++; return gate.responder() } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+// lib/supabase/admin.ts importa server-only, que fuera de un Server Component lanza al importarse.
+vi.mock('server-only', () => ({}))
 // El redirect() real lanza NEXT_REDIRECT; se imita para que el flujo de la acción sea el mismo.
 const NAV = 'NEXT_REDIRECT_SIMULADO'
 vi.mock('next/navigation', () => ({ redirect: vi.fn((url: string) => { throw new Error(`${NAV}:${url}`) }) }))
 
-import { crearProcesoAction, eliminarProcesoAction } from '@/app/(app)/procesos/actions'
+import { crearProcesoAction, crearTobeAction, crearVersionSiguienteAction, eliminarProcesoAction } from '@/app/(app)/procesos/actions'
 
 let db: DB, userId: string
 const comoMiembro = () => { gate.responder = () => ({ user: { id: userId }, perfil: { id: userId, nombre: 'Carmen', iniciales: 'CV', rol: 'admin' }, supabase: db }) }
@@ -126,5 +128,80 @@ describe('crearProcesoAction', () => {
     const { data } = await adminDb().from('procesos').select('id').eq('nombre', 'TEST · accion crea')
     for (const f of data ?? []) registrarProceso(f.id)
     expect(data).toHaveLength(1)
+  })
+})
+
+/* Task 4.12. Las dos llaman a funciones que solo ejecuta service_role (createAdminClient): el gate y la
+   comprobación con la sesión del miembro (lib/data/aprobaciones.ts) son lo único que las separa de un id. */
+describe('crearTobeAction y crearVersionSiguienteAction', () => {
+  const fila = async (id: string) => (await adminDb().from('procesos').select('rev, numero_asis, numero_tobe, documento').eq('id', id).single()).data!
+  const llamadas = (p: { id: string; rev: number }) => [
+    () => crearTobeAction(p.id, p.rev), () => crearVersionSiguienteAction(p.id, 'asis', p.rev),
+  ]
+
+  it('sin pasar el gate no tocan nada', async () => {
+    const p = await crearProcesoPrueba()
+    await crearSolicitudPrueba(p.id)
+    comoIntruso()
+    for (const f of llamadas(p)) expect((await capturar(f))?.message).toMatch(/miembro/)
+    expect(await fila(p.id)).toMatchObject({ rev: p.rev, numero_asis: 1, numero_tobe: null })
+  })
+
+  it('exigen el gate ANTES de mirar los datos', async () => {
+    comoIntruso()
+    expect((await capturar(() => crearTobeAction('no-es-un-uuid', 'x')))?.message).toMatch(/miembro/)
+    expect((await capturar(() => crearVersionSiguienteAction('no-es-un-uuid', 'v9', 'x')))?.message).toMatch(/miembro/)
+    expect(gate.llamadas).toBe(2)
+  })
+
+  it('una entrada mala se DEVUELVE como error, sin lanzar y sin llegar a la base', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    for (const [id, rev] of [['-'.repeat(36), p.rev], [p.id.toUpperCase(), p.rev], [null, p.rev], [p.id, -1], [p.id, 1.5], [p.id, '3'], [p.id, null]] as const) {
+      expect(await crearTobeAction(id, rev)).toEqual({ ok: false, error: 'Datos inválidos' })
+      expect(await crearVersionSiguienteAction(id, 'asis', rev)).toEqual({ ok: false, error: 'Datos inválidos' })
+    }
+    for (const v of ['ASIS', null, 'v9', ['asis']]) expect(await crearVersionSiguienteAction(p.id, v, p.rev)).toEqual({ ok: false, error: 'Datos inválidos' })
+    expect(await fila(p.id)).toMatchObject({ rev: p.rev, numero_asis: 1, numero_tobe: null })
+  })
+
+  it('crearTobeAction: crea el To-Be v1 con el rev vigente; con uno viejo, `rev`; repetido, `ya_existe`', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    expect(await crearTobeAction(p.id, p.rev + 1)).toEqual({ ok: false, error: 'rev' })
+    const r = await crearTobeAction(p.id, p.rev)
+    expect(r).toEqual({ ok: true, numero: 1, rev: p.rev + 1 })
+    const f = await fila(p.id)
+    expect(f.numero_tobe).toBe(1)
+    expect((f.documento as { versiones: { tobe: unknown } }).versiones.tobe).not.toBeNull()
+    expect(await crearTobeAction(p.id, p.rev + 1)).toEqual({ ok: false, error: 'ya_existe' })
+  })
+
+  it('crearVersionSiguienteAction: desde borrador, `estado`; desde revisión, la v2 y la solicitud retirada', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    expect(await crearVersionSiguienteAction(p.id, 'asis', p.rev)).toEqual({ ok: false, error: 'estado' })
+    const sol = await crearSolicitudPrueba(p.id)
+    expect(await crearVersionSiguienteAction(p.id, 'asis', p.rev + 1)).toEqual({ ok: false, error: 'rev' })
+    expect(await crearVersionSiguienteAction(p.id, 'asis', p.rev)).toEqual({ ok: true, numero: 2, rev: p.rev + 1 })
+    expect(await fila(p.id)).toMatchObject({ rev: p.rev + 1, numero_asis: 2 })
+    expect((await adminDb().from('aprobacion_solicitudes').select('estado').eq('id', sol).single()).data!.estado).toBe('retirada')
+  })
+
+  it('un proceso que la sesión no ve es `no_existe` (la clave de servicio no se usa a ciegas)', async () => {
+    comoMiembro()
+    const nadie = '00000000-0000-4000-8000-000000000000'
+    expect(await crearTobeAction(nadie, 0)).toEqual({ ok: false, error: 'no_existe' })
+    expect(await crearVersionSiguienteAction(nadie, 'asis', 0)).toEqual({ ok: false, error: 'no_existe' })
+  })
+
+  it('si la capa de datos lanza, el error sale como genérico, devuelto', async () => {
+    gate.responder = () => ({
+      user: { id: userId }, perfil: { id: userId, nombre: 'Carmen', iniciales: 'CV', rol: 'admin' },
+      supabase: { from: () => { throw new Error('permission denied for table procesos') } },
+    })
+    const id = '00000000-0000-4000-8000-000000000000'
+    expect(await crearTobeAction(id, 0)).toEqual({ ok: false, error: 'No se pudo crear el To-Be' })
+    expect(await crearVersionSiguienteAction(id, 'asis', 0)).toEqual({ ok: false, error: 'No se pudo crear la versión nueva' })
   })
 })
