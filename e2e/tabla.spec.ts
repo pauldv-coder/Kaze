@@ -91,6 +91,21 @@ test.describe('en la semilla', () => {
     await expect(page.locator('.ficha__t')).toHaveText('Ejecutar cuadre automático')
   })
 
+  test('cada celda dice de qué fila es, y el botón del estado dice el estado (Task 4.13)', async ({ page }) => {
+    await abrirTabla(page)
+    const m = await asis()
+    for (const [clave, rotulo] of [['a_investigar', 'ACT-04 · ' + m.actividades.a_investigar.nombre], ['a_tesoreria', 'Sin fase · ' + m.actividades.a_tesoreria.nombre]]) {
+      const f = fila(page, clave)
+      for (const etiqueta of ['Actividad', 'Fase', 'Responsable', 'Entregable', 'Tiempo de proceso', 'Tiempo de espera']) {
+        await expect(f.getByLabel(etiqueta, { exact: true }), clave + ' · ' + etiqueta).toHaveAccessibleDescription(rotulo)
+      }
+      await expect(f.locator('.celda-estado')).toHaveAccessibleDescription(rotulo)
+    }
+    // El estado ya no lo tapa el nombre del botón: se oye primero, y luego qué hace.
+    await expect(fila(page, 'a_cuadre').locator('.celda-estado')).toHaveAccessibleName('Confirmado · ver estado y ficha')
+    await expect(fila(page, 'a_tesoreria').locator('.celda-estado')).toHaveAccessibleName('Sugerencia · ver estado y ficha')
+  })
+
   test('«Mostrar» filtra: por completar, con datos por preguntar, sugerencias y sin fase', async ({ page }) => {
     await abrirTabla(page)
     const filtro = page.locator('#filtro-act')
