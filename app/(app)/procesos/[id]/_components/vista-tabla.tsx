@@ -14,7 +14,10 @@
    - Topes del documento (spec §5.3): las celdas llevan el `maxLength` de `Entrada` (`TOPES.texto`); con
      `TOPES.actividades` actividades el alta se apaga —`aria-disabled`, `readOnly` y su `title`, sin `disabled`
      para que el que llena el tope no suelte el foco—, y si lo pegado no cabe entero se agregan las primeras y
-     se avisa nombrando la lista. */
+     se avisa nombrando la lista.
+   - Accesibilidad (Task 4.13): cada control de una fila lleva de descripción su fila («ACT-04 · Investigar
+     diferencias», con `aria-describedby` a un texto solo para lectores en la celda del número), y el botón del
+     estado ya no tapa el estado con su `aria-label`: se oye «Confirmado · ver estado y ficha». */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Boton, EstadoConfirmacion } from '@/components/kaze'
 import { TOPES } from '@/lib/captura/documento'
@@ -106,18 +109,19 @@ export function VistaTabla({ proc, modelo, version, bloq, cambiar, seleccion, ir
               const f = faseDe(modelo, s.clave)
               const cambio = asis ? cambioFrenteAsis(asis, modelo, a) : null
               const c = completitud(a)
+              const idFila = 'tabla-fila-' + s.clave
               return (
                 <tr key={s.clave} data-clave={s.clave} className={cx(a.estado === 'sugerencia' && 'kz-grid__row--ia', seleccion === s.clave && 'kz-grid__row--sel')}>
-                  <td className="kz-grid__id"><button type="button" className="celda-id" onClick={() => abrir(s.clave)} aria-label={'Abrir la ficha de ' + a.nombre}>{s.codigo || '—'}</button></td>
-                  <td className="kz-grid__name"><Entrada data-f={i} data-c={1} aria-label="Actividad" className="celda celda--nombre" disabled={bloq} valor={a.nombre} onCommit={v => { if (typeof v === 'string' && v) guardarCelda(s.clave, 'nombre', 'el nombre', v) }} onTecla={tecla(i, 1, s.clave)} /></td>
-                  <td><select data-f={i} data-c={2} aria-label="Fase" className="celda" disabled={bloq} value={f ? f.id : '__sin'} onChange={e => { const fase = e.target.value; cambiar('Cambió de fase «' + a.nombre + '»', (_p, m) => { ponerEnFase(m, s.clave, fase) }) }}>
+                  <td className="kz-grid__id"><button type="button" className="celda-id" onClick={() => abrir(s.clave)} aria-label={'Abrir la ficha de ' + a.nombre}>{s.codigo || '—'}</button><span id={idFila} className="kz-sr">{(s.codigo || 'Sin fase') + ' · ' + a.nombre}</span></td>
+                  <td className="kz-grid__name"><Entrada data-f={i} data-c={1} aria-label="Actividad" aria-describedby={idFila} className="celda celda--nombre" disabled={bloq} valor={a.nombre} onCommit={v => { if (typeof v === 'string' && v) guardarCelda(s.clave, 'nombre', 'el nombre', v) }} onTecla={tecla(i, 1, s.clave)} /></td>
+                  <td><select data-f={i} data-c={2} aria-label="Fase" aria-describedby={idFila} className="celda" disabled={bloq} value={f ? f.id : '__sin'} onChange={e => { const fase = e.target.value; cambiar('Cambió de fase «' + a.nombre + '»', (_p, m) => { ponerEnFase(m, s.clave, fase) }) }}>
                     {modelo.fases.map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}<option value="__sin">Sin fase</option></select></td>
-                  <td><Entrada data-f={i} data-c={3} aria-label="Responsable" list="roles-lista" modo="especial" className="celda" disabled={bloq} valor={a.responsable} onCommit={set(s.clave, 'responsable', 'el responsable')} onTecla={tecla(i, 3, s.clave)} /></td>
-                  <td><Entrada data-f={i} data-c={4} aria-label="Entregable" modo="especial" className="celda" disabled={bloq} valor={a.entregable} onCommit={set(s.clave, 'entregable', 'el entregable')} onTecla={tecla(i, 4, s.clave)} /></td>
-                  <td className="kz-grid__num"><span className="celda-num"><Entrada data-f={i} data-c={5} aria-label="Tiempo de proceso" modo="numero" className="celda celda--num" disabled={bloq} valor={a.tProceso} onCommit={setNumero(s.clave, 'tProceso', 'el tiempo de proceso')} onTecla={tecla(i, 5, s.clave)} /><span className="celda-u">{a.unidad}</span></span></td>
-                  <td className="kz-grid__num"><span className="celda-num"><Entrada data-f={i} data-c={6} aria-label="Tiempo de espera" modo="numero" className="celda celda--num" disabled={bloq} valor={a.tEspera} onCommit={setNumero(s.clave, 'tEspera', 'el tiempo de espera')} onTecla={tecla(i, 6, s.clave)} /><span className="celda-u">{a.unidad}</span></span></td>
+                  <td><Entrada data-f={i} data-c={3} aria-label="Responsable" aria-describedby={idFila} list="roles-lista" modo="especial" className="celda" disabled={bloq} valor={a.responsable} onCommit={set(s.clave, 'responsable', 'el responsable')} onTecla={tecla(i, 3, s.clave)} /></td>
+                  <td><Entrada data-f={i} data-c={4} aria-label="Entregable" aria-describedby={idFila} modo="especial" className="celda" disabled={bloq} valor={a.entregable} onCommit={set(s.clave, 'entregable', 'el entregable')} onTecla={tecla(i, 4, s.clave)} /></td>
+                  <td className="kz-grid__num"><span className="celda-num"><Entrada data-f={i} data-c={5} aria-label="Tiempo de proceso" aria-describedby={idFila} modo="numero" className="celda celda--num" disabled={bloq} valor={a.tProceso} onCommit={setNumero(s.clave, 'tProceso', 'el tiempo de proceso')} onTecla={tecla(i, 5, s.clave)} /><span className="celda-u">{a.unidad}</span></span></td>
+                  <td className="kz-grid__num"><span className="celda-num"><Entrada data-f={i} data-c={6} aria-label="Tiempo de espera" aria-describedby={idFila} modo="numero" className="celda celda--num" disabled={bloq} valor={a.tEspera} onCommit={setNumero(s.clave, 'tEspera', 'el tiempo de espera')} onTecla={tecla(i, 6, s.clave)} /><span className="celda-u">{a.unidad}</span></span></td>
                   <td className="kz-grid__num"><span className="celda-datos">{c.resp}/{c.total}{c.preg ? <b className="lf__q"> ?{c.preg}</b> : null}</span></td>
-                  <td><button type="button" className="celda-estado" onClick={() => abrir(s.clave)} aria-label="Ver estado y ficha"><EstadoConfirmacion estado={a.estado} compacto /></button></td>
+                  <td><button type="button" className="celda-estado" onClick={() => abrir(s.clave)} aria-describedby={idFila}><EstadoConfirmacion estado={a.estado} compacto /><span className="kz-sr"> · ver estado y ficha</span></button></td>
                   {asis && <td>{cambio && <span className={'cambio cambio--' + cambio}>{cambio === 'nueva' ? 'Nueva' : 'Modificada'}</span>}</td>}
                 </tr>
               )
