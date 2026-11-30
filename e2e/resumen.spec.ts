@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import {
-  crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E, crearSolicitudRetiradaE2E, guardarComoOtroE2E,
+  crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, leerProcesoE2E, crearSolicitudRetiradaE2E, guardarComoOtroE2E, idDeAccion,
 } from './_datos'
 
 /* Task 4.7a · La pestaña Resumen (ESCENARIOS C1–C6): ficha, contactos y RACI, vínculos (cliente y A3),
@@ -44,6 +44,18 @@ async function apagadoConMotivo(control: Locator, porque: string) {
 async function abrir(page: Page) {
   await page.goto(`/procesos/${id}`)
   await expect(contactos(page)).toBeVisible()
+}
+
+/** Abre el editor y espera a que vuelva la conciliación del montaje (`revisionProcesoAction`), para las pruebas en que
+ *  otra persona guarda justo después. Si esa conciliación leyera el rev DESPUÉS de la escritura ajena (un servidor
+ *  lento: pasaba en la suite completa), el editor adoptaría lo de la otra persona en silencio (spec §5.2, correcto) y
+ *  ya no habría conflicto que probar. Era la causa de que C4 fallara a veces (Task 4.13). */
+async function abrirConciliado(page: Page) {
+  const revision = idDeAccion('revisionProcesoAction')
+  test.skip(!revision, 'sin manifiesto del build (correr contra `next start`)')
+  const conciliada = page.waitForResponse(r => r.request().method() === 'POST' && r.request().headers()['next-action'] === revision)
+  await abrir(page)
+  await conciliada
 }
 
 test('C1 · la tabla de contactos y un correo inválido', async ({ page }) => {
@@ -169,7 +181,7 @@ test('C4 · lo que se edita mientras viaja el prefijo sale después, con el rev 
 })
 
 test('C4 · si otra persona guardó antes, el prefijo no cambia y se ve lo de la otra persona', async ({ page }) => {
-  await abrir(page)
+  await abrirConciliado(page)
   await guardarComoOtroE2E(id, { objetivo: 'Lo escribió otra persona' })
   await prefijo(page).fill('CBW')
   await cambiarPrefijo(page).click()
@@ -184,7 +196,7 @@ test('C4 · si otra persona guardó antes, el prefijo no cambia y se ve lo de la
 })
 
 test('C4 · si lo pendiente choca con otra persona, el prefijo no sale', async ({ page }) => {
-  await abrir(page)
+  await abrirConciliado(page)
   await guardarComoOtroE2E(id, { alcance: 'Alcance de otra persona' })
   await objetivo(page).fill('Mi objetivo')
   await objetivo(page).press('Tab')
