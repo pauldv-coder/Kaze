@@ -26,7 +26,7 @@
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
-| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.7b ✅** (+ el A\* de F5, adelantado); sigue la 4.8 |
+| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.12 ✅** (+ el A\* de F5, adelantado); sigue la **4.13** (cierre de F4) |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -74,7 +74,13 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   Atrás (`inert`, tope de 10 s), revisión del diagrama en un **Web Worker**, y un fallo del cálculo como estado propio
   (`revisionBloquea`: **las puertas de 6.3 y 7.1 deben usarlo**). 992 tests de Captura, 120 e2e. El foco inicial del `Modal` se
   prueba en la 4.9. Ledger del controlador: `.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md` (git-ignorado).
-- **Siguiente: 4.8** (Fases, R3) y **4.9** (R2, su revisión cubre la 4.8).
+- **4.8** Fases ✅ (`ac44e67`…`c528b3c`) · **4.9** Listar ✅ (`cea274f`…`3a86aec`; D1/D3 de Fases y el foco del `Modal` se prueban
+  aquí) · **4.10** Caracterizar ✅ (`aa5124f`…`4b2468a`) · **4.11** Tabla ✅ (`6b87868`…`f424dcd`) · **4.12** Versiones ✅
+  (`553281c`…`53a22af`: `descartar()` en la cola —**solo sin nada en vuelo**, lanza si no—, deshacer no cruza una versión
+  bloqueada, To-Be y versión siguiente por `exclusivo`, recarga caída tras crear el To-Be = editor inerte que reintenta). 1060
+  tests de Captura, 253 e2e.
+- **Siguiente: 4.13** (móvil, límites de error, React #310 y el repaso de accesibilidad de F4; lo que arrastra está en el ledger
+  del controlador). Intermitente conocido: `e2e/resumen.spec.ts:161` (C4) en la suite completa.
 
 **Cómo se trabaja (lecciones de esta sesión, no redescubrir):**
 - **Rigor por nivel de riesgo** (§3b del plan): R1 completo con revisión adversarial y re-revisión si hubo Critical o
@@ -96,7 +102,10 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
 - Bendecir el copy nuevo que no viene del prototipo: el de F3 («Elige un cliente», «Sin proyecto A3», «Creando…»,
   «Eliminando…», «Proceso eliminado»), los textos de error del indicador de guardado (4.6), y los de vínculos y prefijo
   de la 4.7a («Prefijo del código», «Cambiar prefijo», sus mensajes de error) y el de la 4.7b («No se pudo revisar el
-  diagrama.»).
+  diagrama.»), y el de 4.8–4.12: los topes («Hasta 1000 fases», «Hasta 500 actividades», «Hasta 50 eventos por actividad»,
+  «Hasta 2000 eventos por versión», «Hasta 50 formatos por actividad», «Hasta 500 decisiones», «Hasta 20 salidas por decisión»,
+  «Hasta 100 entregables por fase» y sus avisos «… admite hasta N: se guardaron/agregaron los primeros.»), el título de límite
+  «la lista para pegar» y los avisos de Versiones (lista en el informe de la 4.12 del ledger).
 - El 404 de toda la app sale en inglés («This page could not be found.»): ¿traducirlo? (afecta a toda la app).
 - Las pestañas del editor no se recorren con flechas (igual que el prototipo): ¿modelo de teclado estándar?
 - El login y `/auth/confirm` pintan texto libre de la URL en `?error=` (lo mismo que se arregló en la contraseña en la
