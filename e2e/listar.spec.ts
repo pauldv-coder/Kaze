@@ -226,7 +226,8 @@ test.describe('en la semilla', () => {
     await expect(page.locator('.ficha__cod')).toHaveText('ACT-05')
     await expect(page.locator('#ficha-ir')).toHaveValue('a_registrar')
     const marcada = page.getByRole('navigation', { name: 'Actividades por caracterizar' }).locator('.lf__i[aria-current="true"] .lf__nom')
-    if (await page.getByRole('navigation', { name: 'Actividades por caracterizar' }).isVisible()) await expect(marcada).toHaveText('Registrar partidas conciliatorias')
+    // Hasta 860 px la lista no se pinta (captura.css).
+    if ((page.viewportSize()?.width ?? 1280) > 860) await expect(marcada).toHaveText('Registrar partidas conciliatorias')
     // De vuelta en Listar, la tarjeta sigue marcada.
     await paso(page, 'Listar y agrupar').click()
     await expect(tarjeta(page, 'a_registrar')).toHaveAttribute('aria-current', 'true')

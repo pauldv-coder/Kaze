@@ -41,6 +41,8 @@ const lista = (page: Page) => page.getByRole('navigation', { name: 'Actividades 
 const pieSiguiente = (page: Page) => page.locator('.ficha-pie__b--sig')
 const paso = (page: Page, t: string) => page.getByRole('group', { name: 'Pasos para capturar las actividades' }).getByRole('button', { name: new RegExp(t) })
 const relato = (page: Page) => seccion(page, 'Así se lee en el procedimiento')
+/** Hasta 860 px la lista de la izquierda no se pinta (captura.css): se navega con el selector «Actividad». */
+const conLista = (page: Page) => (page.viewportSize()?.width ?? 1280) > 860
 
 /** Abre «2 · Caracterizar» desde la URL: sin nada marcado, la ficha es la de la primera actividad. */
 async function abrirCaracterizar(page: Page) {
@@ -50,7 +52,7 @@ async function abrirCaracterizar(page: Page) {
 /** Va a la ficha con ese rótulo («ACT-04 · Investigar diferencias»): por la lista de la izquierda o, a 400 px
  *  (donde la lista no se ve), por el selector «Actividad». */
 async function irA(page: Page, rotulo: string) {
-  if (await lista(page).isVisible()) await lista(page).locator('.lf__i').filter({ hasText: rotulo.split(' · ')[1] }).click()
+  if (conLista(page)) await lista(page).locator('.lf__i').filter({ hasText: rotulo.split(' · ')[1] }).click()
   else await page.getByRole('combobox', { name: 'Actividad', exact: true }).selectOption({ label: rotulo })
   await expect(titulo(page)).toHaveText(rotulo.split(' · ')[1])
 }
@@ -77,7 +79,7 @@ test.describe('en la semilla', () => {
     await expect(page.locator('.ficha__cod')).toHaveText('ACT-01')
     await expect(page.locator('.ficha-nav__pos')).toHaveText('1 de 9')
     await expect(page.locator('#ficha-ir')).toHaveValue('a_descargar')
-    if (await lista(page).isVisible()) await expect(lista(page).locator('.lf__i[aria-current="true"] .lf__nom')).toHaveText('Descargar extracto bancario')
+    if (conLista(page)) await expect(lista(page).locator('.lf__i[aria-current="true"] .lf__nom')).toHaveText('Descargar extracto bancario')
     await paso(page, 'Listar y agrupar').click()
     await expect(page.locator('[data-clave="a_descargar"]')).toHaveAttribute('aria-current', 'true')
   })
@@ -185,9 +187,15 @@ test.describe('en la semilla', () => {
     const menu = eventos.getByRole('group', { name: '¿Qué espera?' })
     await expect(menu.getByRole('button', { name: 'Espera un tiempo' })).toBeFocused()
     await menu.getByRole('button', { name: 'Espera un tiempo' }).click()
+    await expect(eventos.getByRole('button', { name: '+ Espera' }).first()).toBeFocused()
     await eventos.locator('.ev--abierto').getByLabel('Cuánto').fill('2')
     await eventos.locator('.ev--abierto').getByLabel('Cuánto').press('Tab')
     await expect(eventos.locator('.ev__txt').first()).toHaveText('Antes de empezar espera 2 h.')
+
+    await eventos.getByRole('button', { name: '+ Espera' }).first().click()
+    await menu.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(menu).toHaveCount(0)
+    await expect(eventos.getByRole('button', { name: '+ Espera' }).first()).toBeFocused()
 
     // Todos a la vez: la frase del ciclo cambia.
     await eventos.getByRole('button', { name: 'Todos a la vez' }).click()
@@ -207,6 +215,7 @@ test.describe('en la semilla', () => {
     await expect(formatos.locator('.fmt__meta')).toHaveText(['Sin archivo adjunto'])
     await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
     const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    await expect(form.getByLabel('Nombre del formato')).toBeFocused()
     // Subir y descargar archivos llega con la 6.2: ni la zona para soltar ni el selector de archivo.
     await expect(form.locator('input[type="file"]')).toHaveCount(0)
     await expect(form.getByRole('button', { name: 'elige uno' })).toHaveCount(0)
@@ -218,6 +227,7 @@ test.describe('en la semilla', () => {
     await form.getByLabel('Enlace (opcional)').fill('https://intranet.ejemplo.test/ft-con-03')
     await form.getByRole('button', { name: 'Guardar formato' }).click()
     await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
     await expect(formatos.locator('.fmt__nom')).toHaveText(['FT-CON-01 Formato de conciliación bancaria · v3', 'FT-CON-03 Lista de chequeo del cierre · v1'])
     await expect(formatos.locator('.fmt__meta')).toHaveText(['Sin archivo adjunto', 'Enlace'])
     await expect(formatos.getByRole('link', { name: 'Abrir enlace' })).toHaveAttribute('href', 'https://intranet.ejemplo.test/ft-con-03')
@@ -225,6 +235,11 @@ test.describe('en la semilla', () => {
     await expect(formatos.locator('.ficha__sn')).toHaveText('2 formatos')
     await expect.poll(async () => (await act('a_revisar')).formatos.map(f => [f.codigo, f.nombre, f.version, f.enlace, f.archivo]))
       .toEqual([['FT-CON-01', 'Formato de conciliación bancaria', '3', null, null], ['FT-CON-03', 'Lista de chequeo del cierre', '1', 'https://intranet.ejemplo.test/ft-con-03', null]])
+
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
 
     // Uno ya registrado en otra actividad.
     await formatos.getByLabel('Usar un formato ya registrado').selectOption({ label: 'FT-CON-02 · Registro de partidas conciliatorias' })
@@ -249,6 +264,7 @@ test.describe('en la semilla', () => {
     await expect(decision).toContainText('¿Después de esta actividad el camino se divide? Escríbelo como pregunta: «¿La solicitud está completa?». Kaze elige la compuerta.')
     await decision.getByRole('button', { name: '+ Agregar decisión' }).click()
     const editor = decision.getByRole('form', { name: 'Editar decisión' })
+    await expect(editor.getByLabel('¿Qué se decide?')).toBeFocused()
     await editor.getByRole('button', { name: 'Guardar decisión' }).click()
     await expect(editor.locator('.kz-field__error')).toHaveText('Escribe la pregunta que se decide.')
     await editor.getByLabel('¿Qué se decide?').fill('¿Hay partidas de más de 90 días?')
@@ -262,6 +278,8 @@ test.describe('en la semilla', () => {
     await editor.getByRole('combobox', { name: 'Tipo de salida' }).nth(1).selectOption({ label: 'Excepción' })
     await editor.getByRole('button', { name: 'Guardar decisión' }).click()
     await expect(editor).toHaveCount(0)
+    // Guardada la nueva, el foco va a su «Editar» (ya no hay «+ Agregar decisión»).
+    await expect(decision.getByRole('button', { name: 'Editar' })).toBeFocused()
     await expect(decision.locator('.kz-dec__q')).toHaveText(['¿Hay partidas de más de 90 días?'])
     await expect(decision.locator('.ficha__sn')).toHaveText('')
     await expect.poll(async () => (await asis()).decisiones.find(d => d.origen === 'a_registrar')).toMatchObject({
@@ -273,6 +291,26 @@ test.describe('en la semilla', () => {
     await editor.getByRole('radio', { name: 'Uno o varios, según el caso' }).check()
     await editor.getByRole('button', { name: 'Guardar decisión' }).click()
     await expect.poll(async () => (await asis()).decisiones.find(d => d.origen === 'a_registrar')?.tipo).toBe('inclusiva')
+    await expect(decision.getByRole('button', { name: 'Editar' })).toBeFocused()
+    await decision.getByRole('button', { name: 'Editar' }).click()
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(decision.getByRole('button', { name: 'Editar' })).toBeFocused()
+
+    // Cancelar una nueva devuelve el foco a «+ Agregar decisión».
+    await irA(page, 'ACT-07 · Enviar informe de conciliación al cliente')
+    await decision.getByRole('button', { name: '+ Agregar decisión' }).click()
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(decision.getByRole('button', { name: '+ Agregar decisión' })).toBeFocused()
+
+    // Enter en «¿Qué se decide?» guarda el campo y la decisión a la vez, con la pregunta recién escrita.
+    await decision.getByRole('button', { name: '+ Agregar decisión' }).click()
+    await editor.getByLabel('¿Qué se decide?').fill('¿El cliente pidió el informe en PDF?')
+    await editor.getByLabel('¿Qué se decide?').press('Enter')
+    await expect(editor).toHaveCount(0)
+    await expect(decision.locator('.kz-dec__q')).toHaveText(['¿El cliente pidió el informe en PDF?'])
+    await expect.poll(async () => (await asis()).decisiones.find(d => d.origen === 'a_enviar')?.pregunta).toBe('¿El cliente pidió el informe en PDF?')
   })
 
   test('decisiones por ubicar: una sin origen se abre desde el aviso y se ubica después de una actividad', async ({ page }) => {
@@ -285,7 +323,7 @@ test.describe('en la semilla', () => {
     await expect(page.locator('.ficha__cod')).toHaveText('Decisión por ubicar')
     await expect(titulo(page)).toHaveText('¿Cruzan todos los movimientos?')
     await expect(ficha(page)).toContainText('Aún no dice después de qué actividad ocurre.')
-    if (await lista(page).isVisible()) {
+    if (conLista(page)) {
       await expect(lista(page).locator('.lf__i--dec')).toHaveText(/¿Cruzan todos los movimientos\?! Sin actividad de origen/)
       await expect(lista(page).locator('.lf__i--dec')).toHaveAttribute('aria-current', 'true')
     }
@@ -472,6 +510,7 @@ test.describe('topes', () => {
     const formatos = seccion(page, 'Formatos y adjuntos')
     await apagado(formatos.getByRole('button', { name: '+ Adjuntar formato' }), 'Hasta 50 formatos por actividad')
     await apagado(formatos.getByLabel('Usar un formato ya registrado'), 'Hasta 50 formatos por actividad')
+    await expect(formatos.getByLabel('Usar un formato ya registrado')).toHaveCSS('opacity', '0.5')
     await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click({ force: true })
     await expect(formatos.getByRole('form', { name: 'Adjuntar formato' })).toHaveCount(0)
     // Playwright no elige en un control con `aria-disabled`: se elige como lo haría el navegador, con su evento `change`.

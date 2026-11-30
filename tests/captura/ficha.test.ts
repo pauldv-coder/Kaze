@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  bloquesDelRelato, duracionDeEvento, enlaceAbrible, numeroDeFicha, tamanoLegible,
+  aceptadosAlMantener, bloquesDelRelato, duracionDeEvento, enlaceAbrible, numeroDeFicha, semillaDelRelato, tamanoLegible,
   topeDecisiones, topeEventos, topeFormatos, topeSalidas,
 } from '@/lib/captura/ficha'
-import { DESCONOCIDO, NA, nuevaActividad, nuevaDecision, nuevoEvento, nuevoFormato, nuevoModelo } from '@/lib/captura/modelo'
+import { agregarActividades, DESCONOCIDO, NA, nuevaActividad, nuevaDecision, nuevaFase, nuevoDocumento, nuevoEvento, nuevoFormato, nuevoModelo } from '@/lib/captura/modelo'
+import { narradorDePasos } from '@/lib/captura/narrador'
+import { revisarDecision } from '@/lib/captura/secuencia'
 import { TOPES } from '@/lib/captura/documento'
 import { leerDocumento } from '@/lib/captura/documento'
 import type { Parrafo } from '@/lib/captura/narrador'
@@ -107,5 +109,45 @@ describe('bloquesDelRelato (actividades.jsx:32-38)', () => {
   })
   it('sin párrafos, sin bloques', () => {
     expect(bloquesDelRelato([])).toEqual([])
+  })
+})
+
+describe('semillaDelRelato: «Escribir mi propio texto» parte del automático, sin pasar del tope (revisión 4.10, I1)', () => {
+  it('con una descripción en el tope, el automático pasa de TOPES.texto y la semilla no, y el lector la acepta', () => {
+    const doc = nuevoDocumento('P')
+    const m = doc.versiones.asis
+    const f = nuevaFase(m, 'Fase')
+    const [k] = agregarActividades(m, f.id, ['Revisar la cuenta'])
+    m.actividades[k].descripcion = 'x'.repeat(TOPES.texto)
+    m.actividades[k].herramientas = 'Siigo'
+    const paso = narradorDePasos(doc, m)(k)!
+    expect(paso.automatico.length).toBeGreaterThan(TOPES.texto)
+    const semilla = semillaDelRelato(paso, m.actividades[k].nombre)
+    expect(semilla.length).toBeLessThanOrEqual(TOPES.texto)
+    expect(paso.automatico.startsWith(semilla)).toBe(true)
+    m.actividades[k].relato = semilla
+    expect(leerDocumento(doc).descartes).toEqual([])
+  })
+  it('sin automático, el nombre (también recortado)', () => {
+    expect(semillaDelRelato({ automatico: '' }, 'Revisar')).toBe('Revisar')
+    expect(semillaDelRelato({ automatico: '' }, 'y'.repeat(TOPES.texto + 5)).length).toBe(TOPES.texto)
+  })
+})
+
+describe('aceptadosAlMantener: «Mantener así» no acumula ids viejos (revisión 4.10, m3)', () => {
+  const seq = [
+    { clave: 'a1', nombre: 'Uno', numero: 1, codigo: 'ACT-01', fase: 'f', faseNombre: 'F' },
+    { clave: 'a2', nombre: 'Dos', numero: 2, codigo: 'ACT-02', fase: 'f', faseNombre: 'F' },
+  ]
+  const d = { ...nuevaDecision({ origen: 'a2' }), salidas: [{ condicion: 'Otra vez', destino: 'a1', porDefecto: true, clase: null }] }
+  it('se queda con los ids que la revisión aún reporta, más los nuevos, sin repetir', () => {
+    const vigente = revisarDecision(d, seq).map(x => x.id)
+    expect(vigente).toEqual(['atras:0:2>1'])
+    const viejos = { ...d, aceptados: ['atras:0:5>3', 'atras:0:2>1', 'origen-sin-fase:zz'] }
+    expect(aceptadosAlMantener(viejos, seq, vigente)).toEqual(['atras:0:2>1'])
+  })
+  it('nunca pasa de TOPES.listaInterna', () => {
+    const muchos = { ...d, aceptados: Array.from({ length: TOPES.listaInterna + 20 }, (_, i) => 'atras:0:' + i) }
+    expect(aceptadosAlMantener(muchos, seq, ['atras:0:2>1']).length).toBeLessThanOrEqual(TOPES.listaInterna)
   })
 })

@@ -4,8 +4,9 @@ import { completitud, crearTobe } from '@/lib/captura/modelo'
 import type { Actividad, Version } from '@/lib/captura/tipos'
 
 /* Task 4.11 · Actividades · Tabla (ESCENARIOS G1 y G2), más lo que la tabla edita en su sitio (filtro, celdas,
-   Alt+↑/↓, alta rápida) y los topes del documento (spec §5.3). El To-Be de G2 se crea con `crearTobeE2E` (la
-   acción de la 4.12 aún no existe). Corre en los dos proyectos: a 400 px la tabla se desplaza dentro de su
+   Alt+↑/↓, alta rápida) y los topes del documento (spec §5.3). El To-Be de G2 lo abre `crearTobeE2E` (la copia y
+   `numero_tobe`) y luego su documento se reemplaza por `crearTobe(asis)` del modelo, con claves nuevas y
+   `origenClave`, como lo dejará la acción de la 4.12 (que aún no existe). Corre en los dos proyectos: a 400 px la tabla se desplaza dentro de su
    caja, sin desborde de la página. Cada prueba crea su propio proceso. */
 
 let id: string | null = null
@@ -315,6 +316,7 @@ test.describe('topes', () => {
     await expect(alta(page)).toHaveAttribute('readonly', '')
     await expect(alta(page)).toHaveAttribute('title', 'Hasta 500 actividades')
     await expect(alta(page)).not.toHaveAttribute('disabled')
+    await expect(alta(page)).toHaveCSS('opacity', '0.5')
     await page.keyboard.type('Otra')
     await expect(alta(page)).toHaveValue('')
     await pegar(alta(page), 'Una\nDos')
