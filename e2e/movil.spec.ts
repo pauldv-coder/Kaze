@@ -84,6 +84,31 @@ test('M2 · migas reducidas, estado arriba a la derecha, «Guardado» como punto
   expect(cta.x + cta.width).toBeLessThanOrEqual(400)
 })
 
+test('M2 · un error de guardado se lee escrito, no solo como punto rojo, y al resolverse vuelve el punto', async ({ page }) => {
+  await page.goto(`/procesos/${id}`)
+  const txt = page.locator('.kz-head .kz-save__txt')
+  const alcance = page.getByLabel('Alcance', { exact: true })
+  // Un campo que pasa del tope (como en resumen.spec.ts): el guardado se para con el motivo.
+  await alcance.evaluate(e => e.removeAttribute('maxlength'))
+  await alcance.fill('x'.repeat(50_001))
+  await alcance.press('Tab')
+  await expect(txt).toHaveText('No se pudo guardar · «Alcance» pasa del tope', { timeout: 10_000 })
+  // Se ve: con ancho y alto de texto, dentro de la pantalla, y sigue en la región viva del indicador.
+  const caja = (await txt.boundingBox())!
+  expect(caja.width).toBeGreaterThan(40)
+  expect(caja.height).toBeGreaterThan(8)
+  expect(caja.x).toBeGreaterThanOrEqual(0)
+  expect(caja.x + caja.width).toBeLessThanOrEqual(400)
+  expect(await txt.evaluate(e => getComputedStyle(e).clipPath)).toBe('none')
+  await expect(page.locator('.kz-head .kz-save[role="status"]')).toContainText('No se pudo guardar')
+  expect(await sinDesborde(page)).toBe(true)
+  // Al recortarlo, se guarda y vuelve a ser solo el punto.
+  await alcance.fill('Alcance corto')
+  await alcance.press('Tab')
+  await expect(txt).toHaveText(/^Guardado/, { timeout: 10_000 })
+  expect((await txt.boundingBox())!.width).toBeLessThanOrEqual(1)
+})
+
 test('B4 · a 400 px la lista del selector de versión cabe en la pantalla (con As-Is y To-Be)', async ({ page }) => {
   await crearTobeE2E(id)
   await page.goto(`/procesos/${id}?v=tobe`)
