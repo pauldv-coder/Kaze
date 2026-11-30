@@ -9,8 +9,9 @@
    - «Cuánto» guarda solo un número (o nada): el documento no admite «?» ni N/A en un evento, y guardarlos daba
      `estructura` y paraba los guardados siguientes (`duracionDeEvento`). Lo demás, el campo lo deshace al salir.
    - El foco: «+ Espera» abre «¿Qué espera?» con el foco en la primera opción, y al cerrarlo (con una opción o
-     con «Cancelar») vuelve a «+ Espera». En el prototipo caía al `body`. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+     con «Cancelar») vuelve a «+ Espera». En el prototipo caía al `body`. Y «Quitar» (Task 4.13) lo deja en el
+     evento que ocupa su lugar en la columna o, si no queda ninguno después, en el primer «+ …» de la columna. */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Boton, IconoBPMN, type NombreIconoBPMN } from '@/components/kaze'
 import { CICLOS, fraseCiclo, fraseEvento, nuevoEvento, plural, TIPOS_EVENTO } from '@/lib/captura/modelo'
 import { duracionDeEvento, topeEventos } from '@/lib/captura/ficha'
@@ -46,6 +47,17 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
     if (menu) caja.querySelector<HTMLElement>('[data-menu="' + menu + '"] .evs__op')?.focus()
     else if (previo) caja.querySelector<HTMLElement>('[data-espera="' + previo + '"]')?.focus()
   }, [menu])
+  /** Tras «Quitar»: la columna y la posición del que se quitó (ver la cabecera). */
+  const trasQuitar = useRef<{ momento: Momento; i: number } | null>(null)
+  useLayoutEffect(() => {
+    const q = trasQuitar.current
+    const col = q && raiz.current?.querySelector<HTMLElement>('[data-col="' + q.momento + '"]')
+    if (!q || !col) return
+    trasQuitar.current = null
+    const siguiente = col.querySelectorAll<HTMLElement>('.ev')[q.i]
+    const destino = siguiente ? siguiente.querySelector<HTMLElement>('.ev__acc button') : col.querySelector<HTMLElement>(':scope > .kz-btn, :scope > .kz-row > .kz-btn')
+    destino?.focus()
+  })
   const eventos = a.eventos || []
   const tope = topeEventos(modelo, clave)
   const apagado = { 'aria-disabled': tope ? true : undefined, title: tope ?? undefined }
@@ -58,7 +70,12 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
     setMenu(null)
   }
   const setE: SetE = (eid, campo) => v => upd('Editó un evento', x => { const e = x.eventos.find(y => y.id === eid); if (e) e[campo] = v })
-  const quitar = (eid: string) => { upd('Quitó un evento', x => { x.eventos = x.eventos.filter(y => y.id !== eid) }); if (abierto === eid) setAbierto(null) }
+  const quitar = (eid: string) => {
+    const e = eventos.find(y => y.id === eid)
+    if (e) trasQuitar.current = { momento: e.momento, i: eventos.filter(y => y.momento === e.momento).indexOf(e) }
+    upd('Quitó un evento', x => { x.eventos = x.eventos.filter(y => y.id !== eid) })
+    if (abierto === eid) setAbierto(null)
+  }
   const rotulo = (k: string) => { if (k === '__fin') return 'terminar el proceso'; const s = seq.find(x => x.clave === k); return s ? (s.codigo || 'Sin número') + ' «' + s.nombre + '»' : 'una actividad eliminada' }
   const ciclo: Partial<Ciclo> = a.ciclo || {}
   const setCiclo = (cambio: Partial<Ciclo> | null) => upd('Editó el ciclo', x => {
@@ -74,7 +91,7 @@ export function SeccionEventos({ a, clave, modelo, seq, bloq, cambiar, etq, id }
   const columna = (momento: Momento, titulo: string, ayuda: string, botones: ReactNode) => {
     const lista = eventos.filter(e => e.momento === momento)
     return (
-      <div className="evs__col">
+      <div className="evs__col" data-col={momento}>
         <h4 className="evs__t">{titulo}</h4>
         {lista.length === 0 && <p className="evs__vacio">{ayuda}</p>}
         {lista.length > 0 && <ul className="evs__l">{lista.map(e => (

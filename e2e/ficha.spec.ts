@@ -315,6 +315,12 @@ test.describe('en la semilla', () => {
 
   test('quitar un evento o un formato y eliminar la decisión no sueltan el foco (Task 4.13)', async ({ page }) => {
     const enfocadoDentro = (zona: Locator) => zona.evaluate(z => z.contains(document.activeElement) && document.activeElement !== document.body)
+    // «Eliminar decisión» sale cuando la decisión hay que revisarla: la de ACT-06 apunta a una actividad que ya no existe.
+    const d = await doc()
+    const dec = d.versiones.asis.decisiones.find(x => x.origen === 'a_revisar')
+    if (!dec) throw new Error('Sin la decisión de ACT-06')
+    dec.salidas[0].destino = 'a_ya_no_existe'
+    await escribirDocumentoE2E(id!, d)
     await abrirCaracterizar(page)
     // Eventos: con dos en «Mientras se hace», quitar el primero deja el foco en el siguiente; quitar el último, en el
     // primer «+ …» de la columna.
@@ -354,7 +360,22 @@ test.describe('en la semilla', () => {
     await page.keyboard.press('Enter')
     await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
     await expect(decision.getByRole('button', { name: '+ Agregar decisión' })).toBeFocused()
-    await expect.poll(async () => (await asis()).decisiones.filter(d => d.origen === 'a_revisar')).toEqual([])
+    await expect.poll(async () => (await asis()).decisiones.filter(x => x.origen === 'a_revisar')).toEqual([])
+  })
+
+  test('en «Decisión por ubicar», cancelar la confirmación de eliminarla devuelve el foco a «Eliminar decisión» (Task 4.13)', async ({ page }) => {
+    const d = await doc()
+    d.versiones.asis.decisiones[0].origen = null
+    d.versiones.asis.decisiones[0].contexto = { faseOrigen: null }
+    // Y una salida a una actividad que ya no existe: así hay que revisarla y sale «Eliminar decisión».
+    d.versiones.asis.decisiones[0].salidas[0].destino = 'a_ya_no_existe'
+    await escribirDocumentoE2E(id!, d)
+    await page.goto(`/procesos/${id}`)
+    await page.getByRole('button', { name: '1 decisión sin actividad de origen: ubícala.' }).click()
+    await expect(page.locator('.ficha__cod')).toHaveText('Decisión por ubicar')
+    await page.getByRole('button', { name: 'Eliminar decisión' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
+    await expect(page.getByRole('button', { name: 'Eliminar decisión' })).toBeFocused()
   })
 
   test('decisiones por ubicar: una sin origen se abre desde el aviso y se ubica después de una actividad', async ({ page }) => {

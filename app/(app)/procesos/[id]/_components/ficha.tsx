@@ -15,7 +15,7 @@
    - El foco: «+ Adjuntar formato» abre el formulario con el foco en «Nombre del formato», y al guardar o
      cancelar vuelve a «+ Adjuntar formato». En el prototipo caía al `body`.
    - El relato lo narra `narrar` (lo arma la vista Caracterizar una vez por versión, Task 4.6c). */
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Boton, EstadoConfirmacion, IconoBPMN } from '@/components/kaze'
 import {
   completitud, EJECUCION, eliminarActividad, faseDe, fechaCorta, formatosDelModelo, normalizarTexto, nuevoFormato, plural,
@@ -220,6 +220,20 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
    *  el botón que se pulsó: el formulario abre y cierra solo por ellos. */
   const enfocar = useRef<'form' | 'boton' | null>(null)
   const abierto = form !== null
+  /** Tras «Quitar» (Task 4.13): la posición del que se quitó. El foco va al formato que ocupa su lugar o, si no queda
+   *  ninguno después, a «+ Adjuntar formato»; antes caía al `body`. */
+  const trasQuitar = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const i = trasQuitar.current
+    const caja = raiz.current
+    if (i === null || !caja) return
+    trasQuitar.current = null
+    const siguiente = caja.querySelectorAll<HTMLElement>('.fmt')[i]
+    const destino = siguiente
+      ? siguiente.querySelector<HTMLElement>('.fmt__acc a, .fmt__acc button')
+      : Array.from(caja.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '+ Adjuntar formato')
+    destino?.focus()
+  })
   useEffect(() => {
     const destino = enfocar.current
     enfocar.current = null
@@ -259,7 +273,7 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
       {lista.length === 0 && !form && <p className="nota">Los formatos, plantillas o tablas que se usan en esta actividad. Quedan en el anexo del documento y la tarea lleva una hoja en el diagrama.</p>}
       {lista.length > 0 && (
         <ul className="fmts">
-          {lista.map(f => {
+          {lista.map((f, i) => {
             const enlace = enlaceAbrible(f.enlace)
             return (
               <li key={f.id} className="fmt">
@@ -270,7 +284,7 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
                 </div>
                 <div className="kz-row fmt__acc">
                   {enlace && <a className="kz-link" href={enlace} target="_blank" rel="noopener noreferrer">Abrir enlace</a>}
-                  {!bloq && <button type="button" className="kz-link" onClick={() => upd('Quitó «' + f.nombre + '»', x => { x.formatos = x.formatos.filter(y => y.id !== f.id) })}>Quitar</button>}
+                  {!bloq && <button type="button" className="kz-link" onClick={() => { trasQuitar.current = i; upd('Quitó «' + f.nombre + '»', x => { x.formatos = x.formatos.filter(y => y.id !== f.id) }) }}>Quitar</button>}
                 </div>
               </li>
             )

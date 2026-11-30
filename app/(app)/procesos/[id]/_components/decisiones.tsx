@@ -9,12 +9,14 @@
      (Entrada y Campo lo ponen).
    - El foco: el editor abre con el foco en «¿Qué se decide?» (o donde lo pida `foco`, como en el prototipo), y
      al cerrarlo vuelve a «Editar» (el de la decisión recién guardada, si era nueva) o, si se canceló una nueva, a
-     «+ Agregar decisión». En el prototipo caía al `body`.
+     «+ Agregar decisión». En el prototipo caía al `body`. Igual al eliminar o descartar una decisión (Task 4.13): el
+     foco va al «Editar» de la que queda en su lugar o a «+ Agregar decisión»; cancelar la confirmación lo devuelve a
+     «Eliminar decisión» (también en «Decisión por ubicar»).
    - «Mantener así» deja en `aceptados` solo lo que la revisión aún reporta, sin repetir (`aceptadosAlMantener`):
      el prototipo concatenaba, y los ids viejos de cada renumeración se acumulaban hasta pasar del tope.
    - «Propuesta por la IA» sin «, a partir de: …»: `Decision` no tiene `evidencia` (tipos.ts; el lector del documento
      la descarta), así que esa rama del prototipo no puede darse. La IA no está en esta fase. */
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Boton, TarjetaDecision } from '@/components/kaze'
 import { clonar, faseDe, nuevaDecision, secuencia } from '@/lib/captura/modelo'
 import { aceptadosAlMantener, topeDecisiones, topeSalidas } from '@/lib/captura/ficha'
@@ -107,25 +109,37 @@ interface Edicion { clave: string; d?: Decision; foco?: string }
 interface ItemDecisionProps {
   d: Decision; seq: ActividadSecuenciada[]; bloq: boolean; cambiar: Cambiar; editando: Edicion | null
   onEditar: (op: { foco?: string }) => void; onFinEdicion: () => void; idp: string
+  /** Se va a eliminar (o descartar): quien la lista decide a dónde va el foco. */
+  onEliminada: () => void
 }
 
 /* Una decisión con sus acciones: aceptar si la sugirió la IA, revisar, editar, eliminar. */
-function ItemDecision({ d, seq, bloq, cambiar, editando, onEditar, onFinEdicion, idp }: ItemDecisionProps) {
+function ItemDecision({ d, seq, bloq, cambiar, editando, onEditar, onFinEdicion, onEliminada, idp }: ItemDecisionProps) {
   const [borrar, setBorrar] = useState(false)
+  // Cancelar la confirmación devuelve el foco a «Eliminar decisión» (Task 4.13): el «Cancelar» que lo tenía se va.
+  const volverAEliminar = useRef(false)
+  const caja = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!volverAEliminar.current) return
+    volverAEliminar.current = false
+    Array.from(caja.current?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(b => b.textContent === 'Eliminar decisión')?.focus()
+  })
   const upd = (et: string, fn: (x: Decision, m: VersionVista) => void) => cambiar(et, (_p, m) => { const x = m.decisiones.find(y => y.clave === d.clave); if (x) fn(x, m) })
   if (editando) {
     return <EditorDecision idp={idp} inicial={d} seq={seq} foco={editando.foco}
       onGuardar={x => { guardarDecision(cambiar, x, false); onFinEdicion() }} onCancelar={onFinEdicion} />
   }
   return (
-    <div className="dec-item" data-decision={d.clave}>
+    <div className="dec-item" data-decision={d.clave} ref={caja}>
       {d.estado === 'sugerencia' && (
         <Aviso tono="ia" acciones={!bloq && [<Boton key="a" tamano="sm" variante="primario" onClick={() => upd('Aceptó la decisión sugerida', (x, m) => { x.estado = 'confirmado'; const f = x.origen ? faseDe(m, x.origen) : null; x.contexto = { faseOrigen: f ? f.id : null } })}>Aceptar</Boton>,
-          <Boton key="d" tamano="sm" variante="destructivo" onClick={() => cambiar('Descartó una decisión sugerida', (_p, m) => { m.decisiones = m.decisiones.filter(x => x.clave !== d.clave) })}>Descartar</Boton>]}>
+          <Boton key="d" tamano="sm" variante="destructivo" onClick={() => { onEliminada(); cambiar('Descartó una decisión sugerida', (_p, m) => { m.decisiones = m.decisiones.filter(x => x.clave !== d.clave) }) }}>Descartar</Boton>]}>
           Propuesta por la IA.
         </Aviso>
       )}
-      {borrar && <Confirmar texto={'¿Eliminar la decisión «' + d.pregunta + '»?'} onSi={() => { cambiar('Eliminó la decisión «' + d.pregunta + '»', (_p, m) => { m.decisiones = m.decisiones.filter(x => x.clave !== d.clave) }); setBorrar(false) }} onNo={() => setBorrar(false)} />}
+      {borrar && <Confirmar texto={'¿Eliminar la decisión «' + d.pregunta + '»?'}
+        onSi={() => { onEliminada(); cambiar('Eliminó la decisión «' + d.pregunta + '»', (_p, m) => { m.decisiones = m.decisiones.filter(x => x.clave !== d.clave) }); setBorrar(false) }}
+        onNo={() => { volverAEliminar.current = true; setBorrar(false) }} />}
       <TarjetaDecision {...d} estado={d.estado === 'sugerencia' ? 'sugerencia' : d.estado} secuencia={seq}
         onEditar={bloq ? undefined : () => onEditar({})}
         onMantener={bloq ? undefined : ids => upd('Mantuvo la decisión «' + d.pregunta + '»', (x, m) => { x.aceptados = aceptadosAlMantener(x, secuencia(m), ids) })}
@@ -168,6 +182,19 @@ export function DecisionesDeActividad({ modelo, clave, bloq, cambiar }: Decision
   const [edit, setEdit] = useState<Edicion | null>(null)
   const raiz = useFocoAlCerrar(edit)
   const tope = topeDecisiones(modelo)
+  // Tras eliminar o descartar una: el «Editar» de la que ocupa su lugar (o la anterior), o «+ Agregar decisión».
+  const trasEliminar = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const i = trasEliminar.current
+    const caja = raiz.current
+    if (i === null || !caja) return
+    trasEliminar.current = null
+    const items = caja.querySelectorAll<HTMLElement>('[data-decision]')
+    const item = items[Math.min(i, items.length - 1)]
+    const destino = Array.from((item ?? caja).querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent === (item ? 'Editar' : '+ Agregar decisión'))
+    destino?.focus()
+  })
   return (
     <div className="dec-ficha" ref={raiz}>
       {lista.length === 0 && !edit && (
@@ -182,10 +209,11 @@ export function DecisionesDeActividad({ modelo, clave, bloq, cambiar }: Decision
           onGuardar={d => { if (!topeDecisiones(modelo)) guardarDecision(cambiar, d, true); setEdit(null) }} onCancelar={() => setEdit(null)} />
       )}
       {lista.length > 1 && <Aviso tono="alerta">Esta actividad tiene {lista.length} decisiones y el diagrama solo dibuja la primera: junta sus salidas en una sola.</Aviso>}
-      {lista.map(d => (
+      {lista.map((d, i) => (
         <ItemDecision key={d.clave} idp={'de-' + d.clave} d={d} seq={seq} bloq={bloq} cambiar={cambiar}
           editando={edit && edit.clave === d.clave ? edit : null}
-          onEditar={op => setEdit({ clave: d.clave, ...op })} onFinEdicion={() => setEdit(null)} />
+          onEditar={op => setEdit({ clave: d.clave, ...op })} onFinEdicion={() => setEdit(null)}
+          onEliminada={() => { trasEliminar.current = i }} />
       ))}
     </div>
   )
@@ -215,7 +243,9 @@ export function PanelDecisionSuelta({ modelo, claveDecision, bloq, cambiar }: Pa
             </select></div>
         )}
         <ItemDecision idp="dsu" d={d} seq={seq} bloq={bloq} cambiar={cambiar} editando={edit}
-          onEditar={op => setEdit({ clave: d.clave, ...op })} onFinEdicion={() => setEdit(null)} />
+          onEditar={op => setEdit({ clave: d.clave, ...op })} onFinEdicion={() => setEdit(null)}
+          // Al eliminarla, la vista vuelve a la ficha de una actividad (VistaCaracterizar): este panel se va.
+          onEliminada={() => undefined} />
       </div>
     </article>
   )
