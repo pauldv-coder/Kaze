@@ -108,6 +108,40 @@ test('+ Nueva fase, mover y eliminar con la confirmación', async ({ page }) => 
   await expect(page.getByRole('alertdialog', { name: '¿Eliminar esta fase?' })).toBeVisible()
 })
 
+test('mover y eliminar no sueltan el foco (Task 4.13): sigue en la flecha, o en la vecina, o en el «Eliminar» de al lado', async ({ page }) => {
+  await abrirFases(page)
+  const flecha = (n: number, nombre: string, lado: 'izquierda' | 'derecha') => fase(page, n, nombre).getByRole('button', { name: 'Mover a la ' + lado })
+  // Preparación va a la derecha: el foco sigue en su flecha, ya en la posición 2.
+  await flecha(1, 'Preparación', 'derecha').click()
+  await expect(flecha(2, 'Preparación', 'derecha')).toBeFocused()
+  // Otra vez: queda la última, su flecha derecha se apaga y el foco pasa a la izquierda de la misma fase.
+  await page.keyboard.press('Enter')
+  await expect(fase(page, 3, 'Preparación')).toBeVisible()
+  await expect(flecha(3, 'Preparación', 'derecha')).toBeDisabled()
+  await expect(flecha(3, 'Preparación', 'izquierda')).toBeFocused()
+  // Y de vuelta con el teclado hasta la primera: al apagarse la izquierda, el foco pasa a la derecha.
+  await page.keyboard.press('Enter')
+  await expect(flecha(2, 'Preparación', 'izquierda')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(flecha(1, 'Preparación', 'derecha')).toBeFocused()
+  await expect.poll(async () => (await fasesDe()).map(f => f.nombre)).toEqual(['Preparación', 'Cuadre', 'Cierre'])
+  // Cancelar la confirmación devuelve el foco a «Eliminar» de esa fase.
+  await fase(page, 2, 'Cuadre').getByRole('button', { name: 'Eliminar' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
+  await expect(fase(page, 2, 'Cuadre').getByRole('button', { name: 'Eliminar' })).toBeFocused()
+  // Eliminar la deja en «Eliminar» de la fase que ocupa su lugar…
+  await page.keyboard.press('Enter')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
+  await expect(fase(page, 2, 'Cierre').getByRole('button', { name: 'Eliminar' })).toBeFocused()
+  // …o, si era la última, en el de la anterior; y sin fases, en «+ Nueva fase».
+  await page.keyboard.press('Enter')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
+  await expect(fase(page, 1, 'Preparación').getByRole('button', { name: 'Eliminar' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
+  await expect(page.getByRole('button', { name: '+ Nueva fase' })).toBeFocused()
+})
+
 test('el nombre de una fase no se queda vacío y los cambios se deshacen', async ({ page }) => {
   await abrirFases(page)
   const nombre = fase(page, 1, 'Preparación').getByRole('textbox', { name: 'Nombre de la fase' })
