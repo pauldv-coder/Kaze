@@ -388,6 +388,18 @@ export function campoFueraDeTope(doc: ProcesoDoc): FueraDeTope | null {
   return null
 }
 
+/** Pegar en un campo con `maxLength` (Task 4.13): ¿el navegador va a recortar lo pegado? Lo seleccionado se
+ *  reemplaza; sin selección conocida (`null`, un input numérico) cuenta como el cursor al final. */
+export function pegadoSeRecorta(a: { largo: number; desde: number | null; hasta: number | null; pegado: number; tope: number }): boolean {
+  const seleccion = a.desde !== null && a.hasta !== null ? Math.max(0, a.hasta - a.desde) : 0
+  return a.largo - seleccion + a.pegado > a.tope
+}
+
+/** El aviso de un pegado recortado, con el nombre del campo (el rótulo o el `aria-label`). */
+export function avisoPegadoRecortado(campo: string, tope: number): string {
+  return (campo ? '«' + campo + '»' : 'Este campo') + ' admite hasta ' + new Intl.NumberFormat('es-CO').format(tope) + ' caracteres: se pegó solo el principio.'
+}
+
 /** Qué «agregar» de Resumen está al tope (spec §5.3: lo que el lector no admite, la interfaz no lo deja
  *  crear). El contacto, además, por su número: el nuevo toma `numSiguiente` y lo sube, y los dos tienen
  *  que seguir dentro de `TOPES.numContacto`. */

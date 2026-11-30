@@ -9,6 +9,7 @@ import {
   useId,
   useRef,
   useState,
+  type ClipboardEvent,
   type FocusEvent,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -18,7 +19,7 @@ import { Boton, type BotonProps } from '@/components/kaze'
 import { cx } from '@/components/kaze/cx'
 import { DESCONOCIDO, NA } from '@/lib/captura/modelo'
 import { TOPES } from '@/lib/captura/documento'
-import { borradorCambiado, borradorSigueAlValor, leerEntrada, textoDeEntrada, type ModoEntrada, type VistoEntrada } from '@/lib/captura/editor'
+import { avisoPegadoRecortado, borradorCambiado, borradorSigueAlValor, leerEntrada, pegadoSeRecorta, textoDeEntrada, type ModoEntrada, type VistoEntrada } from '@/lib/captura/editor'
 
 export { cx }
 
@@ -32,7 +33,15 @@ export const DocumentoAjeno = createContext(0)
 export type RegistrarBorrador = (marca: object, sucio: boolean) => void
 export const BorradoresSinGuardar = createContext<RegistrarBorrador | null>(null)
 
+/** El aviso (brindis) del editor, para lo que un campo tiene que decir por su cuenta: un pegado que el `maxLength`
+ *  recortó (Task 4.13). Fuera del editor, null: no se avisa. */
+export const AvisarCampo = createContext<((texto: string) => void) | null>(null)
+
 type ComoEntrada = 'input' | 'textarea'
+
+/** El nombre de un campo para un aviso: su `aria-label` o el texto de su rótulo. */
+const nombreDeCampo = (el: HTMLInputElement | HTMLTextAreaElement): string =>
+  (el.getAttribute('aria-label') || el.labels?.[0]?.textContent || '').trim()
 type ElementoEntrada = HTMLInputElement | HTMLTextAreaElement
 
 /** Lo demás va al input/textarea tal cual, como el `...rest` del prototipo (ui.jsx:11): los `aria-label`
@@ -83,6 +92,7 @@ export function Entrada({
   const [foco, setFoco] = useState(false)
   const ajeno = useContext(DocumentoAjeno)
   const registrar = useContext(BorradoresSinGuardar)
+  const avisar = useContext(AvisarCampo)
   const marca = useRef<object>({})
   /* Esc en curso: el blur que provoca no guarda (ver onKeyDown). */
   const descartando = useRef(false)
@@ -125,6 +135,14 @@ export function Entrada({
     onFocus: (e: FocusEvent<ElementoEntrada>) => {
       setFoco(true)
       if (onFocus) onFocus(e)
+    },
+    // `maxLength` recorta un pegado largo en silencio (Task 4.13): se avisa nombrando el campo. Lo pegado se deja
+    // pasar tal cual; el recorte lo hace el navegador.
+    onPaste: (e: ClipboardEvent<ElementoEntrada>) => {
+      const el = e.currentTarget
+      if (avisar && pegadoSeRecorta({ largo: el.value.length, desde: el.selectionStart, hasta: el.selectionEnd, pegado: e.clipboardData.getData('text').length, tope: maxLength })) {
+        avisar(avisoPegadoRecortado(nombreDeCampo(el), maxLength))
+      }
     },
     onBlur: () => {
       setFoco(false)

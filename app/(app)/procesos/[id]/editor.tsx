@@ -44,7 +44,7 @@ import {
 } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
-import { Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
+import { AvisarCampo, Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
 import { useRevisionDiagrama } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
@@ -720,6 +720,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         )}
         <DocumentoAjeno.Provider value={ajeno}>
         <BorradoresSinGuardar.Provider value={registrarBorrador}>
+        <AvisarCampo.Provider value={setAviso}>
         <div className="contenido" inert={conciliando || creando || recargaTobe?.tipo === 'perdido' || undefined} aria-busy={conciliando || creando || undefined}>
           {confTobe && (
             // La confirmación de app.jsx:357-361. Crear el To-Be es una server action (Task 4.12).
@@ -749,6 +750,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             </LimitePestana>
           )}
         </div>
+        </AvisarCampo.Provider>
         </BorradoresSinGuardar.Provider>
         </DocumentoAjeno.Provider>
       </div>
