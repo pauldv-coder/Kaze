@@ -172,6 +172,74 @@ test('To-Be creado y recarga caída: el editor espera inerte con «Reintentar» 
   await expect(indicador(page)).toHaveText(/^Guardado/)
 })
 
+/* Task 4.13 (de la revisión de la 4.12): solo un corte de red se reintenta. Una respuesta del servidor que no es ok
+   (aquí, `no_existe`: el proceso se borró entre crear el To-Be y traerlo) no mejora reintentando: se para, dice el
+   error y ofrece recargar la página. Y el foco: el contenido queda `inert`, así que va al botón del aviso. */
+const AVISO_TOBE_PERDIDO = 'El proceso no existe. El To-Be se creó, pero no pudimos traerlo: recarga la página para seguir.'
+
+test('To-Be creado y la recarga responde un error (no de red): no reintenta, lo dice y ofrece recargar la página', async ({ page }) => {
+  const recarga = idDeAccion('recargarProcesoAction')
+  test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
+  id = await crearProcesoE2E('E2E · Versiones recarga con error')
+  await page.goto(`/procesos/${id}`)
+  await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+  let recargas = 0
+  const borrado = id
+  await page.route('**/*', async route => {
+    if (esRecarga(route.request(), recarga)) {
+      // El proceso desaparece antes de que llegue la recarga: el servidor responde `{ ok: false, error }`.
+      if (recargas++ === 0) await borrarProcesoE2E(borrado)
+    }
+    await route.fallback()
+  })
+  await crearTobeDesdeSelector(page)
+  const aviso = page.getByText(AVISO_TOBE_PERDIDO)
+  await expect(aviso).toBeVisible()
+  await expect(page.getByText(AVISO_RECARGA)).toHaveCount(0)
+  const recargar = page.getByRole('button', { name: 'Recargar la página' })
+  await expect(recargar).toBeFocused()
+  await expect(page.locator('.contenido')).toHaveAttribute('inert', '')
+  // Sin reintentos: pasada la espera de los dos primeros (1 s y 2 s), sigue habiendo una sola recarga.
+  await page.waitForTimeout(3500)
+  expect(recargas).toBe(1)
+  await expect(aviso).toBeVisible()
+  await recargar.click()
+  await expect(page.getByText('This page could not be found.')).toBeVisible()
+  id = null
+})
+
+test('To-Be creado y recarga caída: el foco va a «Reintentar», y pulsarlo con una recarga en vuelo lo dice', async ({ page }) => {
+  const recarga = idDeAccion('recargarProcesoAction')
+  test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
+  id = await crearProcesoE2E('E2E · Versiones recarga foco')
+  await page.goto(`/procesos/${id}`)
+  await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+  let recargas = 0
+  let soltar!: () => void
+  const suelta = new Promise<void>(r => { soltar = r })
+  await page.route('**/*', async route => {
+    if (!esRecarga(route.request(), recarga)) return route.fallback()
+    // La primera se corta; la segunda se queda en vuelo hasta soltarla.
+    if (++recargas === 1) return route.abort('internetdisconnected')
+    await suelta
+    await route.fallback()
+  })
+  await crearTobeDesdeSelector(page)
+  await expect(page.getByText(AVISO_RECARGA)).toBeVisible()
+  const reintentar = page.getByRole('button', { name: 'Reintentar' })
+  await expect(reintentar).toBeFocused()
+  // El primer reintento sale solo (1 s) y queda en vuelo: pulsar no hace nada nuevo, pero lo dice.
+  await expect.poll(() => recargas, { timeout: 5_000 }).toBe(2)
+  await expect(reintentar).toHaveAttribute('aria-disabled', 'true')
+  await expect(reintentar).toBeFocused()
+  await reintentar.click({ force: true })
+  await expect(brindis(page)).toHaveText('Ya lo estamos intentando: espera un momento.')
+  expect(recargas).toBe(2)
+  soltar()
+  await expect(selector(page)).toHaveAccessibleName('Versión: Propuesto · To-Be v1')
+  await expect(page.getByText(AVISO_RECARGA)).toBeHidden()
+})
+
 test('To-Be creado y recarga caída un rato: al volver la conexión se adopta solo', async ({ page }) => {
   const recarga = idDeAccion('recargarProcesoAction')
   test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
