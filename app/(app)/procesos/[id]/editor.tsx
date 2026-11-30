@@ -8,7 +8,8 @@
    - `local`, `pila` y `rehacer` van en UN estado (lib/captura/editor.ts): el prototipo encadenaba
      efectos dentro del updater de `setPila`, que StrictMode corre dos veces.
    - `bloqueada(m)` → `bloqueada(m.estado)`; `op.forzar` ya no existe: crear el To-Be y la versión
-     siguiente son server actions (4.12), y hasta entonces sus botones quedan deshabilitados.
+     siguiente son server actions (Task 4.12) que van por `cola.exclusivo`; con su respuesta se recarga el
+     proceso y la historia empieza de nuevo (deshacer no cruza un cambio de versión hecho en el servidor).
    - Pestaña, subvista y versión viven en la URL (`window.history.replaceState`, spec §5.2).
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11
      (Resumen ya es la de verdad, Task 4.7a; Fases también, Task 4.8; Actividades, Task 4.9).
@@ -30,15 +31,17 @@ import { ahora, bloqueada, clonar, conInfoDeVersiones, secuencia, sinInfoDeVersi
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision } from '@/lib/captura/bpmn/revision'
 import {
-  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, debeConciliar, deshacerUno, entraEnBloqueo, ERROR_PREFIJO,
-  esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, normalizarPrefijo, propsIndicador,
-  rehacerUno, TEXTO_MOTIVO, volverA as volverAPaso,
-  type CambioPrefijo, type Historia, type InfoVersiones, type Pestana, type RespuestaPrefijo, type Subvista,
+  AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, debeConciliar, deshacerEnEditor, entraEnBloqueo, ERROR_PREFIJO,
+  esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, leerCambioVersion, normalizarPrefijo, propsIndicador,
+  rehacerEnEditor, TEXTO_MOTIVO, volverAEnEditor,
+  type CambioPrefijo, type Historia, type InfoVersiones, type PasoEditor, type Pestana, type RespuestaPrefijo, type RespuestaVersion, type Subvista,
 } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
-import { cambiarPrefijoAction, cambiarVinculosAction, guardarProcesoAction, recargarProcesoAction, revisionProcesoAction } from '../actions'
+import {
+  cambiarPrefijoAction, cambiarVinculosAction, crearTobeAction, crearVersionSiguienteAction, guardarProcesoAction, recargarProcesoAction, revisionProcesoAction,
+} from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
 import { Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
@@ -116,8 +119,9 @@ const SIN_RED = 'sin_red' as const
 const redOLanzar = (e: unknown): typeof SIN_RED => { if (esCorteDeRed(e)) return SIN_RED; throw e }
 const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
 
-/** `ajeno`: el servidor cambió fuera de la cola (la acción del prefijo respondió conflicto o error). */
-type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' } | { tipo: 'ajeno' }
+/** `ajeno`: el servidor cambió fuera de la cola (la acción del prefijo o la de una versión respondió
+ *  conflicto o error). `version`: se creó el To-Be o la versión siguiente (Task 4.12). */
+type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' } | { tipo: 'ajeno' } | { tipo: 'version' }
 /** Las recargas que no responden a algo que el usuario está mirando: si fallan, no se avisa. */
 const callada = (m: Recarga): boolean => m.tipo === 'conciliar' || m.tipo === 'ajeno'
 const esEstructura = (e: EstadoCola | null): boolean => e !== null && e.estado === 'error' && e.motivo === 'estructura'
@@ -166,6 +170,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Los campos con texto escrito y aún sin commit (Entrada los anota), para `beforeunload`.
   const borradores = useRef(new Set<object>())
   const [confTobe, setConfTobe] = useState(false)
+  // Crear el To-Be o la versión siguiente está en vuelo (Task 4.12). El ref lo leen los manejadores sin
+  // esperar al render; el estado pinta el contenido `inert` y los botones deshabilitados.
+  const [creando, setCreando] = useState(false)
+  const creandoRef = useRef(false)
   const [prefijo, setPrefijo] = useState(inicial.prefijo)
   const [vinculos, setVinculos] = useState<Vinculos>({ clientId: inicial.clientId, projectId: inicial.projectId })
   const [haySolicitudes, setHaySolicitudes] = useState(inicial.haySolicitudes)
@@ -187,20 +195,21 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     setAjeno(x => x + 1)
   }, [fijarHist])
 
-  /** Tras un conflicto, un bloqueo o al montar, lo que el servidor tiene. Solo lee, así que no va por
-   *  `exclusivo`; el `fijarRev` que haga lleva el rev leído con el documento que pasa a ser la base. */
-  const recargar = useCallback(async (motivo: Recarga) => {
+  /** Tras un conflicto, un bloqueo, una versión nueva o al montar, lo que el servidor tiene. Solo lee, así que no
+   *  va por `exclusivo`; el `fijarRev` que haga lleva el rev leído con el documento que pasa a ser la base.
+   *  true si la copia de trabajo pasó a ser la del servidor. */
+  const recargar = useCallback(async (motivo: Recarga): Promise<boolean> => {
     let r: Awaited<ReturnType<typeof recargarProcesoAction>>
     try {
       r = await recargarProcesoAction(id)
     } catch (e) {
       if (esCorteDeRed(e)) { if (!callada(motivo)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.') }
       else relanzar(e)           // la sesión caducada: que Next navegue a /login
-      return
+      return false
     }
-    if (!r.ok) { if (!callada(motivo)) setAviso(r.error + '.'); return }
+    if (!r.ok) { if (!callada(motivo)) setAviso(r.error + '.'); return false }
     const cola = colaRef.current
-    if (!cola) return            // desmontado mientras viajaba
+    if (!cola) return false      // desmontado mientras viajaba
     const p = r.proceso
     // Las columnas no están en el documento ni en la historia: lo del servidor manda siempre.
     setPrefijo(p.prefijo)
@@ -221,16 +230,32 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         const habiaBorrador = borradores.current.size > 0
         adoptar()
         if (habiaBorrador) setAviso(AVISO_CONFLICTO)
+        return true
       }
-      return
+      return false
+    }
+    if (motivo.tipo === 'version') {
+      // La acción entró (Task 4.12): número, estado o To-Be nuevos, y el rev que la acción subió. Mientras
+      // viajaba el contenido estuvo `inert`; aun así, lo que la cola tuviera de antes es de la copia vieja
+      // (sin el To-Be que ahora existe): se suelta, y la historia empieza de nuevo con lo del servidor.
+      cola.descartar()
+      adoptar()
+      return true
     }
     if (motivo.tipo === 'ajeno') {
       // Otra escritura subió el rev sin pasar por la cola. Sin nada propio en vuelo, lo vigente se adopta ya
       // (deshacer no cruza la copia de otra persona, como en un conflicto); si lo hay, su guardado traerá
-      // el conflicto de siempre.
-      if (p.rev > cola.rev && !cola.hayPendientes()) { adoptar(); setAviso(AVISO_CONFLICTO) }
-      else setSolicitudes(r.solicitudes)
-      return
+      // el conflicto de siempre. Con el mismo rev, el documento es el que se ve, pero número y estado pueden
+      // no serlo (un retiro no sube el rev, Task 4.12): se completa la info, como tras un conflicto.
+      if (p.rev > cola.rev && !cola.hayPendientes()) { adoptar(); setAviso(AVISO_CONFLICTO); return true }
+      if (p.rev === cola.rev && (p.documento.versiones.tobe === null) !== (histRef.current.local.versiones.tobe === null)) {
+        // El To-Be existe en el servidor y no aquí (se creó y su recarga falló): sin él, ningún guardado entra
+        // (`estructura`), así que lo de la cola no se puede guardar nunca. Lo vigente manda.
+        cola.descartar(); adoptar(); setAviso(AVISO_CONFLICTO); return true
+      }
+      if (p.rev === cola.rev) fijarHist(conInfo(histRef.current, infoDeCargado(p)))
+      setSolicitudes(r.solicitudes)
+      return false
     }
     if (motivo.tipo === 'conflicto') {
       // El conflicto trajo el documento pero no número ni estado. Con el mismo rev, el documento es el
@@ -240,26 +265,32 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       if (p.rev === motivo.rev) {
         fijarHist(conInfo(histRef.current, infoDeCargado(p)))
         setSolicitudes(r.solicitudes)
-      } else if (sinNadaPropio()) adoptar()
-      return
+      } else if (sinNadaPropio()) { adoptar(); return true }
+      return false
     }
     // Bloqueo: solo si la cola sigue parada en él. Si ya salió otra copia, esa sigue su curso.
     const e = cola.estado
-    if (e.estado !== 'error' || e.motivo !== 'bloqueada') return
+    if (e.estado !== 'error' || e.motivo !== 'bloqueada') return false
+    // Desde aquí la copia rechazada deja de estar en pantalla: la cola la suelta (`descartar`, Task 4.12).
+    // Si no, se quedaba con ella, el indicador seguía en «No se pudo guardar» y `exclusivo` no corría (crear
+    // la versión siguiente desde aquí fallaba con «tus cambios pendientes no se pudieron guardar»).
     if (p.rev !== cola.rev) {
       // Alguien escribió entre el rechazo y la recarga: lo vigente manda, como en un conflicto (§5.3).
+      cola.descartar()
       adoptar()
       setAviso(AVISO_CONFLICTO)
-      return
+      return true
     }
     // Mismo rev: el servidor es la base exacta de la copia rechazada. Las versiones bloqueadas vuelven a
     // lo del servidor y la ficha y la versión libre se conservan y se vuelven a guardar (spec §5.4).
     const { proceso, difiere } = fusionarTrasBloqueo(histRef.current.local, p.documento, infoDeCargado(p))
     reemplazarDocumento(proceso)
     setSolicitudes(r.solicitudes)
+    cola.descartar()
     if (difiere) programar(proceso)
     const est = motivo.version === 'tobe' ? p.estados.tobe : p.estados.asis
     setAviso(est && bloqueada(est) ? avisoBloqueada(est) : AVISO_CONFLICTO)
+    return true
   }, [id, fijarHist, programar, reemplazarDocumento])
 
   const alCambiarEstado = useEffectEvent((e: EstadoCola) => {
@@ -352,21 +383,31 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   // Sin clonar al restaurar (el prototipo clonaba): ninguna copia de la historia se muta, porque
   // `cambiar` siempre trabaja sobre un clon.
+  // Task 4.12: los tres pasan por la guardia de `bloqueada` que `cambiar` ya tenía (`deshacerEnEditor` y los
+  // suyos): número, estado y To-Be son los vigentes y una versión bloqueada no cambia. Un paso que solo tocaba
+  // esa versión sale de la historia con el aviso de siempre. Mientras se crea una versión, no hacen nada.
+  /** true si el paso cambió la copia de trabajo (y hay que guardarla). */
+  const aplicarPaso = useCallback((r: PasoEditor): boolean => {
+    if (!r) return false
+    fijarHist(r.historia)
+    if ('bloqueo' in r) { setAviso(avisoBloqueada(r.bloqueo)); return false }
+    setExtRev(x => x + 1); programar(r.historia.local)
+    return true
+  }, [fijarHist, programar])
   const deshacer = useCallback(() => {
-    const r = deshacerUno(histRef.current, ahora())
-    if (!r) return
-    fijarHist(r.historia); setExtRev(x => x + 1); programar(r.historia.local)
-    setAviso('Deshecho: ' + r.etiqueta + '.')
-  }, [fijarHist, programar])
+    if (creandoRef.current) return
+    const r = deshacerEnEditor(histRef.current, ahora())
+    if (aplicarPaso(r) && r && 'etiqueta' in r) setAviso('Deshecho: ' + r.etiqueta + '.')
+  }, [aplicarPaso])
   const rehacer = useCallback(() => {
-    const r = rehacerUno(histRef.current, ahora())
-    if (!r) return
-    fijarHist(r.historia); setExtRev(x => x + 1); programar(r.historia.local)
-  }, [fijarHist, programar])
+    if (creandoRef.current) return
+    aplicarPaso(rehacerEnEditor(histRef.current, ahora()))
+  }, [aplicarPaso])
   const volverA = (i: number) => {
-    const h = volverAPaso(histRef.current, i, ahora())
-    if (!h) return
-    fijarHist(h); setExtRev(x => x + 1); programar(h.local); setHistorial(false)
+    if (creandoRef.current) return
+    const r = volverAEnEditor(histRef.current, i, ahora())
+    if (r) setHistorial(false)
+    aplicarPaso(r)
   }
 
   /** §5.5. Columnas, no documento: no sube el rev, así que no va por la cola ni entra en el deshacer. */
@@ -400,6 +441,51 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     else if (res.recargar) void recargar({ tipo: 'ajeno' })
     return res
   }, [id, recargar])
+
+  /** «+ Crear To-Be desde el As-Is» y «Crear As-Is vN para editar» (Task 4.12, §5.7). Suben el rev: van por
+   *  `cola.exclusivo`, como el prefijo (guarda antes lo pendiente y pasa el rev vigente; dentro de `fn`, solo
+   *  la acción). Mientras viajan, y hasta tener la recarga, el contenido queda `inert`: lo que se editara
+   *  sobre la copia vieja saldría después con el rev nuevo, y sin el To-Be que ya existe, el servidor lo
+   *  rechazaría. Con el ok, la recarga reemplaza la copia (y la historia: deshacer no cruza un cambio de
+   *  versión hecho en el servidor) y se pasa a la versión nueva. Con `rev`, `estado` o `ya_existe` el servidor
+   *  cambió: se recarga, y el aviso lo dice. Solo un corte de red se vuelve un valor; la navegación de la
+   *  sesión caducada se sigue propagando. */
+  const crearVersion = useCallback(async (que: { tipo: 'tobe' } | { tipo: 'siguiente'; version: VersionId; etiqueta: string }): Promise<void> => {
+    const cola = colaRef.current
+    if (!cola || creandoRef.current) return
+    creandoRef.current = true
+    setCreando(true)
+    try {
+      const vuelta: { r?: RespuestaVersion } = {}
+      const ex = await cola.exclusivo(async rev => {
+        const r = que.tipo === 'tobe' ? await crearTobeAction(id, rev) : await crearVersionSiguienteAction(id, que.version, rev)
+        vuelta.r = r
+        return r.ok ? r.rev : rev
+      }).catch(redOLanzar)
+      const res = leerCambioVersion(ex, vuelta.r, que.tipo === 'tobe' ? 'el To-Be' : 'el ' + que.etiqueta)
+      if (res.ok) {
+        const adoptado = await recargar({ tipo: 'version' })
+        if (adoptado && que.tipo === 'tobe') { setSeleccion(null); setVista(v => ({ ...v, version: 'tobe' })) }
+        else if (!adoptado && que.tipo === 'siguiente' && vuelta.r?.ok && colaRef.current) {
+          // La recarga falló (ya avisó), pero lo que hizo el servidor se sabe entero: el número nuevo, en
+          // borrador, con el mismo documento (la cola ya tiene el rev nuevo). Sin esto la pantalla seguiría
+          // ofreciendo crear la versión que ya existe. Para el To-Be no hay atajo: lo armó el servidor.
+          const actual = histRef.current.local
+          const info = infoDe(actual)
+          const nueva = { numero: vuelta.r.numero, estado: 'borrador' as const }
+          reemplazarDocumento(conInfoDeVersiones(sinInfoDeVersiones(actual),
+            que.version === 'asis' ? { ...info, asis: nueva } : { ...info, tobe: info.tobe ? nueva : null }))
+        }
+      } else {
+        setAviso(res.error)
+        if (res.recargar) await recargar({ tipo: 'ajeno' })
+      }
+    } finally {
+      creandoRef.current = false
+      setCreando(false)
+      setConfTobe(false)
+    }
+  }, [id, recargar, reemplazarDocumento])
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -469,6 +555,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const seq = secuencia(modelo)
   const nRev = modelo.decisiones.filter(d => revisarDecision(d, seq).length || !d.origen || !modelo.actividades[d.origen]).length
   const etiqueta = (version === 'tobe' ? 'To-Be' : 'As-Is') + ' v' + modelo.numero
+  // La versión que crea «Crear … para editar» (app.jsx:300).
+  const siguiente = (version === 'tobe' ? 'To-Be' : 'As-Is') + ' v' + (modelo.numero + 1)
   // La revisión del diagrama (con las opciones por defecto): bloquea las exportaciones si hay errores.
   // Spec §5.3: solo en el cliente, y fuera del hilo principal (un Web Worker, Task 4.7b): en un proceso de
   // 200 pasos el cálculo es un bloque de ~0,5 s, y `useDeferredValue` difería el render pero no lo partía.
@@ -504,15 +592,15 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)} />
         <DocumentoAjeno.Provider value={ajeno}>
         <BorradoresSinGuardar.Provider value={registrarBorrador}>
-        <div className="contenido" inert={conciliando || undefined} aria-busy={conciliando || undefined}>
+        <div className="contenido" inert={conciliando || creando || undefined} aria-busy={conciliando || creando || undefined}>
           {confTobe && (
-            // Crear el To-Be es una server action (4.12): el botón ocupa su sitio desde ya.
-            <Aviso tono="info" acciones={[<Boton key="s" tamano="sm" variante="primario" disabled title="Disponible pronto">Crear To-Be</Boton>, <Boton key="n" tamano="sm" onClick={() => setConfTobe(false)}>Cancelar</Boton>]}>
+            // La confirmación de app.jsx:357-361. Crear el To-Be es una server action (Task 4.12).
+            <Aviso tono="info" acciones={[<Boton key="s" tamano="sm" variante="primario" disabled={creando} onClick={() => { crearVersion({ tipo: 'tobe' }).catch(relanzar) }}>Crear To-Be</Boton>, <Boton key="n" tamano="sm" disabled={creando} onClick={() => setConfTobe(false)}>Cancelar</Boton>]}>
               El To-Be empieza como copia del As-Is v{local.versiones.asis.numero}. Las mejoras se registran ahí; el As-Is no cambia.
             </Aviso>
           )}
           {bloq && vista.tab !== 'aprobacion' && (
-            <Aviso tono="alerta" acciones={[<Boton key="d" tamano="sm" disabled title="Disponible pronto">Crear {(version === 'tobe' ? 'To-Be' : 'As-Is') + ' v' + (modelo.numero + 1)} para editar</Boton>]}>
+            <Aviso tono="alerta" acciones={[<Boton key="d" tamano="sm" disabled={creando} onClick={() => { crearVersion({ tipo: 'siguiente', version, etiqueta: siguiente }).catch(relanzar) }}>Crear {siguiente} para editar</Boton>]}>
               {etiqueta} está {modelo.estado === 'aprobado' ? 'aprobada' : 'en revisión'}: nadie la edita{modelo.estado === 'aprobado' ? '' : ' mientras los aprobadores la leen'}. Una versión nueva deberá aprobarse otra vez.
             </Aviso>
           )}

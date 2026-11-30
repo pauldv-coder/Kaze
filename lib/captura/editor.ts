@@ -50,8 +50,8 @@ export function propsIndicador(e: EstadoCola, ahora = new Date()): PropsIndicado
 }
 
 /** `beforeunload`: avisar si queda algo que no se sabe guardado. Salvo la copia que rechazó un bloqueo:
- *  la cola la conserva (no tiene `descartar()`), pero el editor ya la reemplazó por la del servidor y el
- *  servidor no la va a aceptar nunca, así que avisar por ella sería avisar por algo que no está en pantalla. */
+ *  la cola la conserva hasta que el editor aplica la recarga del bloqueo (y la suelta con `descartar()`), y el
+ *  servidor no la va a aceptar nunca: avisar por ella sería avisar por algo que no está (o pronto no estará) en pantalla. */
 export function avisarAlSalir(e: EstadoCola, hayPendientes: boolean, hayBorrador = false): boolean {
   // `hayBorrador`: un campo con el foco tiene texto que aún no pasó por `cambiar` (Task 4.7b, ESCENARIOS N5).
   // No está en ninguna copia, tampoco en la de un bloqueo: Ctrl+W lo perdía sin avisar.
