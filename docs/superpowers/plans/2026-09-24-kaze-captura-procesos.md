@@ -3089,6 +3089,21 @@ export async function crearVersionSiguienteAction(id: string, version: 'asis' | 
 > viaja `revisionProcesoAction`, o durante un guardado), ningún límite lo atrapa y se ve «This page couldn't load» de
 > Next. Reproducirlo con un caso mínimo, ver si hay arreglo o versión de Next que lo resuelva, y si no, documentarlo:
 > la defensa real es que el documento ya no rompe nada (4.6c).
+>
+> **Lo que encontró la 4.13 sobre el #310 (2026-11-30): sin arreglar, es de Next.** Sí lo atrapa el límite: el aviso
+> de `LimitePestana` o el de `error.tsx` salen bien. Lo que se rompe es el `Router` de Next. Si el error se pinta con una
+> server action en vuelo, el `Router` queda guardado con menos hooks de los que pide su próximo render (se paró en el
+> `use()` de `useActionQueue`). El siguiente render del `Router` lanza el #310 («Rendered more hooks…», visto en su
+> `useMemo` con un build sin mangling) y se ve «This page couldn't load». Ese render llega con cualquier cambio de URL:
+> el `replaceState` al cambiar de pestaña, el `unstable_retry` de «Reintentar» o una navegación.
+> En el editor el camino real es un conflicto de guardado: `alConflicto` mete el documento ajeno y lanza
+> `recargarProcesoAction` en el mismo instante.
+> **Caso mínimo** (una app con una página, un `unstable_catchError`, un `error.tsx` y una acción lenta): pasa con
+> 16.2.10 y 16.2.12, y **no pasa con 16.3.0, 16.3.8 ni 16.4.6**. Actualizar es decisión del usuario. Desde 16.3,
+> `unstable_catchError` pasa a llamarse `catchError` y `unstable_retry`, `retry`: hay que renombrarlos en
+> `limite-pestana.tsx` y `error.tsx`.
+> `e2e/limites-error.spec.ts` lo fija con `test.fail`. Al actualizar, esa prueba pasará, `test.fail` la marcará en rojo
+> y habrá que quitar la marca. La defensa sigue siendo la de la 4.6c.
 
 > **De la 4.6 (2026-11-22):** a 400 px un error de guardado solo se ve como un punto rojo (el texto va oculto solo a
 > la vista: el lector de pantalla sí lo anuncia, pero quien mira el teléfono no ve «No se pudo guardar»). Y el panel
