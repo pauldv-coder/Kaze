@@ -125,7 +125,8 @@ describe('leerAjustes', () => {
     const ed = nuevasEditadas(); ed.rutas.add('C1')
     const previas = { rutas: { C2: { firma, puntos: [[1, 2], [3, 4]] as [number, number][] }, C1: { firma: 'x', puntos: [[9, 9], [9, 9]] as [number, number][] } } }
     const { ajustes } = leerAjustes(modelerCon([s, t, c1, c2]), gen(geo), previas, ed)
-    expect(ajustes.rutas.C1).toEqual({ puntos: [[100, 40], [200, 41]], firma })
+    // Redondeada, la ruta queda con un tramo en diagonal (40 → 41): se guarda enderezada (fix round 1 de F5).
+    expect(ajustes.rutas.C1).toEqual({ puntos: [[100, 40], [200, 40], [200, 41]], firma })
     expect(ajustes.rutas.C2).toEqual(previas.rutas.C2)
     // Si la forma de un extremo cambió, la ruta previa se descarta.
     const sMovida = el('S', 'bpmn:Task', 0, 50, 100, 80)

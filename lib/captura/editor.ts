@@ -4,7 +4,7 @@ import type { EstadoCola, MotivoError, ResultadoExclusivo } from '@/lib/captura/
 import type { EntradaMapa } from '@/lib/captura/bpmn/generar'
 import type { EstadoVersion, ProcesoDoc, ProcesoVista, Version, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ErrorVersion } from '@/lib/data/aprobaciones'
-import { bloqueada, conInfoDeVersiones, leerNumero, leerTexto, mostrarTexto, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
+import { bloqueada, clonar, conInfoDeVersiones, leerNumero, leerTexto, mostrarTexto, relativo, sinInfoDeVersiones, tieneValor } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { leerDocumento, TOPES } from '@/lib/captura/documento'
 
@@ -114,6 +114,34 @@ export function avisoBloqueada(estado: EstadoVersion): string {
 }
 
 export const AVISO_CONFLICTO = 'Alguien más actualizó este proceso: ves la versión más reciente.'
+
+/* ---------- un cambio del editor (`cambiar`), en lógica pura (fix round 1 de F5) ---------- */
+
+export interface OpcionesPreparar {
+  /** La ficha cambia aunque la versión esté bloqueada (app.jsx:101). */
+  ficha?: boolean
+  /** Tras aplicar el cambio, por qué no vale (un tope del documento), o null (Task 5.2: el lienzo). */
+  rechazar?: (antes: VersionVista, despues: VersionVista) => string | null
+  /** La copia sobre la que se pensó el cambio. Si la de trabajo ya es otra (se adoptó una del servidor en ese
+   *  instante), no se aplica: el lienzo lee su mapa contra la copia de la que salió su diagrama. */
+  esperado?: ProcesoVista
+}
+export type CambioPreparado = { ok: true; proceso: ProcesoVista } | { ok: false; aviso: string | null }
+
+/** Copia `actual`, le aplica `fn` en la versión `v` y dice si el cambio entra (y el aviso si no). No toca `actual`. */
+export function prepararCambio(actual: ProcesoVista, v: VersionId, fn: (p: ProcesoVista, m: VersionVista) => void, op: OpcionesPreparar): CambioPreparado {
+  if (op.esperado && op.esperado !== actual) return { ok: false, aviso: null }
+  const m0 = actual.versiones[v]
+  if (!m0) return { ok: false, aviso: null }
+  if (!op.ficha && bloqueada(m0.estado)) return { ok: false, aviso: avisoBloqueada(m0.estado) }
+  const p = clonar(actual)
+  const m = p.versiones[v]
+  if (!m) return { ok: false, aviso: null }
+  fn(p, m)
+  const motivo = op.rechazar ? op.rechazar(m0, m) : null
+  if (motivo) return { ok: false, aviso: /[.!?]$/.test(motivo) ? motivo : motivo + '.' }
+  return { ok: true, proceso: p }
+}
 
 /* ---------- deshacer y rehacer (app.jsx:78-130) ---------- */
 

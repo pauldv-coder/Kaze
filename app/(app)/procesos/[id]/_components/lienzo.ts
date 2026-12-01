@@ -13,6 +13,7 @@ import type Modeler from 'bpmn-js/lib/Modeler'
 import { firmaForma } from '@/lib/captura/bpmn/generar'
 import type { AjustesDiagrama, EntradaMapa, GeoBPMN } from '@/lib/captura/bpmn/generar'
 import { ICONOS_BPMN } from '@/lib/captura/iconos'
+import { TOPES } from '@/lib/captura/documento'
 
 const SVGNS = 'http://www.w3.org/2000/svg'
 const TAREAS = /^bpmn:(Task|UserTask|ServiceTask|ScriptTask|ManualTask|SendTask|ReceiveTask|BusinessRuleTask)$/
@@ -156,6 +157,8 @@ function Reglas(eventBus: EventBus, config: { kaze?: ConfigKaze }): void {
   regla(['elements.paste', 'element.paste'], () => (lectura() ? false : undefined))
   regla(['connection.updateWaypoints', 'connection.segmentMove', 'bendpoint.move', 'connection.layout'], () => (lectura() ? false : undefined))
   regla(['element.updateLabel'], () => (lectura() ? false : undefined))
+  // Fix round 1 de F5: alinear y repartir (varias formas seleccionadas) consultan estas reglas.
+  regla(['elements.align', 'elements.distribute'], () => (lectura() ? false : undefined))
   // Doble clic renombra lo que la captura sabe guardar, y todo lo recién dibujado.
   eventBus.on('element.dblclick', 3000, (ev: EventoElemento) => {
     const el = ev.element
@@ -201,7 +204,10 @@ interface MenuEmergente {
   }): void
 }
 function Contexto(
-  contextPad: Proveedor<{ getContextPadEntries: (el: ElementoLienzo) => (entries: Entradas) => Entradas }>,
+  contextPad: Proveedor<{
+    getContextPadEntries: (el: ElementoLienzo) => (entries: Entradas) => Entradas
+    getMultiElementContextPadEntries: (els: ElementoLienzo[]) => (entries: Entradas) => Entradas
+  }>,
   config: { kaze?: ConfigKaze },
   popupMenu: MenuEmergente,
   canvas: { getContainer(): HTMLElement },
@@ -217,6 +223,8 @@ function Contexto(
   }
   const lectura = (): boolean => !!(config.kaze && config.kaze.soloLectura && config.kaze.soloLectura())
   contextPad.registerProvider(100, {
+    // Varias formas seleccionadas (Ctrl+A, lazo): en solo lectura, nada (bpmn-js ofrecería alinear y eliminar).
+    getMultiElementContextPadEntries: () => entries => (lectura() ? {} : entries),
     getContextPadEntries: el => entries => {
       const mapa: Record<string, EntradaMapa> = config.kaze && config.kaze.mapa ? config.kaze.mapa() : {}
       const ref = mapa[el.id]
@@ -304,8 +312,24 @@ export function traducir(plantilla: string, reemplazos?: Record<string, string |
   return t.replace(/{([^}]+)}/g, (_, k: string) => (reemplazos && reemplazos[k] != null ? String(reemplazos[k]) : '{' + k + '}'))
 }
 
+/* Fix round 1 de F5. Lo que cambia el lienzo sin pasar por una regla: renombrar con «E» (editorActions →
+   directEditing.activate, y al terminar modeling.updateLabel sin canExecute) y las acciones del teclado de bpmn-js
+   (abrir espacio con «S», mover la selección con las flechas, pegar, quitar, alinear…). Con el lienzo en solo lectura
+   u ocupado: `directEditing.activate.allowed` dice que no (cubre «E», el doble clic y lo que se agrega), y de las acciones
+   del editor solo corren las que no cambian el dibujo. Deshacer y rehacer son los de la captura (respetan el bloqueo). */
+const ACCIONES_INOCUAS = new Set(['undo', 'redo', 'copy', 'stepZoom', 'zoom', 'moveCanvas', 'selectElements', 'find', 'handTool', 'lassoTool'])
+interface AccionesEditor { trigger(accion: string, opciones?: unknown): unknown }
+function Bloqueos(eventBus: EventBus, editorActions: AccionesEditor, config: { kaze?: ConfigKaze }): void {
+  const lectura = (): boolean => !!(config.kaze && ((config.kaze.soloLectura && config.kaze.soloLectura()) || (config.kaze.ocupado && config.kaze.ocupado())))
+  eventBus.on('directEditing.activate.allowed', 3000, () => (lectura() ? false : undefined))
+  const disparar = editorActions.trigger.bind(editorActions)
+  editorActions.trigger = (accion, opciones) => (lectura() && !ACCIONES_INOCUAS.has(accion) ? undefined : disparar(accion, opciones))
+}
+Bloqueos.$inject = ['eventBus', 'editorActions', 'config']
+
 export const moduloKaze = {
-  __init__: ['kazeIconos', 'kazeReglas', 'kazePaleta', 'kazeContexto', 'kazeReemplazos'],
+  __init__: ['kazeIconos', 'kazeReglas', 'kazePaleta', 'kazeContexto', 'kazeReemplazos', 'kazeBloqueos'],
+  kazeBloqueos: ['type', Bloqueos],
   kazeIconos: ['type', Iconos],
   kazeReglas: ['type', Reglas],
   kazePaleta: ['type', Paleta],
@@ -395,6 +419,21 @@ export function pngDeSvg(svg: string, escala?: number): Promise<ResultadoPng> {
     }
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   })
+}
+
+/* Una ruta del lienzo como la admite el documento (fix round 1 de F5): cada tramo horizontal o vertical (un tramo en
+   diagonal se parte en un codo, primero en horizontal), sin puntos repetidos, de 2 a TOPES.puntosRuta puntos y con las
+   coordenadas dentro de TOPES.desplazamiento. null si no cabe: entonces no se guarda y Kaze la traza. */
+export function rutaOrtogonal(puntos: [number, number][]): [number, number][] | null {
+  const out: [number, number][] = []
+  const poner = (q: [number, number]) => { const u = out[out.length - 1]; if (!u || u[0] !== q[0] || u[1] !== q[1]) out.push(q) }
+  puntos.forEach(q => {
+    const u = out[out.length - 1]
+    if (u && u[0] !== q[0] && u[1] !== q[1]) poner([q[0], u[1]])
+    poner([q[0], q[1]])
+  })
+  const fuera = out.some(q => Math.abs(q[0]) > TOPES.desplazamiento || Math.abs(q[1]) > TOPES.desplazamiento)
+  return out.length < 2 || out.length > TOPES.puntosRuta || fuera ? null : out
 }
 
 /* Lee del lienzo lo que la persona ajustó, como diferencias contra el trazado automático. */
@@ -495,7 +534,10 @@ export function leerAjustes(
       }
       return
     }
-    out.rutas[id] = { puntos: el.waypoints.map(p => [R(p.x), R(p.y)] as [number, number]), firma: firmaForma(rect(el.source)) + '|' + firmaForma(rect(el.target)) }
+    // Fix round 1 de F5: mover un punto de quiebre deja tramos en diagonal, y una ruta guardada es ortogonal (el lector
+    // del documento rechazaba el cambio entero). Se endereza; si ni así cabe, no se guarda y la traza Kaze.
+    const puntos = rutaOrtogonal(el.waypoints.map(p => [R(p.x), R(p.y)] as [number, number]))
+    if (puntos) out.rutas[id] = { puntos, firma: firmaForma(rect(el.source)) + '|' + firmaForma(rect(el.target)) }
   })
   // Anotaciones.
   reg.filter(e => e.type === 'bpmn:TextAnnotation').forEach(e => {

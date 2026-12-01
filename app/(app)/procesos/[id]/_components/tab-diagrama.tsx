@@ -80,6 +80,7 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
   const [reimportar, setReimportar] = useState(0)
   // Task 5.3: el XML que está dibujado en el lienzo, el mensaje de la exportación y el XML a la vista si no se pudo copiar.
   const [xmlEnLienzo, setXmlEnLienzo] = useState<string | null>(null)
+  const [lienzoLimpio, setLienzoLimpio] = useState(true)
   const [msg, setMsg] = useState('')
   const [xmlVisible, setXmlVisible] = useState(false)
   const idBloqueo = useId()
@@ -132,7 +133,13 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
      cambios de carril y nombres. Espera a que se termine de escribir un nombre. */
   const guardarAjustes = useCallback(() => {
     const mod = visor.current, g = enLienzo.current, a = actual.current
-    if (!mod || !g || !g.geo || a.bloq || importando.current) return
+    if (!mod) return
+    // Fix round 1 de F5. Lo anotado (movidas, nombres) se olvida cuando no va a guardarse: si no, reaparecería con el
+    // próximo gesto. Importando, lo que hay en el lienzo lo reemplaza lo que se importa. Con la versión bloqueada nada
+    // debería poder cambiar el dibujo (lienzo.ts lo cierra); si algo lo hizo, se vuelve a dibujar lo de la captura.
+    const olvidar = () => { editadas.current = nuevasEditadas(); nombres.current = []; pendienteEdicion.current = false }
+    if (importando.current || !g || !g.geo) { olvidar(); return }
+    if (a.bloq) { olvidar(); setReimportar(x => x + 1); return }
     const de = mod.get<EdicionDirecta>('directEditing')
     if (de && de.isActive()) { pendienteEdicion.current = true; return }
     pendienteEdicion.current = false
@@ -167,9 +174,10 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
       cambiosCarril.forEach(c => { const x = Object.hasOwn(m.actividades, c.clave) ? m.actividades[c.clave] : undefined; if (x) { x.responsable = c.rol === 'Sin responsable' ? null : c.rol; que.push('«' + x.nombre + '» ahora la hace «' + c.rol + '»') } })
       ns.forEach(n => aplicarNombre(p, m, g.mapa, n, a.op))
       enfocar.current = r.enfocar
-    }, { rechazar: topeDelLienzo })
+    }, { rechazar: topeDelLienzo, esperado: g.proc })
     if (!entro) {
-      // Bloqueada o fuera de un tope: `cambiar` ya avisó. El lienzo vuelve a lo que la captura tiene.
+      // Bloqueada o fuera de un tope (`cambiar` ya avisó), o la copia ya no es la del diagrama (`esperado`). El lienzo
+      // vuelve a lo que la captura tiene.
       enfocar.current = null
       setReimportar(x => x + 1)
       return
@@ -193,7 +201,12 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
 
   const alListo = useCallback((mod: Modeler) => {
     visor.current = mod
-    if (window.__KZ_PRUEBA) window.__kzModeler = mod   // solo para las pruebas automáticas
+    // Solo para las pruebas automáticas (como el prototipo): con `window.__KZ_PRUEBA` (lo fija el e2e con addInitScript),
+    // el Modeler queda en `window.__kzModeler` para encuadrar el lienzo y leer sus conectores. Va también en producción
+    // (el e2e corre sobre `next build`) y es inofensivo: expone el mismo Modeler que cualquiera alcanza desde las
+    // herramientas del navegador, solo en su pestaña y con su sesión; los cambios pasan igual por `cambiar` y por el
+    // servidor (RLS, lector del documento). No se ata a NODE_ENV porque entonces el e2e no podría usarlo.
+    if (window.__KZ_PRUEBA) window.__kzModeler = mod
     const eb = mod.get<BusEventos>('eventBus')
     const soltar = (s: ElementoTab) => { editadas.current.movidas.add(s.id); (s.incoming || []).concat(s.outgoing || []).forEach(c => editadas.current.soltadas.add(c.id)); (s.attachers || []).forEach(soltar) }
     eb.on('commandStack.connection.updateWaypoints.executed', e => { if (e.context && e.context.connection) editadas.current.rutas.add(e.context.connection.id) })
@@ -206,6 +219,11 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
       const id = el.type === 'label' && el.labelTarget ? el.labelTarget.id : el.id
       if (el.type !== 'bpmn:TextAnnotation') nombres.current.push({ id, texto: e.context?.newLabel ?? '' })
     })
+    // Fix round 1 de F5: ¿hay en el lienzo algo que aún no es de la captura (un gesto sin guardar, un nombre a medio
+    // escribir)? Entonces no se exporta (`xmlParaExportar`). La pila del lienzo se vacía en cada importación.
+    // Tras el evento: `directEditing.deactivate` se dispara antes de que la edición deje de estar activa.
+    const medir = () => queueMicrotask(() => setLienzoLimpio(!mod.get<{ canUndo(): boolean }>('commandStack').canUndo() && !mod.get<EdicionDirecta>('directEditing').isActive()))
+    ;['commandStack.changed', 'directEditing.activate', 'directEditing.deactivate'].forEach(n => eb.on(n, medir))
     eb.on('commandStack.changed', () => {
       if (importando.current) return
       if (temporizador.current) clearTimeout(temporizador.current)
@@ -246,6 +264,7 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
     const d = actual.current.gen
     enLienzo.current = d && d.xml === xml ? d : null
     setXmlEnLienzo(xml)
+    setLienzoLimpio(!v.get<{ canUndo(): boolean }>('commandStack').canUndo())
     if (enLienzo.current && enLienzo.current.proc === actual.current.proc) desdeLienzo.current = false
     setErr('')
     const canvas = v.get<LienzoBpmn>('canvas')
@@ -298,7 +317,7 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
   }
   const bloqueado = revisionBloquea(revision)
   // Lo que se exporta: null mientras haya errores, no haya revisión o el diagrama no sea el de la copia que se ve.
-  const xml = xmlParaExportar({ revision, proc, version, op, diagrama: gen, xmlEnLienzo })
+  const xml = xmlParaExportar({ revision, proc, version, op, diagrama: gen, xmlEnLienzo, lienzoLimpio })
   const motivoBloqueo = (bloqueado && revision.tipo === 'lista') || revision.tipo === 'fallo' ? idBloqueo : undefined
   const apagado = xml ? {} : { 'aria-disabled': true as const, 'aria-describedby': motivoBloqueo }
   const base = nombreArchivo(proc.nombre) + '-' + (version === 'tobe' ? 'to-be' : 'as-is') + '-v' + modelo.numero

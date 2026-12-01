@@ -28,14 +28,14 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
-import { ahora, bloqueada, clonar, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
+import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import {
   AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, curarTobe, debeConciliar, deshacerEnEditor, entraEnBloqueo, ERROR_PREFIJO,
   esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, leerCambioVersion, normalizarPrefijo, propsIndicador,
-  rehacerEnEditor, TEXTO_MOTIVO, volverAEnEditor,
-  type CambioPrefijo, type Historia, type InfoVersiones, type PasoEditor, type Pestana, type RespuestaPrefijo, type RespuestaVersion, type Subvista,
+  prepararCambio, rehacerEnEditor, TEXTO_MOTIVO, volverAEnEditor,
+  type CambioPrefijo, type OpcionesPreparar, type Historia, type InfoVersiones, type PasoEditor, type Pestana, type RespuestaPrefijo, type RespuestaVersion, type Subvista,
 } from '@/lib/captura/editor'
 import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
@@ -54,17 +54,14 @@ import { TabActividades } from './_components/tab-actividades'
 import { TabDiagrama } from './_components/tab-diagrama'
 import { ModalPegar } from './_components/modal-pegar'
 
-export interface OpcionesCambio {
+/** `ficha`, `rechazar` (Task 5.2) y `esperado` (fix round 1 de F5): ver `OpcionesPreparar` en lib/captura/editor.ts.
+ *  Con un motivo de `rechazar`, el cambio no se apila ni se guarda, y el motivo sale en el aviso: lo usa el lienzo,
+ *  que no puede apagar antes lo que dibuja con las herramientas de bpmn.io. */
+export interface OpcionesCambio extends OpcionesPreparar {
   /** Versión a cambiar; por defecto, la que se ve. */
   version?: VersionId
-  /** La ficha cambia aunque la versión esté bloqueada (app.jsx:101). */
-  ficha?: boolean
   /** El cambio sale del tablero, que ya lo pinta: no se le pide que se resincronice. */
   tablero?: boolean
-  /** Task 5.2: tras aplicar `fn`, por qué no vale el cambio (un tope del documento), o null. Si da un motivo, el
-   *  cambio no se apila ni se guarda, y el motivo sale en el aviso. Lo usa el lienzo, que no puede apagar antes lo
-   *  que dibuja con las herramientas de bpmn.io. */
-  rechazar?: (antes: VersionVista, despues: VersionVista) => string | null
 }
 /** Toda edición pasa por aquí: copia, cambia, apila para deshacer y programa el guardado. false si no entró (versión
  *  bloqueada o `rechazar`). */
@@ -448,17 +445,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   const version = vista.version
   const cambiar: Cambiar = useCallback((etiqueta, fn, op = {}) => {
-    const antes = histRef.current.local
-    const v = op.version ?? version
-    const m0 = antes.versiones[v]
-    if (!m0) return false
-    if (!op.ficha && bloqueada(m0.estado)) { setAviso(avisoBloqueada(m0.estado)); return false }
-    const p = clonar(antes)
-    const m = p.versiones[v]
-    if (!m) return false
-    fn(p, m)
-    const motivo = op.rechazar ? op.rechazar(m0, m) : null
-    if (motivo) { setAviso(conPunto(motivo)); return false }
+    const r = prepararCambio(histRef.current.local, op.version ?? version, fn, op)
+    if (!r.ok) { if (r.aviso) setAviso(r.aviso); return false }
+    const p = r.proceso
     fijarHist(conCambio(histRef.current, etiqueta, p, ahora()))
     if (!op.tablero) setExtRev(x => x + 1)
     programar(p)

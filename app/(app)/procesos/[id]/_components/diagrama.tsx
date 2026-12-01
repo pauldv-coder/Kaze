@@ -92,5 +92,7 @@ export default function Diagrama({ xml, reimportar, kaze, alListo, antesDeImport
     return () => { vivo = false }
   }, [modeler, xml, reimportar])
 
-  return <div className="lienzo" ref={cont} tabIndex={0} aria-label={etiqueta ?? 'Diagrama BPMN del proceso'} />
+  // role="application": bpmn-js maneja sus propias teclas (E, S, flechas, Ctrl+Z…); un aria-label en un div sin rol no se
+  // anuncia (fix round 1 de F5).
+  return <div className="lienzo" role="application" ref={cont} tabIndex={0} aria-label={etiqueta ?? 'Diagrama BPMN del proceso'} />
 }
