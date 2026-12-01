@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-11-30:**
+**Estado de las fases (§3 del plan), a 2026-12-01:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -27,7 +27,7 @@
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
-| F5 Diagrama | 5.1–5.3 | ⬜ |
+| F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
@@ -87,7 +87,20 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   `tablero-fases.tsx`), aviso al pegar más de lo que cabe. La recarga tras crear el To-Be solo deja de reintentar ante un
   `{ ok: false }` del servidor. El C4 intermitente era una carrera **de la prueba** (escribía antes de la conciliación del
   montaje): arreglado sin reintentos.
-- **Siguiente: F5** (5.1 lienzo bpmn.io, R3; 5.2 pestaña Diagrama, R2, su revisión cubre 5.1 y 5.3; 5.3 exportar).
+- **F5 Diagrama ✅** (2026-12-01): **5.1** lienzo bpmn.io (`2d63da5`, `9cc2bd6`: `lienzo.ts` con `import type` y bpmn-js por
+  `import()`; `diagrama.tsx` por `next/dynamic` sin SSR) · **5.2** pestaña Diagrama sincronizada (`f94532b`, `ee21e1a`): el XML
+  del lienzo **sale del worker** de la revisión (nada de `generarBPMN` en el hilo principal); el lienzo solo acepta gestos si su
+  diagrama es de la copia en pantalla; los cambios van por `cambiar(…, { rechazar, esperado })` (topes, bloqueo, deshacer de
+  la captura); `tareaBpmn` ya está en `Actividad` · **5.3** exportar .bpmn (directo, sin zip), SVG y XML (`e52e7c0`,
+  `b256018`): `xmlParaExportar` exige revisión lista sin errores, la copia en pantalla y el lienzo sin gestos a medias · ronda
+  de la revisión (`ecb0376`, `edeedea`): versión bloqueada de solo lectura **también por teclado** (lista blanca de acciones del
+  editor de bpmn-js), puntos de quiebre enderezados en vez de rechazados, `role="application"`.
+  Quedó fuera (no bloquea): en el móvil diagram-js no tiene paneo ni pellizco táctil; no hay ruta de teclado de una forma a su
+  «Ficha» (la pestaña Actividades es la ruta equivalente); el lienzo ignora gestos sin avisar mientras llega su diagrama (~0,5 s
+  en 200 pasos); `__KZ_PRUEBA`/`__kzModeler` (puerta de las pruebas, heredada del prototipo) va en el bundle de producción:
+  solo expone el lienzo en el propio navegador; documentada donde se fija.
+- **Siguiente: F6** (6.1 bucket `kaze-captura`, R1, migración con timestamp posterior a la última; 6.2 formatos —recupera la
+  zona de soltar y «Descargar»—; 6.3 Word/.zip, su puerta usa `revisionBloquea`).
 - **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
   límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
   editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
@@ -627,8 +640,8 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F4 están cerradas (y el A* de la
-5.1, adelantado); sigue F5 desde la 5.1, y sigue sin pararte hasta la 8.3
+ejecución con superpowers:subagent-driven-development. F0–F5 están cerradas; sigue F6 desde
+la 6.1, y sigue sin pararte hasta la 8.3
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
 del controlador (.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md). Lee en START-HERE «Dónde va F4» y «Cómo se
 trabaja» antes de empezar: el rigor va por nivel de riesgo (§3b del plan). Por tarea:
