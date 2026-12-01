@@ -211,6 +211,43 @@ for (const cortes of [0, 1]) {
   })
 }
 
+/* Fix round 1 de la 4.13: un error lanzado que no es un corte de red (un 500 de la acción, un 502/504 del proxy) no es
+   una respuesta del servidor que diga qué pasó: se sigue reintentando, como con un corte. Antes soltaba el editor sin
+   el To-Be. Solo un `{ ok: false, error }` para. */
+for (const [cual, primera] of [['la segunda', 'corte'], ['la primera', '500']] as const) {
+  test(`To-Be creado y ${cual} recarga responde 500: sigue inerte, reintenta y adopta`, async ({ page }) => {
+    const recarga = idDeAccion('recargarProcesoAction')
+    test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
+    id = await crearProcesoE2E('E2E · Versiones recarga 500 ' + primera)
+    await page.goto(`/procesos/${id}`)
+    await expect(page.getByLabel('Objetivo', { exact: true })).toBeEnabled()
+    let recargas = 0
+    let soltar!: () => void
+    const suelta = new Promise<void>(r => { soltar = r })
+    await page.route('**/*', async route => {
+      if (!esRecarga(route.request(), recarga)) return route.fallback()
+      const n = ++recargas
+      if (primera === 'corte' && n === 1) return route.abort('internetdisconnected')
+      if ((primera === 'corte' && n === 2) || (primera === '500' && n === 1)) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Server Error' })
+      // La siguiente se retiene: mientras tanto el editor sigue esperando, inerte y con el aviso.
+      await suelta
+      await route.fallback()
+    })
+    await crearTobeDesdeSelector(page)
+    const aviso = page.getByText(AVISO_RECARGA)
+    await expect(aviso).toBeVisible()
+    const tras500 = primera === 'corte' ? 3 : 2
+    await expect.poll(() => recargas, { timeout: 15_000 }).toBe(tras500)
+    await expect(aviso).toBeVisible()
+    await expect(page.locator('.contenido')).toHaveAttribute('inert', '')
+    await expect(selector(page)).toHaveAccessibleName('Versión: Actual · As-Is v1')
+    soltar()
+    await expect(selector(page)).toHaveAccessibleName('Versión: Propuesto · To-Be v1')
+    await expect(aviso).toBeHidden()
+    await expect(page.locator('.contenido')).not.toHaveAttribute('inert', '')
+  })
+}
+
 test('To-Be creado y recarga caída: el foco va a «Reintentar», y pulsarlo con una recarga en vuelo lo dice', async ({ page }) => {
   const recarga = idDeAccion('recargarProcesoAction')
   test.skip(!recarga, 'sin manifiesto del build (correr contra `next start`)')
