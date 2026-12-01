@@ -48,7 +48,7 @@ type ElementoEntrada = HTMLInputElement | HTMLTextAreaElement
  *  de las tablas, los `data-f`/`data-c` de su navegación con teclado (actividades.jsx:710-764), el
  *  `autoFocus` (decisiones.jsx:42)… Fuera lo que maneja Entrada. */
 type AtributosReenviados = Omit<HTMLAttributes<ElementoEntrada>,
-  'onChange' | 'onBlur' | 'onKeyDown' | 'onFocus' | 'defaultValue' | 'className' | 'children' | 'id' | 'placeholder' | 'dangerouslySetInnerHTML'>
+  'onChange' | 'onBlur' | 'onKeyDown' | 'onFocus' | 'onPaste' | 'defaultValue' | 'className' | 'children' | 'id' | 'placeholder' | 'dangerouslySetInnerHTML'>
   & { [atributo: `data-${string}`]: string | number | boolean | undefined }
 
 interface EntradaProps extends AtributosReenviados {
