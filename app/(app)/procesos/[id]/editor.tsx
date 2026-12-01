@@ -19,6 +19,7 @@
      de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
    - El diagrama (generarBPMN y revisarDiagrama) se calcula solo en el cliente, en un Web Worker (spec §5.3, Task 4.7b).
+     Con la pestaña Diagrama montada (Task 5.2), el mismo worker devuelve también el BPMN del lienzo (`pedirDiagrama`).
    - Task 4.7b: la pestaña y la versión iniciales salen de la URL del cliente (`useSearchParams`), no del
      `searchParams` del servidor; un campo con el foco se resincroniza cuando llega un documento ajeno
      (`DocumentoAjeno`); `beforeunload` ve el borrador de un campo; y tras Atrás/Adelante no se edita hasta
@@ -29,7 +30,7 @@ import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, clonar, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { revisarDecision } from '@/lib/captura/secuencia'
-import { alertaDiagrama, type EstadoRevision } from '@/lib/captura/bpmn/revision'
+import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import {
   AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, curarTobe, debeConciliar, deshacerEnEditor, entraEnBloqueo, ERROR_PREFIJO,
   esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, leerCambioVersion, normalizarPrefijo, propsIndicador,
@@ -45,11 +46,12 @@ import {
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
 import { AvisarCampo, Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
-import { useRevisionDiagrama } from './_components/usar-revision'
+import { useRevisionDiagrama, type DiagramaCalculado } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
 import { TabFases } from './_components/tab-fases'
 import { TabActividades } from './_components/tab-actividades'
+import { TabDiagrama } from './_components/tab-diagrama'
 import { ModalPegar } from './_components/modal-pegar'
 
 export interface OpcionesCambio {
@@ -59,9 +61,14 @@ export interface OpcionesCambio {
   ficha?: boolean
   /** El cambio sale del tablero, que ya lo pinta: no se le pide que se resincronice. */
   tablero?: boolean
+  /** Task 5.2: tras aplicar `fn`, por qué no vale el cambio (un tope del documento), o null. Si da un motivo, el
+   *  cambio no se apila ni se guarda, y el motivo sale en el aviso. Lo usa el lienzo, que no puede apagar antes lo
+   *  que dibuja con las herramientas de bpmn.io. */
+  rechazar?: (antes: VersionVista, despues: VersionVista) => string | null
 }
-/** Toda edición pasa por aquí: copia, cambia, apila para deshacer y programa el guardado. */
-export type Cambiar = (etiqueta: string, fn: (p: ProcesoVista, m: VersionVista) => void, op?: OpcionesCambio) => void
+/** Toda edición pasa por aquí: copia, cambia, apila para deshacer y programa el guardado. false si no entró (versión
+ *  bloqueada o `rechazar`). */
+export type Cambiar = (etiqueta: string, fn: (p: ProcesoVista, m: VersionVista) => void, op?: OpcionesCambio) => boolean
 /** ir('actividades', 'caracterizar', { clave }) · ir('fases', null, { fase }). La subvista se recuerda. */
 export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fase?: string }) => void
 
@@ -79,6 +86,9 @@ export interface ComunPestana {
   abrirModal: (m: ModalPestana) => void
   /** La revisión del diagrama: calculándose (también en el servidor, que no la calcula), lista o fallida. */
   revision: EstadoRevision; deshacer: () => void; rehacer: () => void
+  /** El diagrama del lienzo (Task 5.2): lo calcula el worker de la revisión mientras la pestaña Diagrama lo pide con
+   *  `pedirDiagrama(opciones)` (y deja de pedirlo con null al desmontarse). */
+  diagrama: DiagramaCalculado | null; pedirDiagrama: (op: OpcionesLienzo | null) => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
   /** Columnas del proceso, no del documento: no pasan por `cambiar` ni por el deshacer. */
@@ -186,6 +196,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const [modal, setModal] = useState<ModalPestana | null>(null)
   const [aviso, setAviso] = useState('')
   const [extRev, setExtRev] = useState(0)
+  // Las opciones del lienzo mientras la pestaña Diagrama está montada (ella las fija y las suelta): null = no se pide.
+  const [opLienzo, setOpLienzo] = useState<OpcionesLienzo | null>(null)
   // Sube cuando el documento se reemplaza por el del servidor: los campos con el foco se resincronizan.
   const [ajeno, setAjeno] = useState(0)
   // Restaurado de la caché del router: hasta conciliar, el contenido es `inert` (ver la conciliación).
@@ -439,15 +451,18 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     const antes = histRef.current.local
     const v = op.version ?? version
     const m0 = antes.versiones[v]
-    if (!m0) return
-    if (!op.ficha && bloqueada(m0.estado)) { setAviso(avisoBloqueada(m0.estado)); return }
+    if (!m0) return false
+    if (!op.ficha && bloqueada(m0.estado)) { setAviso(avisoBloqueada(m0.estado)); return false }
     const p = clonar(antes)
     const m = p.versiones[v]
-    if (!m) return
+    if (!m) return false
     fn(p, m)
+    const motivo = op.rechazar ? op.rechazar(m0, m) : null
+    if (motivo) { setAviso(conPunto(motivo)); return false }
     fijarHist(conCambio(histRef.current, etiqueta, p, ahora()))
     if (!op.tablero) setExtRev(x => x + 1)
     programar(p)
+    return true
   }, [version, fijarHist, programar])
 
   // Sin clonar al restaurar (el prototipo clonaba): ninguna copia de la historia se muta, porque
@@ -684,9 +699,11 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Spec §5.3: solo en el cliente, y fuera del hilo principal (un Web Worker, Task 4.7b): en un proceso de
   // 200 pasos el cálculo es un bloque de ~0,5 s, y `useDeferredValue` difería el render pero no lo partía.
   // En el servidor y en la hidratación es null; mientras se recalcula, se ve la anterior.
-  const revision = useRevisionDiagrama(local, version)
+  // Task 5.2: con la pestaña Diagrama montada, el mismo worker trae el BPMN de su lienzo (`opLienzo`, sus casillas).
+  const { revision, diagrama } = useRevisionDiagrama(local, version, opLienzo)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
-    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, solicitudes, clientes, proyectos, yo,
+    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
+    solicitudes, clientes, proyectos, yo,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
@@ -747,7 +764,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             {vista.tab === 'resumen' && <TabResumen {...comun} />}
             {vista.tab === 'actividades' && <TabActividades {...comun} />}
             {vista.tab === 'fases' && <TabFases {...comun} />}
-            {vista.tab === 'diagrama' && <Marcador titulo="Diagrama" {...comun} />}
+            {vista.tab === 'diagrama' && <TabDiagrama {...comun} />}
             {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
           </LimitePestana>
           {/* El modal, con su propio límite: si revienta, el aviso sale aquí, bajo la pestaña, y el editor sigue en

@@ -6,21 +6,55 @@
    siguiente se congelaba. El editor lo calcula en un Web Worker (app/(app)/procesos/[id]/_components/
    revision.worker.ts); aquí va lo que no depende del navegador: el cálculo y el orden de los pedidos.
    Lógica pura: nada de `window`, `self` ni `Worker`. */
-import { generarBPMN } from './generar'
+import { generarBPMN, type AvisoBPMN, type EntradaMapa, type GeoBPMN, type Marcas, type ResultadoBPMN, type ResumenBPMN } from './generar'
 import { revisarDiagrama, type ResultadoRevision } from './validar'
 import type { ProcesoVista, VersionId } from '../tipos'
 
 /** La revisión de la versión `version` (o del As-Is si no existe), con las opciones por defecto: lo mismo
  *  que calculaba el editor en su `useMemo`. */
 export function revisionDe(proc: ProcesoVista, version: VersionId): ResultadoRevision {
+  return calcularRevision(proc, version, null).revision
+}
+
+/* ---------- el diagrama del lienzo (Task 5.2) ----------
+   La pestaña Diagrama necesita el BPMN que dibuja el lienzo (con las opciones de su barra), y `generarBPMN`
+   no corre en el hilo principal (lo de arriba): sale del mismo worker, en la misma respuesta que la
+   revisión, solo cuando el pedido trae `lienzo` (es decir, mientras la pestaña está montada). */
+
+/** Las casillas de la barra del diagrama (tabs.jsx:201). */
+export interface OpcionesLienzo { fases: boolean; entregables: boolean; numeros: boolean }
+export const OPCIONES_LIENZO: OpcionesLienzo = { fases: true, entregables: true, numeros: true }
+/** Lo que el lienzo usa de `generarBPMN`: el XML que importa, el mapa y la geometría que leen `sincronizar` y
+ *  `leerAjustes`, las marcas, los avisos (sin diagrama, el primero explica por qué) y el resumen de la leyenda. */
+export type DiagramaLienzo =
+  | { xml: string; mapa: Record<string, EntradaMapa>; geo: GeoBPMN; marcas: Marcas; avisos: AvisoBPMN[]; resumen: ResumenBPMN | null }
+  | { xml: null; mapa: Record<string, EntradaMapa>; geo: null; marcas: Partial<Marcas>; avisos: AvisoBPMN[]; resumen: null }
+
+export function lienzoDe(gen: ResultadoBPMN): DiagramaLienzo {
+  return gen.xml == null || gen.geo == null
+    ? { xml: null, mapa: gen.mapa, geo: null, marcas: {}, avisos: gen.avisos, resumen: null }
+    : { xml: gen.xml, mapa: gen.mapa, geo: gen.geo, marcas: gen.marcas, avisos: gen.avisos, resumen: gen.resumen }
+}
+
+const mismasOpciones = (a: OpcionesLienzo, b: OpcionesLienzo): boolean => a.fases === b.fases && a.entregables === b.entregables && a.numeros === b.numeros
+
+/** La revisión (con las opciones por defecto) y, si se pide, el diagrama del lienzo con sus opciones. Con las
+ *  opciones por defecto el diagrama es el mismo que revisa la revisión: no se genera dos veces. */
+export function calcularRevision(proc: ProcesoVista, version: VersionId, lienzo: OpcionesLienzo | null | undefined): { revision: ResultadoRevision; diagrama: DiagramaLienzo | null } {
   const m = proc.versiones[version] ?? proc.versiones.asis
-  return revisarDiagrama(proc, m, generarBPMN(proc, m))
+  const gen = generarBPMN(proc, m)
+  const revision = revisarDiagrama(proc, m, gen)
+  if (!lienzo) return { revision, diagrama: null }
+  return { revision, diagrama: lienzoDe(mismasOpciones(lienzo, OPCIONES_LIENZO) ? gen : generarBPMN(proc, m, lienzo)) }
 }
 
 /** Lo que el editor le manda al worker y lo que vuelve. `ok: false`: el cálculo lanzó (un defecto del
- *  diagrama, no del documento: el documento ya pasó por el lector al cargar y al guardar). */
-export interface PedidoRevision { id: number; proc: ProcesoVista; version: VersionId }
-export type RespuestaRevision = { id: number; ok: true; revision: ResultadoRevision } | { id: number; ok: false; error: string }
+ *  diagrama, no del documento: el documento ya pasó por el lector al cargar y al guardar). `lienzo`: también
+ *  el diagrama del lienzo, con esas opciones (la respuesta lo trae en `diagrama`). */
+export interface PedidoRevision { id: number; proc: ProcesoVista; version: VersionId; lienzo?: OpcionesLienzo | null }
+export type RespuestaRevision =
+  | { id: number; ok: true; revision: ResultadoRevision; diagrama?: DiagramaLienzo | null }
+  | { id: number; ok: false; error: string }
 
 /** La revisión que ve el editor. Un fallo del cálculo es un estado propio, no «sin errores»: con null el
  *  Resumen decía «Nada pendiente en esta versión.» y la pestaña perdía su «!», escondiendo un error del

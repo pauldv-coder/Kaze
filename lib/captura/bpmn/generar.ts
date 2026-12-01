@@ -11,8 +11,6 @@
    byte a byte. Cambios frente al prototipo, y solo estos:
    · Tipos. `generarBPMN` recibe los campos del proceso que usa (`ProcesoBPMN`) y la versión; los
      ajustes guardados del diagrama se leen como `AjustesDiagrama` (lo que escribe el lienzo).
-   · `tareaBpmn` (tipo de tarea especial elegido en el diagrama) aún no está en `Actividad`: se
-     lee con `ActividadBPMN`.
    · Los nodos, entregables (y su etiqueta) y pools externos nacen con `x`, `y`, `w`, `h` en 0 y
      los flujos de mensaje con `puntos: []` (el original los dejaba sin definir hasta calcular la
      geometría; nada los lee antes).
@@ -31,8 +29,6 @@ import type { Actividad, Decision, Evento, ProcesoDoc, Texto, Version } from '..
 
 /** Lo que el generador lee del proceso (sirve igual un `ProcesoDoc` que un `ProcesoVista`). */
 export type ProcesoBPMN = Pick<ProcesoDoc, 'nombre' | 'objetivo' | 'disparador' | 'inicio' | 'resultados'>
-/** Actividad con el tipo de tarea BPMN especial que puede fijar el diagrama (`bpmn:ManualTask`…). */
-export type ActividadBPMN = Actividad & { tareaBpmn?: string | null }
 
 /** Ajustes guardados del diagrama (`m.diagrama`), como los escribe el lienzo. */
 export interface AjusteForma { dx?: number; dy?: number; dw?: number; dh?: number }
@@ -143,7 +139,7 @@ export const ESPECIALES_BPMN: readonly string[] = Object.keys(ESPECIALES)
 const propio = <T>(m: unknown, k: unknown): T | undefined =>
   typeof k === 'string' && m !== null && typeof m === 'object' && Object.hasOwn(m, k) ? (m as Record<string, T>)[k] : undefined
 /* El tipo de tarea: el de quién la ejecuta, salvo que en el diagrama se haya elegido uno especial (manual, envío…). */
-const tipoTarea = (a: ActividadBPMN): string => propio<string>(ESPECIALES, a.tareaBpmn) || propio<string>(TIPO_TAREA, a.ejecucion) || 'userTask'
+const tipoTarea = (a: Actividad): string => propio<string>(ESPECIALES, a.tareaBpmn) || propio<string>(TIPO_TAREA, a.ejecucion) || 'userTask'
 /** Topes de los ajustes del lienzo, los mismos de leerDocumento (TOPES de documento.ts): aquí también, por
  *  si llegan ajustes que no pasaron por él. Un número fuera de rango se lleva al tope; uno que no es un
  *  número finito, a 0. Sin esto, uno enorme bloqueaba el servidor al calcular las rutas (C2). */
@@ -214,7 +210,7 @@ export function generarBPMN(proc: ProcesoBPMN, m: Version, opciones?: OpcionesBP
   const seq = secuencia(m).filter((s): s is Paso => s.numero != null)
   if (!seq.length) return { xml: null, avisos: [{ texto: 'Ubica al menos una actividad en una fase para generar el diagrama.' }], marcas: {}, mapa: {}, geo: null }
 
-  const act = (k: string): ActividadBPMN => m.actividades[k]
+  const act = (k: string): Actividad => m.actividades[k]
   const info: Record<string, Paso> = {}; seq.forEach(s => { info[s.clave] = s })
   const porNum: Record<number, string> = {}; seq.forEach(s => { porNum[s.numero] = s.clave })
   const N = seq.length

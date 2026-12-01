@@ -1,3 +1,5 @@
+import type { TAREAS_ESPECIALES } from './leer'
+
 export type Texto = string | null                         // 'desconocido' = «?», 'na' = N/A
 export type Numero = number | 'desconocido' | 'na' | null
 export type VersionId = 'asis' | 'tobe'
@@ -24,7 +26,11 @@ export interface Actividad {
   formatos: Formato[]; eventos: Evento[]; ciclo: Ciclo | null; relato: string | null
   fuente: string | null; evidencia: string | null; estado: 'confirmado' | 'por_confirmar' | 'sugerido' | string
   origenClave: string | null
+  /** El tipo de tarea especial que fijó el lienzo (`bpmn:ManualTask`…); sin él, el de `ejecucion`. */
+  tareaBpmn?: TareaEspecial | null
 }
+/** Los tipos de tarea especiales que el lienzo puede fijar en una actividad (leer.ts, `TAREAS_ESPECIALES`). */
+export type TareaEspecial = typeof TAREAS_ESPECIALES[number]
 export interface Salida { condicion: string; destino: string | null; porDefecto: boolean; clase: string | null }
 export interface Decision { clave: string; pregunta: string; origen: string | null; decide: string | null
   tipo: 'exclusiva' | 'inclusiva' | 'paralela' | string; salidas: Salida[]; estado: string

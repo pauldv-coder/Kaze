@@ -79,9 +79,8 @@ describe('leerDocumento: lo que el editor produce no pierde nada', () => {
   })
   it('los extras que el editor usa (tareaBpmn) y los ajustes del lienzo, como los escribe lienzo.js', () => {
     const d = semilla()
-    const a = conTodo(d.versiones.asis) as Actividad & { tareaBpmn: string | null }
-    a.tareaBpmn = 'bpmn:ManualTask'
-    ;(d.versiones.asis.actividades.a_descargar as Actividad & { tareaBpmn: string | null }).tareaBpmn = null
+    conTodo(d.versiones.asis).tareaBpmn = 'bpmn:ManualTask'
+    d.versiones.asis.actividades.a_descargar.tareaBpmn = null
     d.versiones.asis.diagrama = DIAGRAMA_LIENZO()
     const r = leerDocumento(structuredClone(d))
     expect(r.descartes).toEqual([])
@@ -336,7 +335,7 @@ function congelar<T>(x: T): T {
 function rica(): ProcesoDoc {
   const d = conTobe()
   d.versiones.asis.diagrama = DIAGRAMA_LIENZO()
-  ;(conTodo(d.versiones.asis) as Actividad & { tareaBpmn: string }).tareaBpmn = 'bpmn:SendTask'
+  conTodo(d.versiones.asis).tareaBpmn = 'bpmn:SendTask'
   return d
 }
 /** JSON.parse conserva `"__proto__"` como clave propia, que es lo que trae un PATCH. */
@@ -369,8 +368,8 @@ describe('lista blanca: lo que el lector no conoce se descarta (spec §5.3)', ()
     }
   })
   it('C1 · tareaBpmn: solo null o un tipo especial de generarBPMN; constructor/__proto__/toString se descartan y el proceso se abre', () => {
-    for (const ok of [null, 'bpmn:ManualTask', 'bpmn:SendTask', 'bpmn:ReceiveTask', 'bpmn:BusinessRuleTask']) {
-      const d = semilla(); (d.versiones.asis.actividades.a_cuadre as Actividad & { tareaBpmn: unknown }).tareaBpmn = ok
+    for (const ok of [null, 'bpmn:ManualTask', 'bpmn:SendTask', 'bpmn:ReceiveTask', 'bpmn:BusinessRuleTask'] as const) {
+      const d = semilla(); d.versiones.asis.actividades.a_cuadre.tareaBpmn = ok
       expect(descartesDe(d), String(ok)).toEqual([])
     }
     for (const malo of ['constructor', '__proto__', 'toString', 'bpmn:Task', 'manual', 5, {}]) {

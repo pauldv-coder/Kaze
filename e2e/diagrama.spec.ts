@@ -37,7 +37,8 @@ const pestana = (page: Page) => page.getByRole('tablist', { name: 'Vistas del pr
 const lienzo = (page: Page) => page.locator('.lienzo')
 const forma = (page: Page, elId: string) => page.locator(`.djs-element[data-element-id="${elId}"]`)
 const bloqueo = (page: Page) => page.locator('.diagrama__bloqueo')
-const revision = (page: Page) => page.getByRole('region', { name: 'Revisión del diagrama' })
+/** La tarjeta «Revisión del diagrama» (sin errores ni avisos no lleva `aria-label`, como en el prototipo). */
+const revision = (page: Page) => page.locator('section.revd')
 const sinErrores = (page: Page) => page.getByText('✓ Sin errores: el proceso se puede exportar.')
 const brindis = (page: Page) => page.locator('.brindis')
 const pad = (page: Page, accion: string) => page.locator(`.djs-context-pad .entry[data-action="${accion}"]`)
@@ -54,6 +55,12 @@ async function abrirDiagrama(page: Page) {
 /** Encuadra el lienzo sobre esas formas (y, si se da, un punto extra), a escala 1 o menos: lo que haría la persona con
  *  el zoom antes de tocarlas. A 400 px el diagrama entero cabe a una escala en la que no se puede apuntar. */
 async function encuadrar(page: Page, ids: string[], extra?: { x: number; y: number }) {
+  // El ratón de Playwright no desplaza la página: el lienzo, entero a la vista (a 400 px queda bajo el pliegue). Pegado
+  // abajo y solo si hace falta: arriba lo taparía la cabecera fija.
+  await page.evaluate(() => {
+    const w = document.querySelector('.lienzo-wrap')!
+    if (w.getBoundingClientRect().bottom > window.innerHeight) w.scrollIntoView({ block: 'end' })
+  })
   await page.evaluate(([ids, extra]) => {
     const m = window.__kzModeler as unknown as { get<T>(n: string): T }
     const reg = m.get<{ get(id: string): { x: number; y: number; width: number; height: number } | undefined }>('elementRegistry')
@@ -75,8 +82,8 @@ async function centro(page: Page, elId: string) {
   return { x: r.x + r.width / 2, y: r.y + r.height / 2, r }
 }
 /** Un clic selecciona la forma (sobre una ya seleccionada, bpmn-js la deselecciona: entonces no se hace). */
-async function seleccionar(page: Page, elId: string) {
-  await encuadrar(page, [elId])
+async function seleccionar(page: Page, elId: string, encuadre: string[] = [elId]) {
+  await encuadrar(page, encuadre)
   if (await forma(page, elId).evaluate(e => e.classList.contains('selected'))) return
   const t = await centro(page, elId)
   await page.mouse.click(t.x, t.y + Math.min(14, t.r.height / 5))
@@ -148,8 +155,7 @@ test('H3 · una decisión nueva desde el lienzo: en «Cargar extracto», con err
   await expect(sinErrores(page)).toHaveCount(0)
 
   // Conectarla con «Revisar y aprobar» le agrega una salida.
-  await encuadrar(page, [gid, 'Act_a_revisar'])
-  await seleccionar(page, gid)
+  await seleccionar(page, gid, [gid, 'Act_a_revisar'])
   await pad(page, 'connect').click()
   const destino = await centro(page, 'Act_a_revisar')
   await page.mouse.move(destino.x, destino.y, { steps: 8 })
@@ -165,7 +171,8 @@ test('H3 · una decisión nueva desde el lienzo: en «Cargar extracto», con err
   await page.keyboard.press('Enter')
   await expect.poll(async () => (await asis()).decisiones.find(d => d.clave === dec.clave)!.pregunta).toBe('¿El extracto viene completo?')
 
-  // Doble clic en el conector nuevo: la condición de esa salida.
+  // Doble clic en el conector nuevo (en medio de su tramo más largo): la condición de esa salida.
+  await encuadrar(page, [gid, 'Act_a_revisar'])
   const punto = await page.evaluate(gid => {
     const m = window.__kzModeler as unknown as { get<T>(n: string): T }
     type El = { id: string; target: { id: string }; waypoints: { x: number; y: number }[] }
@@ -173,7 +180,11 @@ test('H3 · una decisión nueva desde el lienzo: en «Cargar extracto», con err
     const f = gw.outgoing.find(c => c.target.id === 'Act_a_revisar')!
     const vb = m.get<{ viewbox(): { x: number; y: number; scale: number } }>('canvas').viewbox()
     const r = document.querySelector('.lienzo')!.getBoundingClientRect()
-    const a = f.waypoints[0], b = f.waypoints[1]
+    let a = f.waypoints[0], b = f.waypoints[1]
+    for (let i = 1; i < f.waypoints.length; i++) {
+      const p = f.waypoints[i - 1], q = f.waypoints[i]
+      if (Math.hypot(q.x - p.x, q.y - p.y) > Math.hypot(b.x - a.x, b.y - a.y)) { a = p; b = q }
+    }
     return { x: r.x + ((a.x + b.x) / 2 - vb.x) * vb.scale, y: r.y + ((a.y + b.y) / 2 - vb.y) * vb.scale }
   }, gid)
   await page.mouse.dblclick(punto.x, punto.y)

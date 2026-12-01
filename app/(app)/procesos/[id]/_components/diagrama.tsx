@@ -4,7 +4,10 @@
    `dynamic(() => import('./diagrama'), { ssr: false })` desde un componente cliente: bpmn-js
    toca `window` al evaluarse y nunca debe correr en el servidor.
    La pestaña Diagrama (Task 5.2) se apoya en estas props: aquí solo se crea y se destruye el
-   Modeler, y se importa el XML; lo que se hace con el lienzo lo decide quien lo usa. */
+   Modeler, y se importa el XML; lo que se hace con el lienzo lo decide quien lo usa.
+   Task 5.2: `antesDeImportar` y `alImportar` reciben el XML que se importa (la pestaña lo cruza con el
+   diagrama del que salió), y `reimportar` vuelve a importar el MISMO XML (deshace en el lienzo lo que la
+   captura no guardó: un cambio rechazado por un tope, una conexión que vuelve a aparecer). */
 import 'bpmn-js/dist/assets/diagram-js.css'
 import 'bpmn-js/dist/assets/bpmn-js.css'
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css'
@@ -20,15 +23,17 @@ export interface DiagramaProps {
   /** El BPMN a mostrar. `null` = nada que importar todavía. Al cambiar, se vuelve a importar
    *  conservando el encuadre (la primera vez se ajusta a la ventana). */
   xml: string | null
+  /** Al cambiar, se vuelve a importar `xml` aunque sea el mismo (conservando el encuadre). */
+  reimportar?: number
   /** Reglas de Kaze para el lienzo. Se lee UNA vez, al crear el Modeler: debe ser estable
    *  (sus funciones pueden leer refs). */
   kaze: ConfigKaze
   /** El Modeler ya existe (y se cierra solo al desmontar). */
   alListo?: (modeler: Modeler) => void
   /** Va a importarse un XML (para que quien guarda ajustes ignore los cambios de la importación). */
-  antesDeImportar?: (modeler: Modeler) => void
+  antesDeImportar?: (modeler: Modeler, xml: string) => void
   /** El XML ya se importó y el encuadre está puesto. */
-  alImportar?: (modeler: Modeler) => void
+  alImportar?: (modeler: Modeler, xml: string) => void
   /** No se pudo crear el Modeler o importar el XML. */
   alFallar?: (mensaje: string) => void
   etiqueta?: string
@@ -36,7 +41,7 @@ export interface DiagramaProps {
 
 const mensajeDe = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-export default function Diagrama({ xml, kaze, alListo, antesDeImportar, alImportar, alFallar, etiqueta }: DiagramaProps) {
+export default function Diagrama({ xml, reimportar, kaze, alListo, antesDeImportar, alImportar, alFallar, etiqueta }: DiagramaProps) {
   const cont = useRef<HTMLDivElement>(null)
   const [modeler, setModeler] = useState<Modeler | null>(null)
   const primera = useRef(true)
@@ -74,18 +79,18 @@ export default function Diagrama({ xml, kaze, alListo, antesDeImportar, alImport
     let vivo = true
     const canvas = modeler.get<Canvas>('canvas')
     const vista = primera.current ? null : canvas.viewbox()
-    cbs.current.antesDeImportar?.(modeler)
+    cbs.current.antesDeImportar?.(modeler, xml)
     modeler.importXML(xml).then(() => {
       if (!vivo) return
       if (vista) canvas.viewbox({ x: vista.x, y: vista.y, width: vista.width, height: vista.height })
       else canvas.zoom('fit-viewport', 'auto')
       primera.current = false
-      cbs.current.alImportar?.(modeler)
+      cbs.current.alImportar?.(modeler, xml)
     }).catch((e: unknown) => {
       if (vivo) cbs.current.alFallar?.(mensajeDe(e))
     })
     return () => { vivo = false }
-  }, [modeler, xml])
+  }, [modeler, xml, reimportar])
 
   return <div className="lienzo" ref={cont} tabIndex={0} aria-label={etiqueta ?? 'Diagrama BPMN del proceso'} />
 }

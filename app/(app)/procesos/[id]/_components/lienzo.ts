@@ -43,6 +43,9 @@ export interface ElementoLienzo {
 /* Lo que Kaze le pasa al lienzo (opción `kaze` del Modeler). */
 export interface ConfigKaze {
   soloLectura?: () => boolean
+  /** Task 5.2: el lienzo no acepta cambios por un momento (lo dibujado aún no es de la copia que se ve), sin dejar
+   *  de ofrecer sus herramientas: solo las reglas lo miran, no la paleta ni el menú contextual (que se arman una vez). */
+  ocupado?: () => boolean
   mapa?: () => Record<string, EntradaMapa>
   abrirFicha?: (ref: EntradaMapa) => void
   deshacer?: () => void
@@ -112,7 +115,7 @@ const esFijo = (e: ElementoLienzo | undefined): boolean =>
   !!e && (FIJOS.test(e.type) || e.type === 'bpmn:StartEvent' || (e.type === 'label' && !!e.labelTarget && FIJOS.test(e.labelTarget.type)))
 
 function Reglas(eventBus: EventBus, config: { kaze?: ConfigKaze }): void {
-  const lectura = (): boolean => !!(config.kaze && config.kaze.soloLectura && config.kaze.soloLectura())
+  const lectura = (): boolean => !!(config.kaze && ((config.kaze.soloLectura && config.kaze.soloLectura()) || (config.kaze.ocupado && config.kaze.ocupado())))
   const regla = (acciones: string[], fn: (c: Contexto0) => boolean | ElementoLienzo[] | undefined): void => acciones.forEach(a => eventBus.on('commandStack.' + a + '.canExecute', 3000, (ev: EventoComando) => {
     const r = fn(ev.context || {})
     return r === undefined ? undefined : r
