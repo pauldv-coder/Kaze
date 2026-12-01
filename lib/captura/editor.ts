@@ -389,10 +389,12 @@ export function campoFueraDeTope(doc: ProcesoDoc): FueraDeTope | null {
 }
 
 /** Pegar en un campo con `maxLength` (Task 4.13): ¿el navegador va a recortar lo pegado? Lo seleccionado se
- *  reemplaza; sin selección conocida (`null`, un input numérico) cuenta como el cursor al final. */
-export function pegadoSeRecorta(a: { largo: number; desde: number | null; hasta: number | null; pegado: number; tope: number }): boolean {
+ *  reemplaza; sin selección conocida (`null`, un input numérico) cuenta como el cursor al final. En un campo de una
+ *  línea (`unaLinea`) el navegador quita los saltos de lo pegado: no cuentan (fix round 1). */
+export function pegadoSeRecorta(a: { largo: number; desde: number | null; hasta: number | null; pegado: string; unaLinea: boolean; tope: number }): boolean {
   const seleccion = a.desde !== null && a.hasta !== null ? Math.max(0, a.hasta - a.desde) : 0
-  return a.largo - seleccion + a.pegado > a.tope
+  const pegado = a.unaLinea ? a.pegado.replace(/[\r\n]/g, '') : a.pegado
+  return a.largo - seleccion + pegado.length > a.tope
 }
 
 /** El aviso de un pegado recortado, con el nombre del campo (el rótulo o el `aria-label`). */

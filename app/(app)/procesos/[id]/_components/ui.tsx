@@ -140,7 +140,7 @@ export function Entrada({
     // pasar tal cual; el recorte lo hace el navegador.
     onPaste: (e: ClipboardEvent<ElementoEntrada>) => {
       const el = e.currentTarget
-      if (avisar && pegadoSeRecorta({ largo: el.value.length, desde: el.selectionStart, hasta: el.selectionEnd, pegado: e.clipboardData.getData('text').length, tope: maxLength })) {
+      if (avisar && pegadoSeRecorta({ largo: el.value.length, desde: el.selectionStart, hasta: el.selectionEnd, pegado: e.clipboardData.getData('text'), unaLinea: el instanceof HTMLInputElement, tope: maxLength })) {
         avisar(avisoPegadoRecortado(nombreDeCampo(el), maxLength))
       }
     },
