@@ -135,6 +135,8 @@ async function arrastrar(page: Page, elId: string, hasta: (t: { x: number; y: nu
 test('H1 · el diagrama de la semilla se dibuja con más de 10 elementos y sin errores: se puede exportar', async ({ page }) => {
   id = await crearProcesoE2E('E2E · Diagrama H1')
   await abrirDiagrama(page)
+  // bpmn-js maneja sus teclas: el lienzo es una «aplicación» con nombre (fix round 1).
+  await expect(page.getByRole('application', { name: 'Diagrama BPMN del proceso' })).toBeVisible()
   expect(await page.locator('.djs-element').count()).toBeGreaterThan(10)
   await expect(forma(page, 'Act_a_cargar')).toBeAttached()
   await expect(sinErrores(page)).toBeVisible()
@@ -378,6 +380,36 @@ test('con la versión bloqueada el diagrama se ve pero no se edita', async ({ pa
   const t = await centro(page, 'Act_a_cargar')
   await page.mouse.dblclick(t.x, t.y)
   await expect(editando(page)).toBeHidden()
+
+  // Fix round 1: tampoco con el teclado ni con varias formas a la vez. Nada de esto cambia el dibujo (ni lo que exporta).
+  const como = async () => page.evaluate(() => [...document.querySelectorAll('.lienzo .djs-element[data-element-id]')]
+    .map(e => e.getAttribute('data-element-id') + '@' + e.getAttribute('transform') + ':' + (e.textContent || '')).join('|'))
+  const antes = await como()
+  await seleccionar(page, 'Act_a_cargar')
+  // «E» renombra la forma seleccionada (BpmnKeyboardBindings → directEditing).
+  await page.keyboard.press('e')
+  await expect(editando(page)).toBeHidden()
+  await page.keyboard.type('XYZ')
+  await page.keyboard.press('Enter')
+  // Suprimir y las flechas (mover la selección) tampoco.
+  await page.keyboard.press('Delete')
+  await page.keyboard.press('ArrowRight')
+  // Ctrl+A selecciona todo: el menú de varias formas no ofrece alinear ni nada más.
+  await page.keyboard.press('Control+a')
+  await expect.poll(async () => page.locator('.djs-element.selected').count()).toBeGreaterThan(1)
+  await expect(page.locator('.djs-context-pad .entry')).toHaveCount(0)
+  // «S» (abrir o cerrar espacio) y arrastrar.
+  await page.mouse.click((await lienzo(page).boundingBox())!.x + 8, (await lienzo(page).boundingBox())!.y + 300)
+  await page.keyboard.press('s')
+  const c = await centro(page, 'Act_a_cargar')
+  await page.mouse.move(c.x - 30, c.y)
+  await page.mouse.down()
+  await page.mouse.move(c.x + 60, c.y, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  expect(await como()).toBe(antes)
+  const [svg] = await Promise.all([page.waitForEvent('download'), exportar(page, 'Exportar SVG').click()])
+  expect(readFileSync((await svg.path())!, 'utf8')).not.toContain('XYZ')
 })
 
 test('en el tope de actividades, una tarea nueva del lienzo no entra: avisa y no se queda en el dibujo', async ({ page }) => {
@@ -446,4 +478,51 @@ test.describe('con permiso para leer el portapapeles', () => {
     // Copiar no suelta el foco del botón.
     await expect(exportar(page, 'Copiar XML')).toBeFocused()
   })
+})
+
+test('fix round 1 · mover un punto de quiebre de un conector se guarda (enderezado), sin aviso de topes', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Diagrama quiebre')
+  await abrirDiagrama(page)
+  // Un conector con un codo: su punto de quiebre del medio.
+  const con = await page.evaluate(() => {
+    const m = window.__kzModeler as unknown as { get<T>(n: string): T }
+    type El = { id: string; type: string; waypoints?: { x: number; y: number }[]; source: { id: string }; target: { id: string } }
+    const c = m.get<{ filter(f: (e: El) => boolean): El[] }>('elementRegistry')
+      .filter(e => e.type === 'bpmn:SequenceFlow' && !!e.waypoints && e.waypoints.length >= 3)[0]
+    return { id: c.id, src: c.source.id, tgt: c.target.id, p: c.waypoints![1] }
+  })
+  await encuadrar(page, [con.src, con.tgt])
+  const punto = await page.evaluate(p => {
+    const m = window.__kzModeler as unknown as { get<T>(n: string): T }
+    const vb = m.get<{ viewbox(): { x: number; y: number; scale: number } }>('canvas').viewbox()
+    const r = document.querySelector('.lienzo')!.getBoundingClientRect()
+    return { x: r.x + (p.x - vb.x) * vb.scale, y: r.y + (p.y - vb.y) * vb.scale }
+  }, con.p)
+  await page.mouse.move(punto.x + 3, punto.y + 3)
+  await page.mouse.move(punto.x, punto.y)
+  await expect(page.locator('.djs-bendpoint').first()).toBeAttached()
+  await page.mouse.down()
+  await page.mouse.move(punto.x + 20, punto.y + 15, { steps: 4 })
+  await page.mouse.move(punto.x + 45, punto.y + 35, { steps: 6 })
+  await page.mouse.up()
+  type Ruta = { puntos: [number, number][] }
+  await expect.poll(async () => ((await asis()).diagrama.rutas as Record<string, Ruta> | undefined)?.[con.id]?.puntos.length ?? 0).toBeGreaterThan(1)
+  const puntos = ((await asis()).diagrama.rutas as Record<string, Ruta>)[con.id].puntos
+  expect(puntos.every((q, i) => i === 0 || q[0] === puntos[i - 1][0] || q[1] === puntos[i - 1][1])).toBe(true)
+  await expect(brindis(page)).not.toContainText('topes')
+})
+
+test('fix round 1 · con un nombre a medio escribir en el lienzo no se exporta (el SVG saldría del lienzo)', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Diagrama editando')
+  await abrirDiagrama(page)
+  await exportacionesEncendidas(page)
+  await encuadrar(page, ['Act_a_archivar'])
+  const t = await centro(page, 'Act_a_archivar')
+  await page.mouse.dblclick(t.x, t.y)
+  await expect(editando(page)).toBeVisible()
+  await page.keyboard.type(' (borrador)')
+  for (const n of EXPORTAR) await expect(exportar(page, n)).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
+  await expect(editando(page)).toBeHidden()
+  await exportacionesEncendidas(page)
 })

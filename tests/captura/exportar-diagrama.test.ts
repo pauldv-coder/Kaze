@@ -7,7 +7,7 @@ const proc = { p: 1 }
 const lista: EstadoRevision = { tipo: 'lista', resultado: { errores: [], avisos: [] } }
 const base = () => ({
   revision: lista, proc, version: 'asis' as const, op: { ...OPCIONES_LIENZO },
-  diagrama: { xml: '<bpmn/>', proc, version: 'asis' as const, op: { ...OPCIONES_LIENZO } }, xmlEnLienzo: '<bpmn/>',
+  diagrama: { xml: '<bpmn/>', proc, version: 'asis' as const, op: { ...OPCIONES_LIENZO } }, xmlEnLienzo: '<bpmn/>', lienzoLimpio: true,
 })
 
 describe('xmlParaExportar', () => {
@@ -33,5 +33,8 @@ describe('xmlParaExportar', () => {
     expect(xmlParaExportar({ ...b, op: { ...OPCIONES_LIENZO, fases: false } })).toBeNull()
     expect(xmlParaExportar({ ...b, xmlEnLienzo: '<viejo/>' })).toBeNull()
     expect(xmlParaExportar({ ...b, xmlEnLienzo: null })).toBeNull()
+  })
+  it('con un gesto sin guardar en el lienzo (o un nombre a medio escribir), nada: el SVG saldría del lienzo, no del XML', () => {
+    expect(xmlParaExportar({ ...base(), lienzoLimpio: false })).toBeNull()
   })
 })

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { firmaForma } from '@/lib/captura/bpmn/generar'
 import type { GeoBPMN } from '@/lib/captura/bpmn/generar'
-import { EDITABLES, ejecutorDe, leerAjustes, traducir } from '@/app/(app)/procesos/[id]/_components/lienzo'
+import { EDITABLES, ejecutorDe, leerAjustes, rutaOrtogonal, traducir } from '@/app/(app)/procesos/[id]/_components/lienzo'
 import type { ElementoLienzo } from '@/app/(app)/procesos/[id]/_components/lienzo'
 
 const el = (id: string, type: string, x: number, y: number, w: number, h: number, extra: Partial<ElementoLienzo> = {}): ElementoLienzo =>
@@ -155,5 +155,30 @@ describe('leerAjustes', () => {
       { id: 'Nota_1', texto: 'ojo', w: 100, h: 30, ancla: 'Act_a', rx: 20, ry: 120 },
       { id: 'Nota_2', texto: '', w: 80, h: 40, x: 400, y: 50 },
     ])
+  })
+})
+
+/* Fix round 1 de F5: mover un punto de quiebre deja tramos en diagonal, que el lector del documento no admite (una ruta
+   guardada es ortogonal). La ruta se endereza en lugar de rechazar el cambio entero. */
+describe('rutaOrtogonal', () => {
+  it('una ruta ya ortogonal queda igual', () => {
+    expect(rutaOrtogonal([[0, 0], [50, 0], [50, 40], [90, 40]])).toEqual([[0, 0], [50, 0], [50, 40], [90, 40]])
+  })
+  it('un tramo en diagonal se parte en un codo (primero horizontal) y quedan fuera los puntos repetidos', () => {
+    expect(rutaOrtogonal([[0, 0], [30, 40], [30, 40], [90, 40]])).toEqual([[0, 0], [30, 0], [30, 40], [90, 40]])
+  })
+  it('lo que no cabe en una ruta guardada (más de TOPES.puntosRuta puntos, fuera de rango o menos de 2) no se guarda', () => {
+    const larga = Array.from({ length: 80 }, (_, i): [number, number] => [i * 10, (i % 2) * 10])
+    expect(rutaOrtogonal(larga)).toBeNull()
+    expect(rutaOrtogonal([[0, 0], [2e5, 0]])).toBeNull()
+    expect(rutaOrtogonal([[5, 5]])).toBeNull()
+  })
+  it('leerAjustes guarda la ruta tocada enderezada', () => {
+    const s = el('S', 'bpmn:Task', 0, 0, 100, 80), t = el('T', 'bpmn:Task', 300, 0, 100, 80)
+    const c = el('C', 'bpmn:SequenceFlow', 0, 0, 0, 0, { source: s, target: t, waypoints: [{ x: 100, y: 40 }, { x: 180, y: 90 }, { x: 300, y: 40 }] })
+    const geo = geoBase({ conectores: { C: { puntos: [], src: 'S', tgt: 'T' } } })
+    const ed = nuevasEditadas(); ed.rutas.add('C')
+    const r = leerAjustes(modelerCon([s, t, c]), gen(geo), {}, ed)
+    expect(r.ajustes.rutas.C.puntos).toEqual([[100, 40], [180, 40], [180, 90], [300, 90], [300, 40]])
   })
 })

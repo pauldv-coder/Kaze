@@ -3,8 +3,11 @@ import {
   esCorteDeRed, propsIndicador, TEXTO_MOTIVO, avisarAlSalir, entraEnBloqueo,
   historiaInicial, conCambio, deshacerUno, rehacerUno, volverA, MAX_PILA,
   infoDe, infoDeCargado, infoParaConflicto, leerEnlace, buscarDeEnlace, avisoBloqueada,
-  debeConciliar, fusionarTrasBloqueo,
+  debeConciliar, fusionarTrasBloqueo, prepararCambio,
 } from '@/lib/captura/editor'
+import { conInfoDeVersiones } from '@/lib/captura/modelo'
+import { documentoDesdePrototipo } from '@/lib/captura/importar'
+import { semillaPrototipo } from './_fixtures'
 import type { EstadoCola } from '@/lib/captura/guardado'
 import type { ProcesoDoc, ProcesoVista } from '@/lib/captura/tipos'
 
@@ -251,5 +254,37 @@ describe('fusionarTrasBloqueo (spec §5.4: el bloqueo no se lleva la ficha)', ()
     expect(fusionarTrasBloqueo(local, sinTobe, { ...info, tobe: null }).proceso.versiones.tobe).toBeNull()
     const localSinTobe = { ...local, versiones: { ...local.versiones, tobe: null } } as ProcesoVista
     expect(fusionarTrasBloqueo(localSinTobe, servidor, info).proceso.versiones.tobe!.fases[0].nombre).toBe('tobe servidor')
+  })
+})
+
+/* Fix round 1 de F5: `cambiar` del editor, en lógica pura. El lienzo pasa la copia de la que salió su diagrama
+   (`esperado`): si la copia de trabajo ya es otra (se adoptó una del servidor en ese mismo instante), el cambio no se
+   aplica sobre ella con un mapa viejo. */
+describe('prepararCambio', () => {
+  const proc = (estado: 'borrador' | 'aprobado'): ProcesoVista => conInfoDeVersiones(documentoDesdePrototipo(semillaPrototipo(), {}), { asis: { numero: 1, estado }, tobe: null })
+  it('aplica el cambio sobre una copia (el original no se toca)', () => {
+    const p = proc('borrador')
+    const r = prepararCambio(p, 'asis', (x, m) => { x.nombre = 'Otro'; m.actividades.a_cargar.nombre = 'X' }, {})
+    expect(r.ok).toBe(true)
+    if (r.ok) { expect(r.proceso.nombre).toBe('Otro'); expect(r.proceso.versiones.asis.actividades.a_cargar.nombre).toBe('X') }
+    expect(p.nombre).not.toBe('Otro')
+  })
+  it('con la copia esperada, entra; con otra, no se aplica y no avisa', () => {
+    const p = proc('borrador')
+    expect(prepararCambio(p, 'asis', () => {}, { esperado: p }).ok).toBe(true)
+    let llamado = false
+    expect(prepararCambio(p, 'asis', () => { llamado = true }, { esperado: proc('borrador') })).toEqual({ ok: false, aviso: null })
+    expect(llamado).toBe(false)
+  })
+  it('una versión bloqueada no cambia (salvo la ficha), con el aviso de siempre', () => {
+    const p = proc('aprobado')
+    expect(prepararCambio(p, 'asis', () => {}, {})).toEqual({ ok: false, aviso: avisoBloqueada('aprobado') })
+    expect(prepararCambio(p, 'asis', x => { x.nombre = 'Y' }, { ficha: true }).ok).toBe(true)
+    expect(prepararCambio(p, 'tobe', () => {}, {})).toEqual({ ok: false, aviso: null })
+  })
+  it('rechazar da el motivo como aviso, con punto final', () => {
+    const p = proc('borrador')
+    expect(prepararCambio(p, 'asis', () => {}, { rechazar: () => 'Hasta 500 actividades' })).toEqual({ ok: false, aviso: 'Hasta 500 actividades.' })
+    expect(prepararCambio(p, 'asis', () => {}, { rechazar: () => null }).ok).toBe(true)
   })
 })
