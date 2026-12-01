@@ -40,7 +40,9 @@ export function Cabecera(p: CabeceraProps) {
       acciones={<>
         <div className="cab-herr">
           <IndicadorGuardado {...p.guardado} />
-          <BotonIcono icono="deshacer" etiqueta="Deshacer" atajo="Ctrl+Z" disabled={!p.onDeshacer} onClick={p.onDeshacer ?? undefined} />
+          {/* Sin nada que deshacer se apaga con `aria-disabled` (fix round 1): al deshacer lo último, el botón con el foco no
+              lo suelta. El clic no hace nada. (No hay «Rehacer» en la cabecera: va por Ctrl+Y.) */}
+          <BotonIcono icono="deshacer" etiqueta="Deshacer" atajo="Ctrl+Z" aria-disabled={!p.onDeshacer || undefined} onClick={() => p.onDeshacer?.()} />
           <div className="guardado-wrap"><BotonIcono icono="historial" etiqueta="Historial" aria-expanded={!!p.historial} onClick={p.onHistorial} />{p.historial}</div>
         </div>
         <SelectorVersion versiones={p.versiones} actual={p.version}

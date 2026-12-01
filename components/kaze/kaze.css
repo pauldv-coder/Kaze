@@ -341,7 +341,7 @@
 .kz-ibtn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: var(--kz-radius-md); background: transparent; color: var(--color-tinta); cursor: pointer; }
 .kz-ibtn:hover { background: var(--color-panel); }
 .kz-ibtn:focus-visible { outline: 2px solid var(--color-foco); outline-offset: 2px; }
-.kz-ibtn:disabled { color: var(--color-apagado); cursor: default; background: transparent; }
+.kz-ibtn:disabled, .kz-ibtn[aria-disabled="true"] { color: var(--color-apagado); cursor: default; background: transparent; }
 .kz-ibtn .kz-icono { vertical-align: 0; }
 .kz-ibtn::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 40; padding: 4px 8px; border-radius: var(--kz-radius-sm); background: var(--color-tinta); color: var(--color-blanco); font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s ease .15s; }
 .kz-ibtn:hover::after, .kz-ibtn:focus-visible::after { opacity: 1; }
