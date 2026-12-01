@@ -122,13 +122,17 @@ describe('un bloqueo con el foco en un campo (fusionarTrasBloqueo + borradorSigu
 /* Task 4.13 · Pegar en un campo con tope (`maxLength`): el navegador recorta en silencio. Se avisa nombrando el campo. */
 describe('pegadoSeRecorta y avisoPegadoRecortado (Entrada)', () => {
   it('se recorta si lo que queda más lo pegado pasa del tope (lo seleccionado se reemplaza)', () => {
-    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 10, tope: 10 })).toBe(false)
-    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 11, tope: 10 })).toBe(true)
-    expect(pegadoSeRecorta({ largo: 5, desde: 5, hasta: 5, pegado: 6, tope: 10 })).toBe(true)
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 'x'.repeat(10), unaLinea: true, tope: 10 })).toBe(false)
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 'x'.repeat(11), unaLinea: true, tope: 10 })).toBe(true)
+    expect(pegadoSeRecorta({ largo: 5, desde: 5, hasta: 5, pegado: 'x'.repeat(6), unaLinea: true, tope: 10 })).toBe(true)
     // Con 4 caracteres seleccionados, pegar 9 en un campo de 5 deja 1 + 9 = 10: cabe justo.
-    expect(pegadoSeRecorta({ largo: 5, desde: 0, hasta: 4, pegado: 9, tope: 10 })).toBe(false)
+    expect(pegadoSeRecorta({ largo: 5, desde: 0, hasta: 4, pegado: 'x'.repeat(9), unaLinea: true, tope: 10 })).toBe(false)
     // Sin selección conocida (un input numérico), cuenta como el cursor al final.
-    expect(pegadoSeRecorta({ largo: 5, desde: null, hasta: null, pegado: 6, tope: 10 })).toBe(true)
+    expect(pegadoSeRecorta({ largo: 5, desde: null, hasta: null, pegado: 'x'.repeat(6), unaLinea: true, tope: 10 })).toBe(true)
+  })
+  it('en un campo de una línea los saltos no cuentan (el navegador los quita); en un área de texto, sí (fix round 1)', () => {
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 'abcde' + String.fromCharCode(13, 10) + 'fghij' + String.fromCharCode(10), unaLinea: true, tope: 10 })).toBe(false)
+    expect(pegadoSeRecorta({ largo: 0, desde: 0, hasta: 0, pegado: 'abcde' + String.fromCharCode(10) + 'fghij' + String.fromCharCode(10), unaLinea: false, tope: 10 })).toBe(true)
   })
   it('el aviso nombra el campo y el tope con separador de miles', () => {
     expect(avisoPegadoRecortado('Alcance', 50_000)).toBe('«Alcance» admite hasta 50.000 caracteres: se pegó solo el principio.')
