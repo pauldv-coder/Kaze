@@ -181,7 +181,7 @@ Las rutas de la izquierda son de `reference/captura/prototipo/src/` salvo que se
 | `validar.js` | Revisión del diagrama (errores y avisos) | `lib/captura/bpmn/validar.ts` | Portar. También corre en el servidor al enviar a revisión |
 | `sincronizar.js` | Del lienzo bpmn.io a la ficha | `lib/captura/bpmn/sincronizar.ts` | Portar. Recibe el modeler, así que solo se usa en el cliente |
 | `aprobacion.js` | Prefijo, códigos, etapas, correos | `lib/captura/aprobacion.ts` | Portar lo vigente (§6.8). `prefijoProceso` con la corrección de §5.6. Quitar el códec `KZR1`, `hash53` y `nombreFotografia` |
-| `documento.js` (sin `anexosDe`) | Word (docx) y .zip de anexos | `lib/captura/documento.ts` (solo cliente) | Portar. `window.docx` pasa a `import('docx')` y las aprobaciones salen de las tablas |
+| `documento.js` (sin `anexosDe`) | Word (docx) y .zip de anexos | `lib/captura/word.ts` (solo cliente; `documento.ts` es el lector de la 4.6c) | Portar. `window.docx` pasa a `import('docx')` y las aprobaciones salen de las tablas |
 | `util.js` | zip, nombres de archivo, descarga, copiar, prompts de IA | `lib/captura/zip.ts` y utilidades | Portar `zip`, `nombreArchivo` y `copiarTexto`. La descarga es con Blob. Los prompts no entran en v1 |
 
 **Interfaz → `app/(app)/procesos/`**

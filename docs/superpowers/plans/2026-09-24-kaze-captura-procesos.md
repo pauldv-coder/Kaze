@@ -88,7 +88,8 @@ lib/captura/                     LÓGICA PURA (tests en tests/captura/, sin stac
   svg.ts                         sanearSvg
   zip.ts                         zip, nombreArchivo
   guardado.ts                    ColaGuardado (un guardado en vuelo, reintentos)
-  documento.ts                   Word (solo cliente; import('docx'))
+  documento.ts                   lector del documento (lista blanca y TOPES, Task 4.6c)
+  word.ts                        Word (solo cliente; import('docx')) — Task 6.3
 lib/aprobar/                     crypto de servidor, SIN 'server-only' para poder testearlo
   hash.ts                        hashCodigo, hashIp, nuevoToken
   firma.ts                       firmarAcceso / leerAcceso (cookie HMAC), COOKIE_ACCESO
@@ -3269,7 +3270,10 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
 > versión **en revisión o aprobada** saca la ficha de la **fotografía** de su solicitud (spec §6.4), no del documento
 > vivo. Lo mismo el historial de versiones aprobadas en la F7.
 
-**Files:** Create `lib/captura/documento.ts`, `.../_components/modal-documento.tsx` · Test `e2e/documento.spec.ts`
+> **Nota (2026-12-01):** `lib/captura/documento.ts` ya existe: es el lector del documento de la 4.6c (lista blanca y
+> `TOPES`). El Word va en **`lib/captura/word.ts`**; el resto de la tarea no cambia.
+
+**Files:** Create `lib/captura/word.ts`, `.../_components/modal-documento.tsx` · Test `e2e/documento.spec.ts`
 - [ ] **Step 1: Test (I1–I7):** al abrir el proceso no se pidió ningún chunk de `docx`
   (`page.on('request')` sin URLs que contengan `docx`… comprobar con el nombre real del chunk tras
   `npm run build`: en dev basta con que `window` no tenga el módulo antes de abrir el modal — usar
@@ -3284,7 +3288,7 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
   (leer `word/document.xml` del .docx); `grande.json` exporta sin errores.
 - [ ] **Step 2:** FAIL.
 - [ ] **Step 3:** Portar `documento.js` (menos `anexosDe`, que ya está en `anexos.ts`) a
-  `lib/captura/documento.ts`: `cargarDocx()` → `import('docx')` con el mismo manejo de error;
+  `lib/captura/word.ts`: `cargarDocx()` → `import('docx')` con el mismo manejo de error;
   `leerArchivo` → `fetch(await urlDescargaAction(path, nombre))`; las aprobaciones de la portada, «Elaboró»
   y el control de cambios salen de las `SolicitudVista` aprobadas (`estado === 'aprobada'`), no de
   `m.historial`. `exportar.jsx` → `modal-documento.tsx`. Activar el CTA de la cabecera.
