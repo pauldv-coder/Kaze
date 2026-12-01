@@ -97,21 +97,25 @@ test('si la raíz del editor revienta al pintar, sale el límite del proceso, y 
 })
 
 test('Next 16.2.10 (React #310): si revienta con una server action en vuelo, el siguiente cambio de URL tumba la página', async ({ page }) => {
-  // FALLO CONOCIDO, fijado con `test.fail`: describe lo que DEBERÍA pasar. Un conflicto de guardado mete el documento
-  // de la otra persona y, en el mismo instante, sale `recargarProcesoAction`: la pestaña revienta con esa acción en
-  // vuelo. `LimitePestana` lo atrapa, pero el `Router` de Next queda con menos hooks de los que pide su próximo render,
-  // y al cambiar de pestaña (`replaceState`) sale «This page couldn't load». Reproducido en una app mínima con 16.2.10 y
-  // 16.2.12; no pasa con 16.3.0 ni después (Task 4.13). Cuando se actualice Next, esta prueba pasará y `test.fail` la
-  // marcará en rojo: entonces se quita la marca.
-  test.fail(true, 'React #310 de Next 16.2.10: ver la Task 4.13 del plan')
+  // FALLO CONOCIDO, fijado tal como es HOY. Un conflicto de guardado mete el documento de la otra persona y, en el
+  // mismo instante, sale `recargarProcesoAction`: la pestaña revienta con esa acción en vuelo. `LimitePestana` lo
+  // atrapa (los pasos de antes pasan), pero el `Router` de Next queda con menos hooks de los que pide su próximo render,
+  // y al cambiar de pestaña (`replaceState`) sale «This page couldn’t load». Reproducido en una app mínima con 16.2.10
+  // y 16.2.12; no pasa con 16.3.0 ni después (Task 4.13).
+  // CUANDO SE ACTUALICE NEXT (≥ 16.3, con `unstable_catchError` → `catchError` y `unstable_retry` → `retry` en
+  // limite-pestana.tsx y error.tsx), esta prueba se pondrá en rojo: se invierte el final y pasa a exigir que Fases se
+  // pinte y que «This page couldn’t load» no salga.
   await abrir(page)
   await estropearRespuestas(page, 'guardarProcesoAction', contactosRotos)
   await guardarComoOtroE2E(id, { objetivo: 'Lo escribió otra persona' })
   const alcance = page.getByLabel('Alcance', { exact: true })
   await alcance.fill('Alcance que choca')
   await alcance.press('Tab')
+  // Lo que funciona: el límite de la pestaña atrapa el error y el resto del editor sigue.
   await expect(page.getByText(/^No pudimos mostrar el resumen\./)).toBeVisible({ timeout: 10_000 })
+  await expect(titulo(page)).toBeVisible()
+  // Lo que está roto (React #310): el cambio de pestaña tumba la página entera.
   await page.getByRole('tab', { name: /^Fases/ }).click()
-  await expect(page.locator('.fases-ed')).toBeVisible()
-  await expect(noCargo(page)).toHaveCount(0)
+  await expect(noCargo(page)).toBeVisible()
+  await expect(page.locator('.fases-ed')).toHaveCount(0)
 })
