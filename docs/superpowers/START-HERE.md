@@ -223,12 +223,19 @@ y spec en un commit `docs(plan)` y, desde entonces, **manda el código** (el pla
   5. Que no exista ya el bucket `kaze-captura` ni policies `kaze_captura_*`; que el límite global de subida sea ≥ 25 MiB;
      que `storage` no esté en los esquemas expuestos; quién tiene la `service_role` y claves S3 (saltan el RLS).
   6. Si `db push` falla con `must be owner of table objects`: parar.
+  6b. **Versión de Storage de producción.** La policy de insert depende de lo que Storage le pasa al RLS (`metadata` con
+     solo `mimetype`/`contentLength`; al firmar, `application/json`; al copiar, el metadata entero de la fuente): así se
+     rechaza copiar y mover. Medido con storage-api v1.65.1 en local. Falla cerrado: si producción es otra versión y
+     pasa otra forma, las subidas fallan (no se abre nada). Comprobar la versión y, tras el push, subir un formato.
   7. Tras el push, con una cuenta solo del CMS o del HUB: `list`, descargar, `createSignedUrl`, subir y
      `PUT /bucket/kaze-captura {"public":true}` deben fallar; y un SVG no se sube (`allowed_mime_types`).
 - **Aceptado (6.1):** los enlaces firmados sobreviven a la baja de un miembro. Un miembro puede firmar con su sesión una URL
   de descarga larga, y una URL de subida firmada vale 2 h aunque lo den de baja (Storage comprueba el RLS al firmar, no al
   subir). Los objetos son de una sola escritura para los miembros, así que no se pueden reemplazar; revocar del todo exige
-  rotar el secreto JWT, que afecta a todo el proyecto compartido.
+  rotar el secreto JWT, que afecta a todo el proyecto compartido. Tampoco se cierra (por API de Storage directa): un miembro
+  puede firmar una URL de subida con `upsert` para una ruta **nueva** y reescribir **su propio** archivo durante 2 h (el PUT
+  firmado corre sin RLS). No alcanza archivos de otros (las rutas llevan uuid y una ruta existente no se firma con
+  `upsert`); los tipos y el tamaño se siguen validando.
 
 **Trampas del entorno que NO hay que redescubrir:**
 - La herramienta Write/Edit **convierte los escapes `\uXXXX` en caracteres literales** (invisibles en el
