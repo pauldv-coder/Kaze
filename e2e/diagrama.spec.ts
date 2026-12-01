@@ -352,11 +352,11 @@ test('H9 · con el flujo roto (ACT-04 sin entrada) no se exporta; al deshacer, s
   await expect(bloqueo(page)).toContainText('para exportar el proceso')
   await expect(pestana(page)).toHaveAccessibleName('Diagrama (hay algo por revisar)')
   await exportacionesApagadasPorErrores(page)
-  // Apagado de verdad: un clic no descarga.
+  // Apagado de verdad: un clic no descarga (`force`: Playwright no pulsa un botón con aria-disabled).
   let descargas = 0
   page.on('download', () => { descargas++ })
-  await exportar(page, 'Exportar .bpmn').click()
-  await exportar(page, 'Exportar SVG').click()
+  await exportar(page, 'Exportar .bpmn').click({ force: true })
+  await exportar(page, 'Exportar SVG').click({ force: true })
   await page.waitForTimeout(500)
   expect(descargas).toBe(0)
   await page.locator('.kz-head').getByRole('button', { name: /^Deshacer/ }).click()
@@ -441,7 +441,8 @@ test.describe('con permiso para leer el portapapeles', () => {
     await exportar(page, 'Copiar XML').click()
     await expect(page.locator('.diagrama [role="status"]').filter({ hasText: 'XML copiado' }))
       .toHaveText('XML copiado. Pégalo en un archivo .bpmn para abrirlo en Bizagi u otra herramienta.')
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await bpmnGuardado())
+    // El portapapeles de Windows devuelve los saltos como CRLF.
+    expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe(await bpmnGuardado())
     // Copiar no suelta el foco del botón.
     await expect(exportar(page, 'Copiar XML')).toBeFocused()
   })

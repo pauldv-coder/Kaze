@@ -116,3 +116,20 @@ export class PlanificadorRevision<P, R> {
     this.enviar(id, pedido)
   }
 }
+
+/** El XML que exportan «Exportar .bpmn», «Exportar SVG» y «Copiar XML» (Task 5.3), o null si todavía no se puede:
+ *  - la revisión tiene que dejar pasar (`revisionBloquea`: lista y sin errores; calculándose o fallida, no);
+ *  - el diagrama tiene que ser el de la copia, la versión y las opciones que se ven (el worker contesta después del
+ *    cambio: mientras tanto el XML que hay es el de antes), y estar ya dibujado en el lienzo (`xmlEnLienzo`: el SVG
+ *    sale del lienzo, y así las tres exportaciones dicen lo mismo).
+ *  No se exporta un XML viejo: se espera a que lleguen el de la copia que se ve y su dibujo (decenas de ms). */
+export function xmlParaExportar(a: {
+  revision: EstadoRevision; proc: unknown; version: VersionId; op: OpcionesLienzo
+  diagrama: { xml: string | null; proc: unknown; version: VersionId; op: OpcionesLienzo } | null
+  xmlEnLienzo: string | null
+}): string | null {
+  const d = a.diagrama
+  if (revisionBloquea(a.revision) || !d || d.xml == null) return null
+  if (d.proc !== a.proc || d.version !== a.version || !mismasOpciones(d.op, a.op) || a.xmlEnLienzo !== d.xml) return null
+  return d.xml
+}

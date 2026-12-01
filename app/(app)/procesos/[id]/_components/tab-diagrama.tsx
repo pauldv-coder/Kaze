@@ -13,21 +13,29 @@
      (`reimportar`). Pasa con un cambio sin nada que guardar («esa conexión vuelve a aparecer») y con uno que pasa de un
      tope del documento (spec §5.3): `cambiar` lo rechaza con `topeDelLienzo` y el aviso es el de las otras pestañas.
    - El bloqueo de las exportaciones es `revisionBloquea(revision)`: una revisión calculándose o fallida no deja
-     exportar, y una fallida nunca se lee como «sin errores». Los botones de exportar son de la Task 5.3.
+     exportar, y una fallida nunca se lee como «sin errores».
+   Task 5.3 (exportar, tabs.jsx:351-372):
+   - El .bpmn se baja directo (`bajar`, sin el .zip que el prototipo usaba por una limitación del artefacto).
+   - Se exporta el XML de la copia que se ve, ya dibujado en el lienzo (`xmlParaExportar`): mientras llega el de un
+     cambio, los botones esperan en lugar de exportar el de antes.
+   - Apagados con `aria-disabled` (siguen enfocables, como los «agregar» en un tope, F4) y, si es por errores o por una
+     revisión fallida, ligados con `aria-describedby` al aviso que lo dice.
    - `aplicarNombre` vive en lib/captura/editor.ts (Task 4.x); el foco no cae al body al restablecer el diseño. */
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type Modeler from 'bpmn-js/lib/Modeler'
 import { Boton, IconoBPMN } from '@/components/kaze'
 import { clonar } from '@/lib/captura/modelo'
 import { aplicarNombre } from '@/lib/captura/editor'
 import { fotoLienzo, sincronizar, topeDelLienzo } from '@/lib/captura/bpmn/sincronizar'
-import { revisionBloquea, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
+import { revisionBloquea, xmlParaExportar, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
+import { nombreArchivo } from '@/lib/captura/zip'
 import type { AjustesDiagrama, EntradaMapa, Marcas } from '@/lib/captura/bpmn/generar'
 import type { ProblemaDiagrama, ResultadoRevision } from '@/lib/captura/bpmn/validar'
 import type { ComunPestana } from '../editor'
 import type { DiagramaCalculado } from './usar-revision'
 import { leerAjustes, type ConfigKaze, type Editadas } from './lienzo'
+import { bajar, copiarTexto } from './descargar'
 import { cx } from './ui'
 
 const Diagrama = dynamic(() => import('./diagrama'), { ssr: false })
@@ -70,6 +78,11 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
   const [op, setOp] = useState<OpcionesLienzo>({ fases: true, entregables: true, numeros: true })
   const [err, setErr] = useState('')
   const [reimportar, setReimportar] = useState(0)
+  // Task 5.3: el XML que está dibujado en el lienzo, el mensaje de la exportación y el XML a la vista si no se pudo copiar.
+  const [xmlEnLienzo, setXmlEnLienzo] = useState<string | null>(null)
+  const [msg, setMsg] = useState('')
+  const [xmlVisible, setXmlVisible] = useState(false)
+  const idBloqueo = useId()
   // El diagrama de esta versión (el del editor puede ser de la otra, de un montaje anterior).
   const gen: DiagramaCalculado | null = diagrama && diagrama.version === version ? diagrama : null
   const rev = revision.tipo === 'lista' ? revision.resultado : SIN_REVISION
@@ -227,11 +240,12 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
   // vuelven a armar (`i18n.changed` es lo que diagram-js escucha para eso).
   useEffect(() => { visor.current?.get<{ fire(evento: string): void }>('eventBus').fire('i18n.changed') }, [bloq])
 
-  const antesDeImportar = useCallback(() => { importando.current = true }, [])
+  const antesDeImportar = useCallback(() => { importando.current = true; setXmlEnLienzo(null) }, [])
   const alImportar = useCallback((v: Modeler, xml: string) => {
     importando.current = false
     const d = actual.current.gen
     enLienzo.current = d && d.xml === xml ? d : null
+    setXmlEnLienzo(xml)
     if (enLienzo.current && enLienzo.current.proc === actual.current.proc) desdeLienzo.current = false
     setErr('')
     const canvas = v.get<LienzoBpmn>('canvas')
@@ -247,6 +261,7 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
   }, [marcarErrores])
   const alFallar = useCallback((mensaje: string) => {
     importando.current = false
+    setXmlEnLienzo(null)
     setErr(/^No se pudo cargar el editor BPMN/.test(mensaje) ? 'No se pudo cargar el editor BPMN. Revisa tu conexión y recarga la página.' : 'El diagrama no se pudo dibujar: ' + (mensaje || 'error desconocido') + '.')
   }, [])
 
@@ -282,6 +297,23 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
     else mostrar(x.ids)
   }
   const bloqueado = revisionBloquea(revision)
+  // Lo que se exporta: null mientras haya errores, no haya revisión o el diagrama no sea el de la copia que se ve.
+  const xml = xmlParaExportar({ revision, proc, version, op, diagrama: gen, xmlEnLienzo })
+  const motivoBloqueo = (bloqueado && revision.tipo === 'lista') || revision.tipo === 'fallo' ? idBloqueo : undefined
+  const apagado = xml ? {} : { 'aria-disabled': true as const, 'aria-describedby': motivoBloqueo }
+  const base = nombreArchivo(proc.nombre) + '-' + (version === 'tobe' ? 'to-be' : 'as-is') + '-v' + modelo.numero
+  const entregar = (nombre: string, datos: Blob) => { setMsg(''); const r = bajar(nombre, datos); setMsg(r.ok ? 'Archivo entregado: ' + r.nombre + '.' : r.msg) }
+  const exportarBpmn = () => { if (xml) entregar(base + '.bpmn', new Blob([xml], { type: 'application/xml' })) }
+  const exportarSvg = async () => {
+    const v = visor.current
+    if (!v || !xml) return
+    try { const { svg } = await v.saveSVG(); entregar(base + '.svg', new Blob([svg], { type: 'image/svg+xml' })) } catch { setMsg('No se pudo generar el SVG.') }
+  }
+  const copiar = async () => {
+    if (!xml) return
+    if (await copiarTexto(xml)) setMsg('XML copiado. Pégalo en un archivo .bpmn para abrirlo en Bizagi u otra herramienta.')
+    else setXmlVisible(true)
+  }
   const ajustado = !!modelo.diagrama && (Object.keys(modelo.diagrama.formas || {}).length > 0 || Object.keys(modelo.diagrama.rutas || {}).length > 0 || Object.keys(modelo.diagrama.etiquetas || {}).length > 0)
   const restablecer = () => {
     cambiar('Restableció el diseño automático', (p, m) => { m.diagrama = { notas: (m.diagrama && m.diagrama.notas) || [] } })
@@ -298,10 +330,15 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
         {tog('fases')}{tog('entregables')}{tog('numeros')}
         <span className="barra__sep" />
         {!bloq && ajustado ? <Boton tamano="sm" onClick={restablecer}>Restablecer diseño</Boton> : null}
+        <Boton tamano="sm" {...apagado} onClick={exportarBpmn}>Exportar .bpmn</Boton>
+        <Boton tamano="sm" {...apagado} onClick={() => { void exportarSvg() }}>Exportar SVG</Boton>
+        <Boton tamano="sm" {...apagado} onClick={() => { void copiar() }}>Copiar XML</Boton>
       </div>
       <p className="nota">{bloq ? 'Versión bloqueada: el diagrama se puede ver pero no editar.' : 'Herramientas de bpmn.io: lo que dibujas llega a la ficha. Una decisión o un evento quedan en la actividad anterior; una tarea nueva es una actividad en su fase. Pasar una tarea a otro carril cambia su responsable. Doble clic renombra; Ctrl+Z deshace.'}</p>
-      {bloqueado && revision.tipo === 'lista' && <p className="kz-field__error diagrama__bloqueo" role="status">{nErrores === 1 ? 'Hay 1 error en el diagrama' : 'Hay ' + nErrores + ' errores en el diagrama'}: corrígelo{nErrores === 1 ? '' : 's'} para exportar el proceso.</p>}
-      {revision.tipo === 'fallo' && <p className="kz-field__error diagrama__bloqueo" role="status">No se pudo revisar el diagrama: mientras tanto no se puede exportar el proceso.</p>}
+      {bloqueado && revision.tipo === 'lista' && <p id={idBloqueo} className="kz-field__error diagrama__bloqueo" role="status">{nErrores === 1 ? 'Hay 1 error en el diagrama' : 'Hay ' + nErrores + ' errores en el diagrama'}: corrígelo{nErrores === 1 ? '' : 's'} para exportar el proceso.</p>}
+      {revision.tipo === 'fallo' && <p id={idBloqueo} className="kz-field__error diagrama__bloqueo" role="status">No se pudo revisar el diagrama: mientras tanto no se puede exportar el proceso.</p>}
+      {msg && <p className="nota" role="status">{msg}</p>}
+      {xmlVisible && <textarea className="kz-input kz-input--area xml" readOnly rows={8} value={xml || ''} onFocus={e => e.target.select()} aria-label="XML BPMN" />}
       <div ref={wrap} className={cx('lienzo-wrap', bloq && 'lienzo-wrap--lectura')}>
         <Diagrama xml={gen ? gen.xml : null} reimportar={reimportar} kaze={kaze} alListo={alListo} antesDeImportar={antesDeImportar} alImportar={alImportar} alFallar={alFallar} />
         {gen && !gen.xml && <div className="lienzo__vacio">{gen.avisos[0] && gen.avisos[0].texto}</div>}
