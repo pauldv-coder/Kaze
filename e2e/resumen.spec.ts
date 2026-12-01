@@ -436,6 +436,25 @@ test('topes · los «agregar» apagados se pueden enfocar, no agregan y dicen po
   await expect(page.locator('.chip-sel[aria-disabled="true"]').first()).toHaveCSS('opacity', '0.5')
 })
 
+test('«Deshacer» no suelta el foco cuando la historia se vacía (fix round 1)', async ({ page }) => {
+  await abrir(page)
+  const deshacer = page.getByRole('button', { name: 'Deshacer (Ctrl+Z)' })
+  await expect(deshacer).toHaveAttribute('aria-disabled', 'true')
+  await expect(deshacer).not.toHaveAttribute('disabled')
+  const antes = await objetivo(page).inputValue()
+  await objetivo(page).fill('Objetivo para deshacer')
+  await objetivo(page).press('Tab')
+  await expect(deshacer).not.toHaveAttribute('aria-disabled', 'true')
+  await deshacer.click()
+  await expect(objetivo(page)).toHaveValue(antes)
+  await expect(deshacer).toBeFocused()
+  await expect(deshacer).toHaveAttribute('aria-disabled', 'true')
+  await expect(deshacer).not.toHaveAttribute('disabled')
+  // Apagado, pulsarlo no hace nada.
+  await deshacer.click({ force: true })
+  await expect(objetivo(page)).toHaveValue(antes)
+})
+
 test('topes · pegar más de lo que cabe en un campo avisa nombrando el campo (Task 4.13)', async ({ page }) => {
   await abrir(page)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
