@@ -208,6 +208,27 @@ y spec en un commit `docs(plan)` y, desde entonces, **manda el código** (el pla
 - ¿Código de aprobación de 4 o 6 caracteres aleatorios? (decisión de §1.2; hoy 4).
 - Agregar `"reference/**"` a `globalIgnores` de `eslint.config.mjs` (el agente no puede editarlo).
 - En F8: `KAZE_URL` (Config) y `KAZE_APROBAR_SECRETO` (Secret) en Vercel.
+- **Storage de Captura (Task 6.1), antes del `db push` de la 8.4** (proyecto compartido con el CMS y el HUB; la revisión
+  adversarial no pudo mirar producción). Correr en `nrysdnavawyhaqgruunl` y revisar con el usuario:
+  1. `select tablename, policyname, cmd, roles, qual, with_check from pg_policies where schemaname='storage' order by 1,2;` —
+     toda policy sobre `objects`, `buckets` y `s3_multipart_uploads*` debe filtrar por un bucket concreto. Marcar cualquier
+     `using (true)`, `auth.role()='authenticated'`, `auth.uid() is not null`, `storage.foldername(...)` sin filtro de bucket,
+     o lo concedido a `public`/`anon` (Postgres suma las policies permisivas: una ajena sin filtro abre `kaze-captura`).
+  2. `storage.buckets` sin policies de INSERT/UPDATE/DELETE para `anon`/`authenticated` (si hay, un no miembro puede volver
+     público o vaciar el bucket).
+  3. Policies UPDATE sobre `objects` cuyo `with_check` no filtre bucket (moverían objetos hacia/desde `kaze-captura`).
+  4. Código que lea `storage.objects` saltándose el RLS: funciones `security definer` que lo mencionen
+     (`select n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where p.prosecdef and
+     p.prosrc ilike '%storage.objects%';`) y vistas sobre él (`information_schema.view_table_usage`).
+  5. Que no exista ya el bucket `kaze-captura` ni policies `kaze_captura_*`; que el límite global de subida sea ≥ 25 MiB;
+     que `storage` no esté en los esquemas expuestos; quién tiene la `service_role` y claves S3 (saltan el RLS).
+  6. Si `db push` falla con `must be owner of table objects`: parar.
+  7. Tras el push, con una cuenta solo del CMS o del HUB: `list`, descargar, `createSignedUrl`, subir y
+     `PUT /bucket/kaze-captura {"public":true}` deben fallar; y un SVG no se sube (`allowed_mime_types`).
+- **Aceptado (6.1):** los enlaces firmados sobreviven a la baja de un miembro. Un miembro puede firmar con su sesión una URL
+  de descarga larga, y una URL de subida firmada vale 2 h aunque lo den de baja (Storage comprueba el RLS al firmar, no al
+  subir). Los objetos son de una sola escritura para los miembros, así que no se pueden reemplazar; revocar del todo exige
+  rotar el secreto JWT, que afecta a todo el proyecto compartido.
 
 **Trampas del entorno que NO hay que redescubrir:**
 - La herramienta Write/Edit **convierte los escapes `\uXXXX` en caracteres literales** (invisibles en el
