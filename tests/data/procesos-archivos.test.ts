@@ -302,7 +302,7 @@ describe('escritura única: un miembro no reemplaza, no mueve ni borra lo subido
     expect(put.status).toBe(200)
     const s = miembro.storage.from(BUCKET)
     const otra = bytes('falsificado')
-    for (const extra of [{}, { 'x-upsert': 'true' }]) {
+    for (const extra of [{}, { 'x-upsert': 'true' }] as Record<string, string>[]) {
       const r = await fetch(signedUrl, { method: 'PUT', body: otra, headers: { 'content-type': 'application/pdf', ...extra } })
       expect(r.ok, JSON.stringify(extra)).toBe(false)
       expect(await r.json(), JSON.stringify(extra)).toMatchObject({ statusCode: '409' })
@@ -329,7 +329,7 @@ describe('escritura única: un miembro no reemplaza, no mueve ni borra lo subido
 
   it('en storage.objects solo hay policies kaze_captura de select e insert (y la ruta es PATRON_RUTA)', () => {
     const r = spawnSync('docker', ['exec', 'supabase_db_cota', 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-F', '|',
-      '-c', `select policyname, cmd, coalesce(with_check, '') from pg_policies
+      '-c', `select policyname, cmd, regexp_replace(coalesce(with_check, ''), '\\s+', ' ', 'g') from pg_policies
              where schemaname = 'storage' and tablename = 'objects' and policyname like 'kaze_captura%' order by 1`],
     { encoding: 'utf8' })
     if (r.error) throw r.error
