@@ -125,8 +125,13 @@ const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
  *  `estructura`: un guardado se rechazó con `estructura` sin un campo fuera de tope (revisión de la 4.12). */
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
   | { tipo: 'ajeno'; sinAviso?: boolean } | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
-/** Por qué no se pudo traer el proceso: un corte de red (reintentar puede servir) o la respuesta del servidor (no). */
-type FalloRecarga = 'red' | { error: string }
+/** Por qué no se pudo traer el proceso: un corte de red, otra excepción (un 500 de la acción, un 502/504 del proxy:
+ *  reintentar puede servir en los dos) o la respuesta del servidor (`{ ok: false, error }`: no). */
+type FalloRecarga = 'red' | 'excepcion' | { error: string }
+/** La regla común de `crearVersion` y `hastaAdoptar` (fix round 1 de la 4.13): solo una respuesta del servidor que dice
+ *  qué pasó deja de reintentar; un corte de red u otra excepción siguen (una navegación de sesión caducada desmonta
+ *  el editor, y eso corta la espera). */
+const paraDeReintentar = (f: FalloRecarga | undefined): f is { error: string } => typeof f === 'object'
 /** El aviso fijo tras crear el To-Be con la recarga fallida (Task 4.13): se reintenta (`enVuelo`: una recarga viaja) o,
  *  si el servidor respondió con un error, se para y pide recargar la página. */
 type RecargaTobe = { tipo: 'esperando'; enVuelo: boolean } | { tipo: 'perdido'; error: string }
@@ -234,7 +239,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       if (esCorteDeRed(e)) {
         if (!callada(motivo)) setAviso('No se pudo recargar el proceso. Revisa tu conexión y recarga la página.')
         if (motivo.tipo === 'version') motivo.alFallar?.('red')
-      } else relanzar(e)           // la sesión caducada: que Next navegue a /login
+      } else {
+        relanzar(e)           // la sesión caducada: que Next navegue a /login
+        if (motivo.tipo === 'version') motivo.alFallar?.('excepcion')
+      }
       return false
     }
     if (!r.ok) {
@@ -505,7 +513,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
 
   /** Tras crear el To-Be con la recarga caída (revisión de la 4.12): reintenta la recarga con espera creciente
    *  (`esperaRecarga`) mientras el contenido sigue `inert`, con un aviso fijo cuyo «Reintentar» corta la espera.
-   *  Solo un corte de red se reintenta (Task 4.13): si el servidor responde con un error, reintentar no lo arregla,
+   *  Se reintenta salvo que el servidor responda con un error (`paraDeReintentar`): eso reintentar no lo arregla,
    *  así que se para y el aviso pasa a pedir recargar la página (el contenido sigue `inert`: la copia no tiene el
    *  To-Be y ningún guardado suyo entraría). true cuando adopta; false si no (también si el editor se desmontó: el
    *  desmontaje corta la espera y no queda ningún temporizador). */
@@ -522,8 +530,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         const vuelta: { fallo?: FalloRecarga } = {}
         setRecargaTobe({ tipo: 'esperando', enVuelo: true })
         if (await recargar({ tipo: 'version', callada: true, alFallar: f => { vuelta.fallo = f } })) return true
-        if (vuelta.fallo !== 'red') {
-          if (vuelta.fallo) { perdido = true; setRecargaTobe({ tipo: 'perdido', error: vuelta.fallo.error }) }
+        if (paraDeReintentar(vuelta.fallo)) {
+          perdido = true
+          setRecargaTobe({ tipo: 'perdido', error: vuelta.fallo.error })
           return false
         }
         setRecargaTobe({ tipo: 'esperando', enVuelo: false })
@@ -569,8 +578,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         const primera: { fallo?: FalloRecarga } = {}
         let adoptado = await recargar({ tipo: 'version', callada: que.tipo === 'tobe', alFallar: f => { primera.fallo = f } })
         if (!adoptado && que.tipo === 'tobe') {
-          // Solo un corte de red se reintenta (Task 4.13); un error del servidor para aquí y pide recargar la página.
-          if (primera.fallo && primera.fallo !== 'red') setRecargaTobe({ tipo: 'perdido', error: primera.fallo.error })
+          // Una respuesta del servidor con su error para aquí y pide recargar la página; lo demás se reintenta.
+          if (paraDeReintentar(primera.fallo)) setRecargaTobe({ tipo: 'perdido', error: primera.fallo.error })
           else adoptado = await hastaAdoptar()
         }
         if (adoptado) {
