@@ -3,6 +3,9 @@ import { crearProcesoE2E, borrarProcesoE2E, enviarARevisionE2E, escribirDocument
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import { nuevaActividad } from '@/lib/captura/modelo'
 import type { Actividad, Version } from '@/lib/captura/tipos'
+import { generarBPMN } from '@/lib/captura/bpmn/generar'
+import type { ProcesoDoc } from '@/lib/captura/tipos'
+import BpmnModdle from 'bpmn-moddle'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -43,6 +46,28 @@ const sinErrores = (page: Page) => page.getByText('✓ Sin errores: el proceso s
 const brindis = (page: Page) => page.locator('.brindis')
 const pad = (page: Page, accion: string) => page.locator(`.djs-context-pad .entry[data-action="${accion}"]`)
 const editando = (page: Page) => page.locator('.djs-direct-editing-parent')
+/* Task 5.3: las tres exportaciones. Apagadas con `aria-disabled` (siguen enfocables, como los «agregar» en un tope) y,
+   si es por errores, ligadas al aviso que lo dice. */
+const EXPORTAR = ['Exportar .bpmn', 'Exportar SVG', 'Copiar XML'] as const
+const exportar = (page: Page, nombre: typeof EXPORTAR[number]) => page.getByRole('button', { name: nombre, exact: true })
+async function exportacionesApagadasPorErrores(page: Page) {
+  const motivo = await bloqueo(page).getAttribute('id')
+  expect(motivo).toBeTruthy()
+  for (const n of EXPORTAR) {
+    await expect(exportar(page, n)).toHaveAttribute('aria-disabled', 'true')
+    await expect(exportar(page, n)).toHaveAttribute('aria-describedby', new RegExp('(^| )' + motivo + '( |$)'))
+  }
+}
+async function exportacionesEncendidas(page: Page) {
+  for (const n of EXPORTAR) await expect(exportar(page, n)).not.toHaveAttribute('aria-disabled', 'true')
+}
+/** El BPMN de la copia guardada, como lo genera Kaze con las opciones por defecto (las de la barra al abrir). */
+const bpmnGuardado = async (): Promise<string> => {
+  const d = (await leerProcesoE2E(id!)).documento as unknown as ProcesoDoc
+  const g = generarBPMN(d, d.versiones.asis)
+  if (!g.xml) throw new Error('sin diagrama')
+  return g.xml
+}
 
 async function abrirDiagrama(page: Page) {
   await page.goto(`/procesos/${id}`)
@@ -153,6 +178,7 @@ test('H3 · una decisión nueva desde el lienzo: en «Cargar extracto», con err
   await expect(pestana(page)).toHaveAccessibleName('Diagrama (hay algo por revisar)')
   await expect(bloqueo(page)).toContainText('para exportar el proceso')
   await expect(sinErrores(page)).toHaveCount(0)
+  await exportacionesApagadasPorErrores(page)
 
   // Conectarla con «Revisar y aprobar» le agrega una salida.
   await seleccionar(page, gid, [gid, 'Act_a_revisar'])
@@ -197,6 +223,7 @@ test('H3 · una decisión nueva desde el lienzo: en «Cargar extracto», con err
   await expect(sinErrores(page)).toBeVisible()
   await expect(bloqueo(page)).toHaveCount(0)
   await expect(pestana(page)).toHaveAccessibleName('Diagrama')
+  await exportacionesEncendidas(page)
 
   // Ctrl+Z en el lienzo deshace en la captura, paso a paso, hasta quitar la decisión.
   for (let i = 0; i < 8 && (await asis()).decisiones.length > 2; i++) {
@@ -324,9 +351,18 @@ test('H9 · con el flujo roto (ACT-04 sin entrada) no se exporta; al deshacer, s
   await expect(revision(page).locator('.revd__i--error').filter({ hasText: /ACT-04 no tiene entrada/ })).toHaveCount(1)
   await expect(bloqueo(page)).toContainText('para exportar el proceso')
   await expect(pestana(page)).toHaveAccessibleName('Diagrama (hay algo por revisar)')
+  await exportacionesApagadasPorErrores(page)
+  // Apagado de verdad: un clic no descarga.
+  let descargas = 0
+  page.on('download', () => { descargas++ })
+  await exportar(page, 'Exportar .bpmn').click()
+  await exportar(page, 'Exportar SVG').click()
+  await page.waitForTimeout(500)
+  expect(descargas).toBe(0)
   await page.locator('.kz-head').getByRole('button', { name: /^Deshacer/ }).click()
   await expect(sinErrores(page)).toBeVisible()
   await expect(bloqueo(page)).toHaveCount(0)
+  await exportacionesEncendidas(page)
 })
 
 test('con la versión bloqueada el diagrama se ve pero no se edita', async ({ page }) => {
@@ -371,4 +407,42 @@ test('en el tope de actividades, una tarea nueva del lienzo no entra: avisa y no
   await expect(page.locator('.djs-element').filter({ hasText: 'Una más' })).toHaveCount(0)
   expect(Object.keys((await asis()).actividades)).toHaveLength(500)
   await expect(page.getByRole('button', { name: /^Deshacer/ })).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('H1 · «Exportar .bpmn» baja el .bpmn directo (sin .zip), con el XML de la copia que se ve, y bpmn-moddle lo lee', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Diagrama exportar')
+  await abrirDiagrama(page)
+  await exportacionesEncendidas(page)
+  const [descarga] = await Promise.all([page.waitForEvent('download'), exportar(page, 'Exportar .bpmn').click()])
+  expect(descarga.suggestedFilename()).toBe('e2e-diagrama-exportar-as-is-v1.bpmn')
+  const xml = readFileSync((await descarga.path())!, 'utf8')
+  expect(xml).toBe(await bpmnGuardado())
+  const { rootElement, warnings } = await new BpmnModdle().fromXML(xml)
+  expect(rootElement.$type).toBe('bpmn:Definitions')
+  expect(warnings).toEqual([])
+  await expect(page.locator('.diagrama [role="status"]').filter({ hasText: 'Archivo entregado' })).toHaveText('Archivo entregado: e2e-diagrama-exportar-as-is-v1.bpmn.')
+})
+
+test('H1 · «Exportar SVG» baja el dibujo como .svg', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Diagrama exportar SVG')
+  await abrirDiagrama(page)
+  const [descarga] = await Promise.all([page.waitForEvent('download'), exportar(page, 'Exportar SVG').click()])
+  expect(descarga.suggestedFilename()).toBe('e2e-diagrama-exportar-svg-as-is-v1.svg')
+  const svg = readFileSync((await descarga.path())!, 'utf8')
+  expect(svg).toContain('<svg')
+  expect(svg).toContain('data-element-id="Act_a_cargar"')
+})
+
+test.describe('con permiso para leer el portapapeles', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+  test('H1 · «Copiar XML» copia el BPMN de la copia que se ve', async ({ page }) => {
+    id = await crearProcesoE2E('E2E · Diagrama copiar')
+    await abrirDiagrama(page)
+    await exportar(page, 'Copiar XML').click()
+    await expect(page.locator('.diagrama [role="status"]').filter({ hasText: 'XML copiado' }))
+      .toHaveText('XML copiado. Pégalo en un archivo .bpmn para abrirlo en Bizagi u otra herramienta.')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await bpmnGuardado())
+    // Copiar no suelta el foco del botón.
+    await expect(exportar(page, 'Copiar XML')).toBeFocused()
+  })
 })
