@@ -60,6 +60,25 @@ function comoSql(userId: string, sql: string, { rol = 'authenticated', previo = 
   return r.stdout + r.stderr
 }
 
+const API = process.env.NEXT_PUBLIC_SUPABASE_URL!
+
+/** Cabeceras de la API de Storage con la sesión de `db` (para lo que supabase-js no expone). */
+async function cabeceras(db: DB): Promise<Record<string, string>> {
+  const { data } = await db.auth.getSession()
+  return { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, authorization: `Bearer ${data.session!.access_token}` }
+}
+
+/** Una consulta como postgres en la base local; devuelve la salida sin alinear (-At). */
+function psql(sql: string): string {
+  const r = spawnSync('docker', ['exec', 'supabase_db_cota', 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-c', sql], { encoding: 'utf8' })
+  if (r.error) throw r.error
+  if (r.status !== 0) throw new Error(r.stderr)
+  return r.stdout.trim()
+}
+
+/** ¿Hay fila en storage.objects para `nombre` en el bucket? (Los nombres de prueba no llevan comillas.) */
+const existe = (nombre: string) => psql(`select count(*) from storage.objects where bucket_id = '${BUCKET}' and name = '${nombre}'`) !== '0'
+
 /** Sube por la URL firmada de urlSubida con el content-type que mandará el navegador (tipoDeSubida). */
 async function subir(db: DB, nombre: string, cuerpo: Uint8Array<ArrayBuffer>, tipo = 'application/octet-stream') {
   const r = await urlSubida(db, procesoId, nombre)
@@ -189,13 +208,72 @@ describe('tipos permitidos (contenido activo fuera)', () => {
     }
   })
 
-  it('la lista de la migración y la del bucket vivo son TIPOS_PERMITIDOS', async () => {
-    const lista = /allowed_mime_types[\s\S]*?array\[([\s\S]*?)\]/.exec(MIGRACION)
-    expect(lista).not.toBeNull()
-    expect([...lista![1].matchAll(/'([^']*)'/g)].map(m => m[1])).toEqual([...TIPOS_PERMITIDOS])
+  it('las listas de la migración (bucket y policy) y la del bucket vivo son TIPOS_PERMITIDOS', async () => {
+    // Dos apariciones: allowed_mime_types del bucket y la defensa de la policy de insert.
+    const listas = [...MIGRACION.matchAll(/array\[([\s\S]*?)\]/g)].map(l => [...l[1].matchAll(/'([^']*)'/g)].map(m => m[1]))
+    expect(listas).toHaveLength(2)
+    for (const l of listas) expect(l).toEqual([...TIPOS_PERMITIDOS])
     const { data, error } = await adminDb().storage.getBucket(BUCKET)
     expect(error).toBeNull()
     expect(data!.allowed_mime_types).toEqual([...TIPOS_PERMITIDOS])
+    // Y la policy aplicada en la base lleva cada uno.
+    const pol = psql(`select with_check from pg_policies where schemaname = 'storage' and policyname = 'kaze_captura_insert'`)
+    for (const t of TIPOS_PERMITIDOS) expect(pol, t).toContain(`'${t}'`)
+  })
+
+  it('TUS (subida reanudable): pasa con un tipo permitido y el bucket rechaza uno activo', async () => {
+    const tus = async (nombre: string, tipo: string) => {
+      const p = `procesos/${procesoId}/${randomUUID()}/${nombre}`
+      subidos.push(p)
+      const b64 = (v: string) => Buffer.from(v).toString('base64')
+      const crea = await fetch(`${API}/storage/v1/upload/resumable`, { method: 'POST', headers: { ...(await cabeceras(miembro)),
+        'tus-resumable': '1.0.0', 'upload-length': '3',
+        'upload-metadata': `bucketName ${b64(BUCKET)},objectName ${b64(p)},contentType ${b64(tipo)}` } })
+      return { p, crea }
+    }
+    const ok = await tus('tus.pdf', 'application/pdf')
+    expect(ok.crea.status).toBe(201)
+    const parche = await fetch(ok.crea.headers.get('location')!, { method: 'PATCH', headers: { ...(await cabeceras(miembro)),
+      'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' }, body: 'abc' })
+    expect(parche.status).toBe(204)
+    const { data, error } = await adminDb().storage.from(BUCKET).download(ok.p)
+    expect(error).toBeNull()
+    expect(await data!.text()).toBe('abc')
+    const malo = await tus('tus.svg', 'image/svg+xml')
+    expect(malo.crea.ok).toBe(false)
+    expect(existe(malo.p)).toBe(false)
+  })
+})
+
+describe('copiar no esquiva el bucket (la policy rechaza toda copia)', () => {
+  // /object/copy no valida allowed_mime_types y deja fijar el content-type del destino: una copia
+  // de un text/plain con un SVG dentro saldría servida como image/svg+xml. La app nunca copia.
+  it('ninguna variante de copia entra, y no queda nada en el destino', async () => {
+    const { path: origen, put } = await subir(miembro, 'origen.txt', bytes('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'), 'text/plain')
+    expect(put.status).toBe(200)
+    const variantes = [
+      {}, { copyMetadata: false }, { copyMetadata: true },
+      { copyMetadata: false, metadata: { contentType: 'image/svg+xml' } },
+      { copyMetadata: false, metadata: { mimetype: 'image/svg+xml' } },
+      { metadata: { contentType: 'application/xhtml+xml' } },
+      { copyMetadata: false, metadata: { contentType: 'application/pdf' } },
+    ]
+    for (const v of variantes) {
+      const destino = `procesos/${procesoId}/${randomUUID()}/copia.pdf`
+      const r = await fetch(`${API}/storage/v1/object/copy`, { method: 'POST',
+        headers: { ...(await cabeceras(miembro)), 'content-type': 'application/json' },
+        body: JSON.stringify({ bucketId: BUCKET, sourceKey: origen, destinationKey: destino, ...v }) })
+      if (r.ok) subidos.push(destino)
+      const cuerpo = await r.text()
+      expect(r.ok, `${JSON.stringify(v)} ${cuerpo}`).toBe(false)
+      expect(cuerpo, JSON.stringify(v)).toMatch(RLS)
+      expect(existe(destino), JSON.stringify(v)).toBe(false)
+    }
+    const destino = `procesos/${procesoId}/${randomUUID()}/copia.txt`
+    const js = await miembro.storage.from(BUCKET).copy(origen, destino)
+    if (!js.error) subidos.push(destino)
+    expect(js.error?.message).toMatch(RLS)
+    expect(existe(destino)).toBe(false)
   })
 })
 
@@ -398,6 +476,27 @@ describe('la base exige la forma de la ruta (aunque se salte lib/data)', () => {
       const out = comoSql(miembroId, insertar(mal))
       expect(out, mal).toMatch(/new row violates row-level security policy for table "objects"/)
       expect(out, mal).not.toMatch(/invalid input syntax/)
+    }
+
+    // metadata: lo que Storage pasa a la comprobación de RLS (storage-api v1.65.1, comprobado):
+    // upload directo y TUS → {mimetype, contentLength}; firmar una URL de subida → los de la PROPIA
+    // petición de firma (supabase-js: application/json); copiar → TODO el metadata del origen (eTag,
+    // size, lastModified…) más lo que pida el cliente. Solo las dos primeras formas entran.
+    const conMetadata = (m: string) =>
+      `insert into storage.objects (bucket_id, name, metadata) values ('${BUCKET}', '${nueva}', '${m}'::jsonb)`
+    const entran = ['{"mimetype": "application/pdf", "contentLength": 3}', '{"mimetype": "application/json", "contentLength": 2}',
+      '{"contentLength": 2}', '{}']
+    for (const m of entran) expect(comoSql(miembroId, conMetadata(m)), m).toMatch(/^INSERT 0 1$/m)
+    const noEntran = [
+      '{"eTag": "\\"x\\"", "size": 4, "mimetype": "text/plain", "cacheControl": "max-age=3600", "lastModified": "2026-12-01T00:00:00Z", "contentLength": 4, "httpStatusCode": 200}',
+      '{"mimetype": "text/plain", "contentType": "image/svg+xml", "contentLength": 4}',
+      '{"mimetype": "image/svg+xml", "contentLength": 4}', '{"mimetype": "text/html", "contentLength": 4}',
+      '{"mimetype": "text/plain;charset=UTF-8", "contentLength": 4}', '{"mimetype": "application/pdf", "cacheControl": "max-age=1"}',
+      '[]', '"x"', 'null',
+    ]
+    for (const m of noEntran) {
+      const out = comoSql(miembroId, conMetadata(m))
+      expect(out, m).toMatch(/new row violates row-level security policy for table "objects"/)
     }
 
     // update y delete: nadie con sesión (escritura única). service_role, que se salta RLS, es el control.
