@@ -51,6 +51,13 @@ export interface FichaActividadProps {
 export function FichaActividad({ proc, modelo, clave, seq, bloq, cambiar, onEliminada, narrar }: FichaActividadProps) {
   const [borrar, setBorrar] = useState(false)
   const ref = useRef<HTMLElement>(null)
+  // Cancelar «Eliminar actividad» devuelve el foco a ese botón (fix round 1): el «Cancelar» que lo tenía se va.
+  const volverAEliminar = useRef(false)
+  useLayoutEffect(() => {
+    if (!volverAEliminar.current) return
+    volverAEliminar.current = false
+    Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('.ficha__pie button') ?? []).find(b => b.textContent === 'Eliminar actividad')?.focus()
+  })
   // Al pasar a otra actividad desde abajo, subir al comienzo de la ficha.
   useEffect(() => {
     const el = ref.current
@@ -195,7 +202,8 @@ export function FichaActividad({ proc, modelo, clave, seq, bloq, cambiar, onElim
         <footer className="ficha__pie">
           {borrar
             ? <Confirmar texto={usos ? 'Se eliminará. ' + plural(usos, 'decisión la usa y pasará', 'decisiones la usan y pasarán') + ' a «Revisar».' : '¿Eliminar esta actividad?'}
-                onSi={() => { cambiar('Eliminó «' + a.nombre + '»', (_p, m) => { eliminarActividad(m, clave) }); onEliminada() }} onNo={() => setBorrar(false)} />
+                onSi={() => { cambiar('Eliminó «' + a.nombre + '»', (_p, m) => { eliminarActividad(m, clave) }); onEliminada() }}
+                onNo={() => { volverAEliminar.current = true; setBorrar(false) }} />
             : <Boton tamano="sm" variante="destructivo" onClick={() => setBorrar(true)}>Eliminar actividad</Boton>}
         </footer>
       )}

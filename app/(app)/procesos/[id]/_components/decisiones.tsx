@@ -42,6 +42,17 @@ export function EditorDecision({ inicial, seq, onGuardar, onCancelar, foco, idp 
   const opcionesAct = seq.map(s => <option key={s.clave} value={s.clave}>{(s.codigo || 'Sin fase') + ' · ' + s.nombre}</option>)
   const id = (x: string) => idp + '-' + x
   const raiz = useRef<HTMLFormElement>(null)
+  // Tras «Quitar» una salida (fix round 1): el «Quitar» de la que ocupa su lugar, o «+ Salida» si no queda ninguna después.
+  const trasQuitar = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const i = trasQuitar.current
+    const caja = raiz.current
+    if (i === null || !caja) return
+    trasQuitar.current = null
+    const quitar = Array.from(caja.querySelectorAll<HTMLButtonElement>('table.salidas tbody button')).filter(b => b.textContent === 'Quitar')
+    const destino = quitar[i] ?? Array.from(caja.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '+ Salida')
+    destino?.focus()
+  })
   // Sin `foco` (abrir para agregar o «Editar»), a la pregunta; con él, lo enfoca el `autoFocus` de su campo.
   useEffect(() => {
     if (!foco) raiz.current?.querySelector<HTMLElement>('[id="' + id('preg') + '"]')?.focus()
@@ -77,7 +88,7 @@ export function EditorDecision({ inicial, seq, onGuardar, onCancelar, foco, idp 
                 <option value="">Aún no se sabe</option>{opcionesAct}<option value="__fin">Termina el proceso</option></select></td>
               <td><select id={id('k' + i)} aria-label="Tipo de salida" className="kz-input" value={s.clase || ''} onChange={e => upd(x => { x.salidas[i].clase = e.target.value || null })}>{CLASES.map(c => <option key={c[0]} value={c[0]}>{c[1]}</option>)}</select></td>
               {d.tipo !== 'paralela' && <td className="centro"><input type="radio" name={id('def')} aria-label="Salida por defecto" checked={!!s.porDefecto} onChange={() => upd(x => { x.salidas.forEach((y, j) => { y.porDefecto = j === i }) })} /></td>}
-              <td><button type="button" className="kz-link" onClick={() => upd(x => { x.salidas.splice(i, 1) })}>Quitar</button></td>
+              <td><button type="button" className="kz-link" onClick={() => { trasQuitar.current = i; upd(x => { x.salidas.splice(i, 1) }) }}>Quitar</button></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -219,10 +230,14 @@ export function DecisionesDeActividad({ modelo, clave, bloq, cambiar }: Decision
   )
 }
 
-interface PanelDecisionSueltaProps { modelo: VersionVista; claveDecision: string; bloq: boolean; cambiar: Cambiar }
+interface PanelDecisionSueltaProps {
+  modelo: VersionVista; claveDecision: string; bloq: boolean; cambiar: Cambiar
+  /** Se va a eliminar (o descartar): la vista vuelve a la ficha de una actividad, y quien la muestra lleva el foco. */
+  onEliminada?: () => void
+}
 
 /* Decisiones cuyo origen no existe: se muestran en lugar de la ficha para ubicarlas. */
-export function PanelDecisionSuelta({ modelo, claveDecision, bloq, cambiar }: PanelDecisionSueltaProps) {
+export function PanelDecisionSuelta({ modelo, claveDecision, bloq, cambiar, onEliminada }: PanelDecisionSueltaProps) {
   const seq = secuencia(modelo)
   const d = modelo.decisiones.find(x => x.clave === claveDecision)
   const [edit, setEdit] = useState<Edicion | null>(null)
@@ -245,7 +260,7 @@ export function PanelDecisionSuelta({ modelo, claveDecision, bloq, cambiar }: Pa
         <ItemDecision idp="dsu" d={d} seq={seq} bloq={bloq} cambiar={cambiar} editando={edit}
           onEditar={op => setEdit({ clave: d.clave, ...op })} onFinEdicion={() => setEdit(null)}
           // Al eliminarla, la vista vuelve a la ficha de una actividad (VistaCaracterizar): este panel se va.
-          onEliminada={() => undefined} />
+          onEliminada={() => onEliminada?.()} />
       </div>
     </article>
   )

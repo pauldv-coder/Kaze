@@ -424,7 +424,9 @@ export function Pensando({ texto = 'Pensando…', onParar }: { texto?: string; o
   )
 }
 
-/* Confirmación en la propia página (el visor no muestra confirm()). */
+/* Confirmación en la propia página (el visor no muestra confirm()). Al aparecer toma el foco en «Cancelar» (fix round 1
+   de la 4.13): el botón que la abrió suele desaparecer o quedar detrás, y el foco caía al `body`. Lo seguro es
+   «Cancelar». A dónde va el foco al cerrarla lo decide quien la usa. */
 export function Confirmar({
   texto,
   accion = 'Eliminar',
@@ -436,6 +438,8 @@ export function Confirmar({
   onSi: () => void
   onNo: () => void
 }) {
+  const cancelar = useRef<HTMLButtonElement>(null)
+  useEffect(() => { cancelar.current?.focus() }, [])
   return (
     <div className="confirmar" role="alertdialog" aria-label={texto}>
       <span>{texto}</span>
@@ -443,7 +447,7 @@ export function Confirmar({
         <button type="button" className="kz-btn kz-btn--sm kz-btn--destructivo" onClick={onSi}>
           {accion}
         </button>
-        <button type="button" className="kz-btn kz-btn--sm" onClick={onNo}>
+        <button type="button" ref={cancelar} className="kz-btn kz-btn--sm" onClick={onNo}>
           Cancelar
         </button>
       </div>

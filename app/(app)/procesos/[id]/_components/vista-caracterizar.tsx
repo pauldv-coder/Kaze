@@ -7,7 +7,7 @@
      la ficha: `narrarActividad` rehacía el flujo, la frecuencia común y los anexos en cada llamada.
    - Sin nada marcado, se marca la primera actividad (el `useEffect` de la línea 167, que la 4.9 dejó para
      aquí): así «1 · Listar y agrupar» también la ve marcada. */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Boton, IconoBPMN } from '@/components/kaze'
 import { completitud, plural, secuencia } from '@/lib/captura/modelo'
 import { revisarDecision, type ActividadSecuenciada } from '@/lib/captura/secuencia'
@@ -30,12 +30,24 @@ export function VistaCaracterizar({ proc, modelo, version, seleccion, setSelecci
   // editor y la comparte «1 · Listar y agrupar».
   useEffect(() => { if (!decValida && actual && actual !== seleccion) setSeleccion(actual) }, [actual, seleccion, decValida, setSeleccion])
   const narrar = useMemo(() => narradorDePasos(proc, modelo, { anexos: anexosDe(modelo) }), [proc, modelo])
+  /** A dónde va el foco tras el próximo render (fix round 1 de la 4.13): al nombre de la ficha que queda tras eliminar
+   *  una actividad o una decisión por ubicar, o al «Siguiente» de abajo si el «← Anterior» pulsado desapareció. */
+  const enfocar = useRef<'nombre' | 'pie' | null>(null)
+  const raiz = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pedido = enfocar.current
+    const caja = raiz.current
+    if (!pedido || !caja) return
+    enfocar.current = null
+    if (pedido === 'nombre') caja.querySelector<HTMLElement>('article.ficha [id="fa-nom"]')?.focus()
+    else if (!caja.querySelector('.ficha-pie__b:not(.ficha-pie__b--sig)')) caja.querySelector<HTMLElement>('.ficha-pie__b--sig')?.focus()
+  })
   if (decValida && decSel) {
     return (
-      <div className="caracterizar">
+      <div className="caracterizar" ref={raiz}>
         <ListaFicha modelo={modelo} seq={seq} actual={seleccion} onIr={setSeleccion} sueltas={sueltas} />
         <div className="caracterizar__main">
-          <PanelDecisionSuelta modelo={modelo} claveDecision={decSel} bloq={bloq} cambiar={cambiar} />
+          <PanelDecisionSuelta modelo={modelo} claveDecision={decSel} bloq={bloq} cambiar={cambiar} onEliminada={() => { enfocar.current = 'nombre' }} />
         </div>
       </div>
     )
@@ -52,24 +64,26 @@ export function VistaCaracterizar({ proc, modelo, version, seleccion, setSelecci
   const ant = seq[i - 1], sig = seq[i + 1]
   const rotulo = (s: ActividadSecuenciada) => (s.codigo || 'Sin número') + ' · ' + s.nombre
   return (
-    <div className="caracterizar">
+    <div className="caracterizar" ref={raiz}>
       <ListaFicha modelo={modelo} seq={seq} actual={actual} onIr={setSeleccion} sueltas={sueltas} />
       <div className="caracterizar__main">
         <div className="ficha-nav">
-          <Boton tamano="sm" disabled={!ant} onClick={() => { if (ant) setSeleccion(ant.clave) }}>← Anterior</Boton>
+          {/* En los extremos se apagan con `aria-disabled` y no con `disabled` (fix round 1): el que llega al extremo no
+              suelta el foco. */}
+          <Boton tamano="sm" aria-disabled={!ant || undefined} onClick={() => { if (ant) setSeleccion(ant.clave) }}>← Anterior</Boton>
           <label className="ficha-nav__sel"><span className="kz-sr">Actividad</span>
             <select id="ficha-ir" className="kz-input" value={actual} onChange={e => setSeleccion(e.target.value)}>
               {seq.map(s => <option key={s.clave} value={s.clave}>{rotulo(s)}</option>)}
             </select>
           </label>
           <span className="ficha-nav__pos">{i + 1} de {seq.length}</span>
-          <Boton tamano="sm" disabled={!sig} onClick={() => { if (sig) setSeleccion(sig.clave) }}>Siguiente →</Boton>
+          <Boton tamano="sm" aria-disabled={!sig || undefined} onClick={() => { if (sig) setSeleccion(sig.clave) }}>Siguiente →</Boton>
           <span className="kz-sr" role="status" aria-live="polite">{rotulo(seq[i]) + ', ' + (i + 1) + ' de ' + seq.length}</span>
         </div>
         <FichaActividad key={version + ':' + actual} proc={proc} modelo={modelo} clave={actual} seq={seq} bloq={bloq} cambiar={cambiar} narrar={narrar}
-          onEliminada={() => setSeleccion(sig ? sig.clave : ant ? ant.clave : null)} />
+          onEliminada={() => { enfocar.current = 'nombre'; setSeleccion(sig ? sig.clave : ant ? ant.clave : null) }} />
         <nav className="ficha-pie" aria-label="Actividad anterior y siguiente">
-          {ant ? <button type="button" className="ficha-pie__b" onClick={() => setSeleccion(ant.clave)}><span className="ficha-pie__l">← Anterior</span><span className="ficha-pie__n">{rotulo(ant)}</span></button> : <span />}
+          {ant ? <button type="button" className="ficha-pie__b" onClick={() => { enfocar.current = 'pie'; setSeleccion(ant.clave) }}><span className="ficha-pie__l">← Anterior</span><span className="ficha-pie__n">{rotulo(ant)}</span></button> : <span />}
           {sig
             ? <button type="button" className="ficha-pie__b ficha-pie__b--sig" onClick={() => setSeleccion(sig.clave)}><span className="ficha-pie__l">Siguiente →</span><span className="ficha-pie__n">{rotulo(sig)}</span></button>
             : <button type="button" className="ficha-pie__b ficha-pie__b--sig" onClick={() => ir('diagrama')}><span className="ficha-pie__l">Era la última · Ver el diagrama →</span><span className="ficha-pie__n">El proceso completo en BPMN</span></button>}
