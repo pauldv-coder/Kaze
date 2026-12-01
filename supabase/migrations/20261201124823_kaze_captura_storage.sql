@@ -31,9 +31,24 @@
 -- Borrar un proceso NO borra sus objetos (siguen visibles para miembros).
 --
 -- Tipos: allowed_mime_types = TIPOS_PERMITIDOS de lib/data/procesos-archivos.ts (mismo orden; un test
--- los compara). Fuera todo lo que un navegador ejecuta o pinta como documento activo (SVG, HTML, XHTML,
--- XML genérico, JavaScript): el `download` de una URL firmada no va en el token y se puede quitar, y
--- entonces Storage sirve el objeto con su content-type.
+-- compara las DOS listas de este archivo, la del bucket y la de la policy). Fuera todo lo que un
+-- navegador ejecuta o pinta como documento activo (SVG, HTML, XHTML, XML genérico, JavaScript): el
+-- `download` de una URL firmada no va en el token y se puede quitar, y entonces Storage sirve el
+-- objeto con su content-type.
+--
+-- SIN COPIAS. /object/copy (y su equivalente S3) NO valida allowed_mime_types y deja fijar el
+-- content-type del destino: copiar un text/plain con un SVG dentro lo serviría como image/svg+xml. La
+-- app nunca copia, así que la policy de insert rechaza toda copia mirando `metadata`, que es lo único
+-- que distingue una copia en la comprobación de RLS. DEPENDE DE INTERNOS DE STORAGE, comprobados en
+-- storage-api v1.65.1 (local) con una policy temporal que registraba el metadata recibido:
+--   · upload directo (POST/PUT /object) y TUS: {mimetype, contentLength} (el content-type del archivo);
+--   · firmar una URL de subida: {mimetype, contentLength} de la PROPIA petición de firma (supabase-js
+--     manda `{}` como application/json); el PUT posterior corre sin RLS y lo valida el bucket;
+--   · copiar: el metadata COMPLETO del origen (eTag, size, cacheControl, lastModified, httpStatusCode…)
+--     más el que pida el cliente.
+-- Falla cerrado: si una versión nueva de Storage añade una clave al metadata de una subida, las
+-- subidas de miembros empiezan a dar error de RLS (lo detectan los tests de lib/data), no se abre nada.
+-- Antes del db push, comprobar la versión de Storage del proyecto alojado contra estos tests.
 --
 -- Sin funciones nuevas en kaze a propósito: los alter default privileges de 20260920000002 darían
 -- EXECUTE a authenticated, y kaze está expuesto por la Data API.
@@ -78,5 +93,38 @@ create policy "kaze_captura_insert" on storage.objects for insert to authenticat
         when objects.name ~ '^procesos/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?([.][a-z0-9]{1,10})?$'
         then split_part(objects.name, '/', 2)::uuid
       end
+    )
+    -- Sin copias: solo metadata con la forma de una subida (ver la cabecera). CASE para no aplicar `-`
+    -- a un jsonb que no sea objeto (rompería con error en vez de rechazarse).
+    and case
+      when objects.metadata is null then true
+      when jsonb_typeof(objects.metadata) = 'object' then (objects.metadata - 'mimetype' - 'contentLength') = '{}'::jsonb
+      else false
+    end
+    -- Defensa en profundidad: el tipo, si viene, es de TIPOS_PERMITIDOS (o el application/json de la
+    -- propia petición de firma, cuyo PUT valida después el bucket con su lista).
+    and (
+      objects.metadata->>'mimetype' is null
+      or objects.metadata->>'mimetype' = 'application/json'
+      or objects.metadata->>'mimetype' = any (array[
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.oasis.opendocument.text',
+        'application/vnd.oasis.opendocument.spreadsheet',
+        'application/vnd.oasis.opendocument.presentation',
+        'text/csv',
+        'text/plain',
+        'image/png',
+        'image/jpeg',
+        'image/gif',
+        'image/webp',
+        'application/zip',
+        'application/octet-stream'
+      ])
     )
   );
