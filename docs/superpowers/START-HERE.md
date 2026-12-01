@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-11-29:**
+**Estado de las fases (§3 del plan), a 2026-11-30:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -26,7 +26,7 @@
 | F1 Lógica pura | 1.1–1.11 | ✅ `55bd028`…`a7badae` (incluye arreglos de seguridad de 1.7 y 1.11) |
 | F2 Datos y seguridad | 2.1–2.7 | ✅ `6e36ac1`…`0d44f1a` — **701 tests de Captura en verde** (854 en total), `tsc` y `build` limpios |
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
-| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | 🔄 **4.1–4.12 ✅** (+ el A\* de F5, adelantado); sigue la **4.13** (cierre de F4) |
+| F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ⬜ |
 | F6 Documento y Storage | 6.1–6.3 | ⬜ |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
@@ -59,7 +59,7 @@
   arrastraba a los demás del proceso). Un test lee la migración y falla si alguien devuelve un `for
   update` o borra solicitudes: es lo que sostiene que `ocupado` no sea un oráculo.
 
-**Dónde va F4 (a 2026-11-29):** cerradas 4.1–4.3 (sistema de diseño), 4.4 (cola de guardado), 4.5 (primitivas), 4.6
+**Dónde va F4 (✅ cerrada el 2026-11-30):** cerradas 4.1–4.3 (sistema de diseño), 4.4 (cola de guardado), 4.5 (primitivas), 4.6
 (raíz del editor), **4.6b** (la sesión caducada llega a `/login` desde las server actions; toca el proxy de toda la app y
 añade un test estático de guardias) y **4.6c** (un documento malo u hostil no deja el proceso inservible ni bloquea el
 servidor: lista blanca, topes, presupuesto en el enrutado y un corpus hostil con test de tiempo por consumidor). La 4.7
@@ -79,8 +79,20 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   (`553281c`…`53a22af`: `descartar()` en la cola —**solo sin nada en vuelo**, lanza si no—, deshacer no cruza una versión
   bloqueada, To-Be y versión siguiente por `exclusivo`, recarga caída tras crear el To-Be = editor inerte que reintenta). 1060
   tests de Captura, 253 e2e.
-- **Siguiente: 4.13** (móvil, límites de error, React #310 y el repaso de accesibilidad de F4; lo que arrastra está en el ledger
-  del controlador). Intermitente conocido: `e2e/resumen.spec.ts:161` (C4) en la suite completa.
+- **4.13** cierre de F4 ✅ (`5ceac8f`…`4512d77` + ronda de arreglos `f0ad971`…`fb62e88`): móvil a 400 px (`e2e/movil.spec.ts`,
+  el error de guardado se lee escrito), e2e de los límites de error (`e2e/limites-error.spec.ts`, sin puerta de pruebas: reescribe
+  la respuesta RSC en el navegador), y el repaso de accesibilidad: foco que no cae al `body` (Fases, eventos, formatos,
+  decisiones, salidas, eliminar actividad, Anterior/Siguiente, «Deshacer»; `Confirmar` toma el foco en «Cancelar»), contexto de
+  fila en la Tabla, motivo de los topes con `aria-describedby` (`apagadoPorTope`/`BotonTope` en `ui.tsx`; también en el DS
+  `tablero-fases.tsx`), aviso al pegar más de lo que cabe. La recarga tras crear el To-Be solo deja de reintentar ante un
+  `{ ok: false }` del servidor. El C4 intermitente era una carrera **de la prueba** (escribía antes de la conciliación del
+  montaje): arreglado sin reintentos.
+- **Siguiente: F5** (5.1 lienzo bpmn.io, R3; 5.2 pestaña Diagrama, R2, su revisión cubre 5.1 y 5.3; 5.3 exportar).
+- **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
+  límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
+  editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
+  una app mínima: falla en 16.2.10 y 16.2.12, **no en 16.3.0+**. Detalle en la nota de la Task 4.13 del plan; lo fija tal cual
+  hoy la tercera prueba de `e2e/limites-error.spec.ts` (hay que invertirla al subir).
 
 **Cómo se trabaja (lecciones de esta sesión, no redescubrir):**
 - **Rigor por nivel de riesgo** (§3b del plan): R1 completo con revisión adversarial y re-revisión si hubo Critical o
@@ -106,6 +118,16 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   «Hasta 2000 eventos por versión», «Hasta 50 formatos por actividad», «Hasta 500 decisiones», «Hasta 20 salidas por decisión»,
   «Hasta 100 entregables por fase» y sus avisos «… admite hasta N: se guardaron/agregaron los primeros.»), el título de límite
   «la lista para pegar» y los avisos de Versiones (lista en el informe de la 4.12 del ledger).
+  Y el de la 4.13: «El To-Be se creó, pero no pudimos traerlo: recarga la página para seguir.», «Recargar la página»,
+  «Ya lo estamos intentando: espera un momento.», «Confirmado · ver estado y ficha» (botón del estado en la Tabla), las
+  descripciones de fila («ACT-04 · Investigar diferencias») y ««X» admite hasta 50.000 caracteres: se pegó solo el principio.».
+- **¿Subir Next a ≥ 16.3?** Arregla el React #310 (ver «Dónde va F4»). Al subir: `unstable_catchError` → `catchError`,
+  `unstable_retry` → `retry`, e invertir la tercera prueba de `e2e/limites-error.spec.ts`. Afecta a toda la app (y a la otra
+  sesión): decisión del usuario.
+- Accesibilidad que quedó fuera de F4 (no bloquea): a 400 px «Sin conexión · N cambios en cola» es solo un punto ámbar; el
+  motivo de un tope no lo ve quien navega con teclado sin lector (está en `title` y en texto para lector: haría falta una pista
+  visible, cambio de diseño); los campos con `maxLength` fuera de `Entrada` (textarea de «Pegar lista», nueva pregunta,
+  formulario de formato, alta de actividad) recortan un pegado sin avisar.
 - El 404 de toda la app sale en inglés («This page could not be found.»): ¿traducirlo? (afecta a toda la app).
 - Las pestañas del editor no se recorren con flechas (igual que el prototipo): ¿modelo de teclado estándar?
 - El login y `/auth/confirm` pintan texto libre de la URL en `?error=` (lo mismo que se arregló en la contraseña en la
@@ -605,10 +627,10 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F3 están cerradas y F4 va por la
-4.7: la 4.7a está implementada y verificada, pero le FALTA SU REVISIÓN combinada (R2), que
-hay que lanzar desde cero; luego la 4.7b y el resto de F4, y sigue sin pararte hasta la 8.3
-(la 8.4, el despliegue, la hacemos juntos). Lee en START-HERE «Dónde va F4» y «Cómo se
+ejecución con superpowers:subagent-driven-development. F0–F4 están cerradas (y el A* de la
+5.1, adelantado); sigue F5 desde la 5.1, y sigue sin pararte hasta la 8.3
+(la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
+del controlador (.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md). Lee en START-HERE «Dónde va F4» y «Cómo se
 trabaja» antes de empezar: el rigor va por nivel de riesgo (§3b del plan). Por tarea:
 implementador → revisión según su nivel → arreglos del mismo implementador → verificación
 tuya (tests + diff). A cada subagente pásale el rango de líneas de su tarea
