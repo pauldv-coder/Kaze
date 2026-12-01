@@ -377,8 +377,76 @@ test.describe('en la semilla', () => {
     await page.getByRole('button', { name: '1 decisión sin actividad de origen: ubícala.' }).click()
     await expect(page.locator('.ficha__cod')).toHaveText('Decisión por ubicar')
     await page.getByRole('button', { name: 'Eliminar decisión' }).click()
+    await expect(page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' })).toBeFocused()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
     await expect(page.getByRole('button', { name: 'Eliminar decisión' })).toBeFocused()
+    // Eliminarla vuelve a la ficha de una actividad (el panel se va): el foco, a su nombre (fix round 1).
+    await page.keyboard.press('Enter')
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Eliminar' }).click()
+    await expect(ficha(page).getByLabel('Nombre (verbo + objeto)')).toBeFocused()
+  })
+
+  test('«← Anterior» y «Siguiente →» no sueltan el foco al llegar a un extremo (fix round 1)', async ({ page }) => {
+    await abrirCaracterizar(page)
+    const nav = page.locator('.ficha-nav')
+    const ant = nav.getByRole('button', { name: '← Anterior' })
+    const sig = nav.getByRole('button', { name: 'Siguiente →' })
+    // En la primera, «← Anterior» se apaga sin `disabled`: se puede enfocar y no hace nada.
+    await expect(ant).toHaveAttribute('aria-disabled', 'true')
+    await expect(ant).not.toHaveAttribute('disabled')
+    const primera = await titulo(page).textContent()
+    await sig.click()
+    await expect(titulo(page)).not.toHaveText(primera!)
+    await ant.click()
+    await expect(titulo(page)).toHaveText(primera!)
+    await expect(ant).toBeFocused()
+    await expect(ant).toHaveAttribute('aria-disabled', 'true')
+    await ant.click({ force: true })
+    await expect(titulo(page)).toHaveText(primera!)
+    // Abajo, el «← Anterior» desaparece en la primera: el foco pasa al de al lado.
+    await sig.click()
+    await page.locator('.ficha-pie__b').filter({ hasText: '← Anterior' }).click()
+    await expect(titulo(page)).toHaveText(primera!)
+    await expect(page.locator('.ficha-pie__b--sig')).toBeFocused()
+    // Y arriba, «Siguiente →» al llegar a la última.
+    const rotulos = await page.locator('#ficha-ir option').allTextContents()
+    await irA(page, rotulos[rotulos.length - 2])
+    await sig.click()
+    await expect(sig).toBeFocused()
+    await expect(sig).toHaveAttribute('aria-disabled', 'true')
+    await expect(sig).not.toHaveAttribute('disabled')
+  })
+
+  test('«Eliminar actividad» y «Quitar» una salida no sueltan el foco (fix round 1)', async ({ page }) => {
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
+    const eliminar = ficha(page).getByRole('button', { name: 'Eliminar actividad' })
+    await eliminar.click()
+    const confirmar = page.getByRole('alertdialog')
+    await expect(confirmar.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(confirmar).toHaveCount(0)
+    await expect(eliminar).toBeFocused()
+    // Eliminarla abre la siguiente con el foco en su nombre.
+    await page.keyboard.press('Enter')
+    await confirmar.getByRole('button', { name: 'Eliminar' }).click()
+    await expect(titulo(page)).toHaveText((await asis()).actividades.a_revisar.nombre)
+    await expect(ficha(page).getByLabel('Nombre (verbo + objeto)')).toBeFocused()
+
+    // Las salidas de la decisión: «Quitar» deja el foco en la que ocupa su lugar y, sin ninguna, en «+ Salida».
+    const decision = seccion(page, 'Decisión')
+    await decision.getByRole('button', { name: 'Editar' }).click()
+    const editor = decision.getByRole('form', { name: 'Editar decisión' })
+    const quitar = editor.locator('table.salidas tbody').getByRole('button', { name: 'Quitar' })
+    let n = await quitar.count()
+    expect(n).toBeGreaterThanOrEqual(2)
+    while (n > 0) {
+      await quitar.first().click()
+      n--
+      await expect(quitar).toHaveCount(n)
+      if (n > 0) await expect(quitar.first()).toBeFocused()
+    }
+    await expect(editor.getByRole('button', { name: '+ Salida' })).toBeFocused()
   })
 
   test('decisiones por ubicar: una sin origen se abre desde el aviso y se ubica después de una actividad', async ({ page }) => {

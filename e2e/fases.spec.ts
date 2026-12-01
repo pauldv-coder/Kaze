@@ -135,8 +135,9 @@ test('mover y eliminar no sueltan el foco (Task 4.13): sigue en la flecha, o en 
   await page.keyboard.press('Enter')
   await expect(flecha(1, 'Preparación', 'derecha')).toBeFocused()
   await expect.poll(async () => (await fasesDe()).map(f => f.nombre)).toEqual(['Preparación', 'Cuadre', 'Cierre'])
-  // Cancelar la confirmación devuelve el foco a «Eliminar» de esa fase.
+  // La confirmación toma el foco en «Cancelar» (fix round 1); cancelarla lo devuelve a «Eliminar» de esa fase.
   await fase(page, 2, 'Cuadre').getByRole('button', { name: 'Eliminar' }).click()
+  await expect(page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' })).toBeFocused()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
   await expect(fase(page, 2, 'Cuadre').getByRole('button', { name: 'Eliminar' })).toBeFocused()
   // Eliminar la deja en «Eliminar» de la fase que ocupa su lugar…
