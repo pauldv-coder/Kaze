@@ -355,6 +355,22 @@ describe('leerAprobaciones', () => {
   })
 })
 
+describe('leerFotografiaSolicitud (Task 6.3: la ficha del Word de una versión enviada)', () => {
+  it('devuelve la fotografía del envío aunque la ficha cambie después; ajena o inexistente, null', async () => {
+    const p = await crearProcesoPrueba()
+    const enviada = (await fila(p.id)).documento as unknown as ProcesoDoc
+    const r = await enviado(p)
+    // La ficha se sigue editando con la versión en revisión (§5.4): la fotografía no cambia.
+    await guardarComoServidor(p.id, { ...enviada, objetivo: 'Otro objetivo escrito después de enviar' })
+    const f = await A.leerFotografiaSolicitud(db, r.solicitudId)
+    expect(f).toEqual(armarFotografia(enviada, 'asis', 1))
+    expect(f!.objetivo).toBe(enviada.objetivo)
+    // Sin perfil en kaze.profiles no se lee nada (RLS); una solicitud que no existe, tampoco.
+    expect(await A.leerFotografiaSolicitud(ajeno, r.solicitudId)).toBeNull()
+    expect(await A.leerFotografiaSolicitud(db, NINGUNO)).toBeNull()
+  })
+})
+
 describe('registrarManual', () => {
   it('registra a mano con via manual, el registrador y el mediodía de Bogotá del día declarado', async () => {
     const p = await crearProcesoPrueba(); const r = await enviado(p)

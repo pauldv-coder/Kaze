@@ -26,7 +26,7 @@ import {
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { crearTobe as crearTobeModelo } from '@/lib/captura/modelo'
-import { armarFotografia } from '@/lib/captura/fotografia'
+import { armarFotografia, leerFotografia, type Fotografia } from '@/lib/captura/fotografia'
 import { sanearSvg } from '@/lib/captura/svg'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
 
@@ -240,6 +240,15 @@ export async function leerAprobaciones(db: DB, procesoId: string): Promise<Solic
       comentario: x.comentario, respondida_at: x.respondida_at, via: x.via === null ? null : codigoDe(x.via, VIAS, fn),
     })),
   }))
+}
+
+/** La fotografía de la solicitud (§6.4), leída con la sesión del miembro y por la lista blanca de
+ *  `leerFotografia`. De ella sale la ficha del Word de una versión en revisión o aprobada (Task 6.3): la
+ *  ficha del documento vivo se sigue editando (§5.4). null si no existe o el miembro no la puede leer. */
+export async function leerFotografiaSolicitud(db: DB, solicitudId: string): Promise<Fotografia | null> {
+  const { data, error } = await db.from('aprobacion_solicitudes').select('fotografia').eq('id', solicitudId).maybeSingle()
+  if (error) throw error
+  return data ? leerFotografia(data.fotografia) : null
 }
 
 /* ---------- registro a mano y retiro (§6.6) ---------- */

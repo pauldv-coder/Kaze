@@ -6,7 +6,7 @@
    siguiente se congelaba. El editor lo calcula en un Web Worker (app/(app)/procesos/[id]/_components/
    revision.worker.ts); aquí va lo que no depende del navegador: el cálculo y el orden de los pedidos.
    Lógica pura: nada de `window`, `self` ni `Worker`. */
-import { generarBPMN, type AvisoBPMN, type EntradaMapa, type GeoBPMN, type Marcas, type ResultadoBPMN, type ResumenBPMN } from './generar'
+import { generarBPMN, type AvisoBPMN, type EntradaMapa, type GeoBPMN, type Marcas, type ResultadoBPMN, type ResumenBPMN, type Siguiente } from './generar'
 import { revisarDiagrama, type ResultadoRevision } from './validar'
 import type { ProcesoVista, VersionId } from '../tipos'
 
@@ -25,15 +25,16 @@ export function revisionDe(proc: ProcesoVista, version: VersionId): ResultadoRev
 export interface OpcionesLienzo { fases: boolean; entregables: boolean; numeros: boolean }
 export const OPCIONES_LIENZO: OpcionesLienzo = { fases: true, entregables: true, numeros: true }
 /** Lo que el lienzo usa de `generarBPMN`: el XML que importa, el mapa y la geometría que leen `sincronizar` y
- *  `leerAjustes`, las marcas, los avisos (sin diagrama, el primero explica por qué) y el resumen de la leyenda. */
+ *  `leerAjustes`, las marcas, los avisos (sin diagrama, el primero explica por qué) y el resumen de la leyenda.
+ *  `siguientes` (qué pasa al terminar cada actividad) lo lee el documento Word (Task 6.3, «Sigue con»). */
 export type DiagramaLienzo =
-  | { xml: string; mapa: Record<string, EntradaMapa>; geo: GeoBPMN; marcas: Marcas; avisos: AvisoBPMN[]; resumen: ResumenBPMN | null }
-  | { xml: null; mapa: Record<string, EntradaMapa>; geo: null; marcas: Partial<Marcas>; avisos: AvisoBPMN[]; resumen: null }
+  | { xml: string; mapa: Record<string, EntradaMapa>; geo: GeoBPMN; marcas: Marcas; avisos: AvisoBPMN[]; resumen: ResumenBPMN | null; siguientes: Record<string, Siguiente> }
+  | { xml: null; mapa: Record<string, EntradaMapa>; geo: null; marcas: Partial<Marcas>; avisos: AvisoBPMN[]; resumen: null; siguientes: Record<string, Siguiente> }
 
 export function lienzoDe(gen: ResultadoBPMN): DiagramaLienzo {
   return gen.xml == null || gen.geo == null
-    ? { xml: null, mapa: gen.mapa, geo: null, marcas: {}, avisos: gen.avisos, resumen: null }
-    : { xml: gen.xml, mapa: gen.mapa, geo: gen.geo, marcas: gen.marcas, avisos: gen.avisos, resumen: gen.resumen }
+    ? { xml: null, mapa: gen.mapa, geo: null, marcas: {}, avisos: gen.avisos, resumen: null, siguientes: {} }
+    : { xml: gen.xml, mapa: gen.mapa, geo: gen.geo, marcas: gen.marcas, avisos: gen.avisos, resumen: gen.resumen, siguientes: gen.siguientes }
 }
 
 const mismasOpciones = (a: OpcionesLienzo, b: OpcionesLienzo): boolean => a.fases === b.fases && a.entregables === b.entregables && a.numeros === b.numeros

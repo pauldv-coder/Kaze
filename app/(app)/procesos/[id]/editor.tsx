@@ -14,7 +14,7 @@
    - Lo de la IA y los modales fuera; las pestañas son marcadores que reemplazan las tareas 4.7–4.11
      (Resumen ya es la de verdad, Task 4.7a; Fases también, Task 4.8; Actividades, Task 4.9).
    - De los modales, solo «Pegar lista» (Task 4.9): vive aquí, como en el prototipo (app.jsx:204), y las
-     pestañas lo abren con `abrirModal`.
+     pestañas lo abren con `abrirModal`. «Exportar documento» (Task 6.3) lo abre el CTA de la cabecera.
    - El prefijo y los vínculos (cliente y A3) son columnas, no documento: viven en su propio estado, fuera
      de `cambiar` y del deshacer. El prefijo sube el rev y por eso va SIEMPRE por `cola.exclusivo`.
    - La pestaña abierta va dentro de `LimitePestana` (Task 4.6c): si revienta, el editor sigue en pie.
@@ -53,6 +53,7 @@ import { TabFases } from './_components/tab-fases'
 import { TabActividades } from './_components/tab-actividades'
 import { TabDiagrama } from './_components/tab-diagrama'
 import { ModalPegar } from './_components/modal-pegar'
+import { ModalDocumento } from './_components/modal-documento'
 
 /** `ficha`, `rechazar` (Task 5.2) y `esperado` (fix round 1 de F5): ver `OpcionesPreparar` en lib/captura/editor.ts.
  *  Con un motivo de `rechazar`, el cambio no se apila ni se guarda, y el motivo sale en el aviso: lo usa el lienzo,
@@ -191,6 +192,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const [seleccion, setSeleccion] = useState<string | null>(null)
   const [historial, setHistorial] = useState(false)
   const [modal, setModal] = useState<ModalPestana | null>(null)
+  // «Exportar documento» (Task 6.3), abierto desde el CTA de la cabecera.
+  const [documento, setDocumento] = useState(false)
   const [aviso, setAviso] = useState('')
   const [extRev, setExtRev] = useState(0)
   // Las opciones del lienzo mientras la pestaña Diagrama está montada (ella las fija y las suelta): null = no se pide.
@@ -716,9 +719,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           versiones={versiones} version={version}
           onCambiarVersion={v => { setSeleccion(null); setVista(x => ({ ...x, version: v })) }}
           onCrearTobe={local.versiones.tobe ? undefined : () => setConfTobe(true)}
-          tab={vista.tab} onCambiarTab={t => { setModal(null); ir(t) }}
+          tab={vista.tab} onCambiarTab={t => { setModal(null); setDocumento(false); ir(t) }}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
-          alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)} />
+          alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)}
+          onExportar={() => { setModal(null); setDocumento(true) }} />
         {/* Fuera de `.contenido`, que sigue `inert` mientras tanto: su botón tiene que poder pulsarse. Con una recarga
             en vuelo «Reintentar» no hace nada nuevo (`aria-disabled`, sin soltar el foco), pero lo dice. */}
         {recargaTobe && (
@@ -763,6 +767,13 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           {modal && modal.tipo === 'pegar' && (
             <LimitePestana key={'modal:' + vista.tab + ':' + version} titulo={TITULO_MODAL[modal.tipo]}>
               <ModalPegar modelo={modelo} destinoInicial={modal.destino} cambiar={cambiar} avisar={setAviso} onCerrar={() => setModal(null)} />
+            </LimitePestana>
+          )}
+          {documento && (
+            <LimitePestana key={'documento:' + version} titulo="el documento">
+              <ModalDocumento proc={local} modelo={modelo} version={version} revision={revision} solicitudes={solicitudes}
+                onCerrar={() => setDocumento(false)}
+                onVerDiagrama={() => { setDocumento(false); ir('diagrama') }} />
             </LimitePestana>
           )}
         </div>

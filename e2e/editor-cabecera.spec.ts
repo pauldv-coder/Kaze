@@ -93,13 +93,14 @@ test('B2 · íconos con nombre accesible y palabra al pasar el mouse', async ({ 
   await expect(historial).toBeFocused()
 })
 
-test('B3 · «Exportar documento» es el CTA naranja, deshabilitado hasta la 6.3', async ({ page }) => {
+test('B3 · «Exportar documento» es el CTA naranja y abre el documento (Task 6.3)', async ({ page }) => {
   await page.goto(`/procesos/${id}`)
   const cta = page.getByRole('button', { name: 'Exportar documento' })
   await expect(cta).toHaveCSS('background-color', 'rgb(217, 58, 0)')
   await expect(cta).toHaveCSS('color', 'rgb(255, 255, 255)')
-  await expect(cta).toBeDisabled()
-  await expect(cta).toHaveAttribute('title', 'Disponible pronto')
+  await expect(cta).toBeEnabled()
+  await cta.click()
+  await expect(page.getByRole('dialog', { name: 'Exportar documento del proceso' })).toBeVisible()
 })
 
 test('B4 · selector de versión con teclado', async ({ page }) => {

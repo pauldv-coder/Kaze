@@ -6,11 +6,12 @@ import {
   crearProceso, eliminarProceso, esErrorDeDominio, guardarProceso, obtenerProceso, cambiarVinculos, cambiarPrefijo,
   type ProcesoCargado, type ResultadoGuardado, type ResultadoPrefijo,
 } from '@/lib/data/procesos'
-import { crearTobe, crearVersionSiguiente, leerAprobaciones, type ResultadoVersion, type SolicitudVista } from '@/lib/data/aprobaciones'
+import { crearTobe, crearVersionSiguiente, leerAprobaciones, leerFotografiaSolicitud, type ResultadoVersion, type SolicitudVista } from '@/lib/data/aprobaciones'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-archivos'
 import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/captura/archivos'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
+import type { Fotografia } from '@/lib/captura/fotografia'
 
 // Una server action es un endpoint POST público: el gate de la página no la protege.
 // requireMiembro() (sesión + fila en kaze.profiles) va DENTRO de cada acción.
@@ -272,5 +273,23 @@ export async function urlDescargaAction(path: unknown, nombre: unknown): Promise
   } catch (e) {
     console.error('[procesos] urlDescarga falló', e)
     return { ok: false, error: errorDeDescarga(codigoDe(e), nombre) }
+  }
+}
+
+export type FotografiaLeida = { ok: true; fotografia: Fotografia }
+
+/**
+ * La fotografía de una solicitud (§6.4): de ella sale la ficha del Word de una versión en revisión o aprobada
+ * (Task 6.3), porque la ficha del documento vivo se sigue editando con la versión bloqueada (§5.4). Solo lee.
+ */
+export async function fotografiaSolicitudAction(solicitudId: unknown): Promise<FotografiaLeida | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof solicitudId !== 'string' || !UUID.test(solicitudId)) return { ok: false, error: 'Datos inválidos' }
+  try {
+    const fotografia = await leerFotografiaSolicitud(supabase, solicitudId)
+    return fotografia ? { ok: true, fotografia } : { ok: false, error: 'La versión enviada ya no está' }
+  } catch (e) {
+    console.error('[procesos] leerFotografiaSolicitud falló', e)
+    return { ok: false, error: 'No se pudo leer la versión enviada' }
   }
 }

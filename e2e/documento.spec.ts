@@ -203,14 +203,16 @@ test.describe('con errores en el diagrama', () => {
     await expect(bloqueo).toBeVisible({ timeout: 30_000 })
     await expect(bloqueo.getByText(/^No se puede exportar: el diagrama tiene un error\./)).toBeVisible()
     await expect(bloqueo.locator('.revd__i--error')).toHaveCount(1)
-    for (const b of [word(page), conAnexos(page)]) {
+    // Este proceso no tiene archivos: solo «Descargar Word».
+    await expect(conAnexos(page)).toHaveCount(0)
+    for (const b of [word(page)]) {
       await expect(b).toHaveAttribute('aria-disabled', 'true')
       const desc = await b.getAttribute('aria-describedby')
       expect(desc).toBeTruthy()
       await expect(page.locator('#' + desc!.split(' ')[0])).toHaveText(/el diagrama tiene un error/)
     }
-    await word(page).click()
-    await conAnexos(page).click()
+    // Apagado con aria-disabled (sigue enfocable): el clic llega y no hace nada.
+    await word(page).click({ force: true })
     await page.waitForTimeout(1500)
     expect(descargas).toBe(0)
     await expect(word(page)).toBeFocused()

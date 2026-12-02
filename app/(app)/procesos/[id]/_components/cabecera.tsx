@@ -29,6 +29,8 @@ export interface CabeceraProps {
   nActividades: number
   alertaActividades: boolean
   alertaDiagrama: boolean
+  /** Abre «Exportar documento» (Task 6.3). */
+  onExportar: () => void
 }
 
 export function Cabecera(p: CabeceraProps) {
@@ -48,8 +50,7 @@ export function Cabecera(p: CabeceraProps) {
         <SelectorVersion versiones={p.versiones} actual={p.version}
           onCambiar={v => { if (v === 'asis' || v === 'tobe') p.onCambiarVersion(v) }}
           onCrear={p.onCrearTobe} />
-        {/* El documento llega en la 6.3: el CTA ya ocupa su sitio. */}
-        <Boton variante="acento" className="cab-cta" disabled title="Disponible pronto">Exportar documento</Boton>
+        <Boton variante="acento" className="cab-cta" onClick={p.onExportar}>Exportar documento</Boton>
       </>}>
       <Pestanas activa={p.tab} onCambiar={t => p.onCambiarTab(t as Pestana)} items={[
         { id: 'resumen', label: 'Resumen' },
