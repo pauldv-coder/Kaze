@@ -37,6 +37,10 @@ export const BorradoresSinGuardar = createContext<RegistrarBorrador | null>(null
  *  recortó (Task 4.13). Fuera del editor, null: no se avisa. */
 export const AvisarCampo = createContext<((texto: string) => void) | null>(null)
 
+/** El id del proceso que se edita: la ficha lo necesita para subir los adjuntos de un formato (Task 6.2). Fuera
+ *  del editor, '' (y `urlSubidaAction` responde «Datos inválidos»). */
+export const ProcesoActual = createContext('')
+
 type ComoEntrada = 'input' | 'textarea'
 
 /** El nombre de un campo para un aviso: su `aria-label` o el texto de su rótulo. */

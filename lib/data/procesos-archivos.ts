@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { nombreArchivo } from '@/lib/captura/zip'
+import { MAX_ARCHIVO, TIPOS_PERMITIDOS, tipoDeSubida } from '@/lib/captura/archivos'
 
 /** Adjuntos de formatos (§4.4): bucket privado `kaze-captura`, solo URLs firmadas.
  *
@@ -17,43 +18,12 @@ import { nombreArchivo } from '@/lib/captura/zip'
  *  Capa de datos: lanza. Las server actions (Task 6.2) convierten el error en `{ ok: false, error }`. */
 
 const BUCKET = 'kaze-captura'
-export const MAX_ARCHIVO = 25 * 1024 * 1024   // = file_size_limit del bucket
 const MAX_NOMBRE = 200
 const SEGUNDOS_DESCARGA = 300
 
-/** = allowed_mime_types del bucket, en el mismo orden (un test compara la migración y el bucket vivo).
- *  Fuera, a propósito, todo lo que un navegador ejecuta o pinta como documento activo: SVG, HTML,
- *  XHTML, XML genérico, JavaScript. Storage rechaza (415) cualquier otro content-type, también un
- *  permitido con parámetros (`text/plain;charset=UTF-8`): el PUT debe llevar `tipoDeSubida(file.type)`. */
-export const TIPOS_PERMITIDOS = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.oasis.opendocument.text',
-  'application/vnd.oasis.opendocument.spreadsheet',
-  'application/vnd.oasis.opendocument.presentation',
-  'text/csv',
-  'text/plain',
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'application/zip',
-  'application/octet-stream',
-] as const
-const OCTETOS = 'application/octet-stream'
-
-/** El content-type con que el navegador debe subir un archivo de tipo `tipo` (`File.type`): el mismo,
- *  sin parámetros y en minúsculas, si está permitido; si no (o viene vacío), `application/octet-stream`,
- *  que el bucket acepta y que ningún navegador pinta. */
-export function tipoDeSubida(tipo: string | null | undefined): string {
-  const t = String(tipo ?? '').split(';')[0].trim().toLowerCase()
-  return (TIPOS_PERMITIDOS as readonly string[]).includes(t) ? t : OCTETOS
-}
+/* MAX_ARCHIVO, TIPOS_PERMITIDOS y tipoDeSubida viven en lib/captura/archivos.ts (Task 6.2): la ficha los usa en el
+   navegador, y este archivo importa `node:crypto`. Se re-exportan para quien ya los tomaba de aquí. */
+export { MAX_ARCHIVO, TIPOS_PERMITIDOS, tipoDeSubida }
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const RE_UUID = new RegExp(`^${UUID}$`)

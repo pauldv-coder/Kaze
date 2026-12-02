@@ -253,6 +253,8 @@
   .chip-sel[aria-disabled="true"], .sug[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   .fmt-form { display: flex; flex-direction: column; gap: var(--kz-spacing-3); padding: var(--kz-spacing-3); border: 2px solid var(--color-tinta); border-radius: var(--kz-radius-lg); }
   .fmt-drop { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px dashed var(--color-apagado); border-radius: var(--kz-radius-md); font-size: 12.5px; line-height: 1.5; }
+  /* Task 6.2: con una subida en vuelo, «elige uno» y «Cambiar» se apagan con aria-disabled (no sueltan el foco). */
+  .fmt-drop .kz-link[aria-disabled="true"] { opacity: .5; cursor: progress; }
   .evs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--kz-spacing-3); }
   .evs__col { display: flex; flex-direction: column; gap: var(--kz-spacing-2); min-width: 0; padding: var(--kz-spacing-3); border: 1px solid var(--color-borde); border-radius: var(--kz-radius-lg); }
   .evs__col > .kz-btn, .evs__col > .kz-row { align-self: flex-start; }

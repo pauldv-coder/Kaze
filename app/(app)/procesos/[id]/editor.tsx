@@ -45,7 +45,7 @@ import {
 } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
-import { AvisarCampo, Aviso, BorradoresSinGuardar, DocumentoAjeno } from './_components/ui'
+import { AvisarCampo, Aviso, BorradoresSinGuardar, DocumentoAjeno, ProcesoActual } from './_components/ui'
 import { useRevisionDiagrama, type DiagramaCalculado } from './_components/usar-revision'
 import { LimitePestana } from './_components/limite-pestana'
 import { TabResumen } from './_components/tab-resumen'
@@ -733,6 +733,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             )}
           </div>
         )}
+        <ProcesoActual.Provider value={id}>
         <DocumentoAjeno.Provider value={ajeno}>
         <BorradoresSinGuardar.Provider value={registrarBorrador}>
         <AvisarCampo.Provider value={setAviso}>
@@ -768,6 +769,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         </AvisarCampo.Provider>
         </BorradoresSinGuardar.Provider>
         </DocumentoAjeno.Provider>
+        </ProcesoActual.Provider>
       </div>
       <div className="brindis" role="status" aria-live="polite">{aviso && <span>{aviso}</span>}</div>
     </div>

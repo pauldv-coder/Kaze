@@ -8,6 +8,8 @@ import {
 } from '@/lib/data/procesos'
 import { crearTobe, crearVersionSiguiente, leerAprobaciones, type ResultadoVersion, type SolicitudVista } from '@/lib/data/aprobaciones'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-archivos'
+import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/captura/archivos'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 
 // Una server action es un endpoint POST público: el gate de la página no la protege.
@@ -217,4 +219,58 @@ export async function crearVersionSiguienteAction(id: unknown, version: unknown,
   }
   if (r.ok) revalidatePath('/procesos')
   return r
+}
+
+/* ---------- formatos con archivo (Task 6.2, §4.4) ---------- */
+
+/** = MAX_NOMBRE de lib/data/procesos-archivos.ts: un nombre más largo, `urlSubida` lo rechaza. */
+const MAX_NOMBRE_ARCHIVO = 200
+const esNombre = (x: unknown): x is string => typeof x === 'string' && x.trim() !== ''
+/** El código de un StorageApiError (`statusCode` es una cadena: '404'), o null. */
+const codigoDe = (e: unknown): number | null => {
+  const c = esObjeto(e) ? Number(e.statusCode ?? e.status) : NaN
+  return Number.isInteger(c) ? c : null
+}
+
+export type UrlSubida = { ok: true; path: string; signedUrl: string }
+
+/**
+ * URL firmada para que el navegador suba un archivo directo al bucket (no pasa por el servidor). El navegador
+ * ya comprueba el tamaño, pero esto es un endpoint público: más de `MAX_ARCHIVO` se rechaza aquí también, con
+ * el copy del prototipo (el bucket lo rechazaría igual, después de subir). Cada intento pide una URL nueva: la
+ * URL sirve una vez (Task 6.1). Si Storage no firma (RLS: el proceso no existe o no es visible), el genérico.
+ */
+export async function urlSubidaAction(procesoId: unknown, nombre: unknown, tamano: unknown): Promise<UrlSubida | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof procesoId !== 'string' || !UUID.test(procesoId) || !esNombre(nombre)
+      || typeof tamano !== 'number' || !Number.isSafeInteger(tamano) || tamano < 0) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  if (tamano > MAX_ARCHIVO) return { ok: false, error: avisoTamano(nombre, tamano) }
+  if (nombre.length > MAX_NOMBRE_ARCHIVO) return { ok: false, error: 'El nombre del archivo es demasiado largo: hasta ' + MAX_NOMBRE_ARCHIVO + ' caracteres.' }
+  try {
+    const r = await urlSubida(supabase, procesoId, nombre)
+    return { ok: true, path: r.path, signedUrl: r.signedUrl }
+  } catch (e) {
+    console.error('[procesos] urlSubida falló', e)
+    return { ok: false, error: errorDeSubida(null, nombre, tamano) }
+  }
+}
+
+export type UrlDescarga = { ok: true; url: string; nombre: string }
+
+/**
+ * URL firmada de descarga (5 minutos) y el nombre con que se guarda (`nombreDeDescarga`: el original sin
+ * invisibles, con la extensión de la ruta guardada). `nombre` va tal cual lo guardó el documento: la capa de
+ * datos lo sanea. Solo lee: también en una versión bloqueada.
+ */
+export async function urlDescargaAction(path: unknown, nombre: unknown): Promise<UrlDescarga | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof path !== 'string' || !esNombre(nombre) || nombre.length > MAX_NOMBRE_ARCHIVO) return { ok: false, error: 'Datos inválidos' }
+  try {
+    return { ok: true, url: await urlDescarga(supabase, path, nombre), nombre: nombreDeDescarga(nombre, path) }
+  } catch (e) {
+    console.error('[procesos] urlDescarga falló', e)
+    return { ok: false, error: errorDeDescarga(codigoDe(e), nombre) }
+  }
 }

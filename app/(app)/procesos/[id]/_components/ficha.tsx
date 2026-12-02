@@ -2,9 +2,17 @@
 
 /* La ficha de una actividad. Port de `FichaActividad` (reference/captura/prototipo/src/actividades.jsx:300-452) y
    de `SeccionFormatos` (454-555) sin cambiar textos, orden ni comportamiento. Cambios:
-   - `SeccionFormatos` sin subir ni descargar archivos (Task 4.10; llega con la 6.2, a Storage): fuera la zona
-     para soltar, «elige uno», «Cambiar» y «Descargar». Nombre, código, versión, enlace, «Usar uno ya
-     registrado» y «Quitar» funcionan. Un formato que ya trae archivo dice su nombre y tamaño.
+   - Los adjuntos de `SeccionFormatos` van a Storage (Task 6.2, §4.4), no a IndexedDB: `guardarArchivo` pide una
+     URL firmada (`urlSubidaAction`) y el navegador sube directo, con `tipoDeSubida` (un .svg va como
+     octet-stream); «Descargar» pide otra (`urlDescargaAction`) y baja el archivo con el nombre original saneado.
+     Sin `archivosPersistentes`: todo navegador «persiste». El objeto es de escritura única: «Cambiar» sube uno
+     nuevo y «Quitar» solo saca el formato del documento (el archivo queda; los huérfanos, después, §4.4).
+     Lo nuevo: mientras sube, «elige uno», «Cambiar» y «Guardar formato» se apagan (`aria-disabled`) y soltar
+     otro no hace nada (en el prototipo, dos subidas a la vez); «Cancelar» descarta la subida en vuelo (en el
+     prototipo la terminaba reabriendo el formulario); con la versión bloqueada el formulario se cierra y la
+     subida que vuelve después no entra y lo dice (`avisoBloqueada`); soltar con la versión bloqueada, con una
+     subida en vuelo o en el tope no hace nada, y tampoco deja que el navegador abra el archivo en la pestaña.
+     Los errores de red, de Storage y de la acción salen en el aviso de la sección, como el del límite.
    - «Abrir enlace» solo con un enlace http(s) (`enlaceAbrible`): el enlace es texto libre del documento.
    - Lo que el documento no admite no se guarda (spec §5.3): en «Tiempo de proceso» y «Tiempo de espera», un
      texto que no es número (el prototipo lo guardaba, y daba `estructura` y paraba los guardados); el campo
@@ -13,23 +21,28 @@
      registrado» se apagan (`aria-disabled`, sin soltar el foco) y su `title` lo dice; los textos llevan
      `maxLength`.
    - El foco: «+ Adjuntar formato» abre el formulario con el foco en «Nombre del formato», y al guardar o
-     cancelar vuelve a «+ Adjuntar formato». En el prototipo caía al `body`.
+     cancelar vuelve a «+ Adjuntar formato». Tras subir, si el foco estaba en «elige uno», pasa a «Cambiar»; tras
+     «Cambiar», a «elige uno». En el prototipo caía al `body`.
    - El relato lo narra `narrar` (lo arma la vista Caracterizar una vez por versión, Task 4.6c). */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { Boton, EstadoConfirmacion, IconoBPMN } from '@/components/kaze'
 import {
   completitud, EJECUCION, eliminarActividad, faseDe, fechaCorta, formatosDelModelo, normalizarTexto, nuevoFormato, plural,
-  ponerEnFase, roles, SECCIONES_FICHA, tieneValor,
+  ponerEnFase, roles, SECCIONES_FICHA, tieneValor, uid,
 } from '@/lib/captura/modelo'
+import { avisoTamano, codigoDeStorage, errorDeDescarga, errorDeSubida, MAX_ARCHIVO, tipoDeSubida } from '@/lib/captura/archivos'
+import { avisoBloqueada, esCorteDeRed } from '@/lib/captura/editor'
 import { TOPES } from '@/lib/captura/documento'
 import { vacioOPregunta } from '@/lib/captura/fases'
 import { porcentaje, usosDe } from '@/lib/captura/listar'
 import { enlaceAbrible, numeroDeFicha, tamanoLegible, topeFormatos } from '@/lib/captura/ficha'
 import type { ActividadSecuenciada } from '@/lib/captura/secuencia'
 import type { PasoNarrado } from '@/lib/captura/narrador'
-import type { Actividad, ProcesoVista, VersionVista } from '@/lib/captura/tipos'
+import type { Actividad, ArchivoFormato, EstadoVersion, Formato, ProcesoVista, VersionVista } from '@/lib/captura/tipos'
 import type { Cambiar } from '../editor'
-import { apagadoPorTope, Aviso, BotonTope, Campo, Confirmar, cx, NotaTope, Sugerencia } from './ui'
+import { urlDescargaAction, urlSubidaAction } from '../../actions'
+import { bajar as bajarBlob } from './descargar'
+import { apagadoPorTope, Aviso, BotonTope, Campo, Confirmar, cx, NotaTope, ProcesoActual, Sugerencia } from './ui'
 import { SeccionEventos } from './eventos'
 import { DecisionesDeActividad } from './decisiones'
 import { VistaRelato } from './relato'
@@ -213,18 +226,56 @@ export function FichaActividad({ proc, modelo, clave, seq, bloq, cambiar, onElim
 
 /* ---------- Formatos y adjuntos ---------- */
 
-interface BorradorFormato { nombre: string; codigo: string; version: string; enlace: string }
-const vacioFormato = (): BorradorFormato => ({ nombre: '', codigo: '', version: '', enlace: '' })
+interface BorradorFormato { nombre: string; codigo: string; version: string; enlace: string; archivo: ArchivoFormato | null }
+const vacioFormato = (): BorradorFormato => ({ nombre: '', codigo: '', version: '', enlace: '', archivo: null })
+
+type Subida = { ok: true; archivo: ArchivoFormato } | { ok: false; error: string }
+
+/** El cuerpo JSON de una respuesta de Storage con error, o null. */
+async function cuerpoDe(res: Response): Promise<unknown> {
+  try { return await res.json() } catch { return null }
+}
+
+/** `guardarArchivo` de archivos.js:38-46, contra Storage (Task 6.2): una URL firmada nueva para cada intento
+ *  (`urlSubidaAction`; sirve una sola vez) y el PUT directo del navegador al bucket, con `tipoDeSubida` (Task 6.1:
+ *  un tipo no permitido, o vacío, va como octet-stream). El documento guarda la referencia, no el archivo.
+ *  Lanza solo lo que lanza la acción: un corte de red o la navegación de la sesión caducada. */
+async function guardarArchivo(procesoId: string, file: File): Promise<Subida> {
+  const r = await urlSubidaAction(procesoId, file.name, file.size)
+  if (!r.ok) return r
+  let res: Response
+  try {
+    res = await fetch(r.signedUrl, { method: 'PUT', headers: { 'content-type': tipoDeSubida(file.type) }, body: file })
+  } catch {
+    return { ok: false, error: errorDeSubida(null, file.name, file.size) }
+  }
+  if (!res.ok) return { ok: false, error: errorDeSubida(codigoDeStorage(res.status, await cuerpoDe(res)), file.name, file.size) }
+  return { ok: true, archivo: { id: uid('ar'), path: r.path, nombre: file.name, tipo: file.type, tamano: file.size } }
+}
 
 interface SeccionFormatosProps {
   a: Actividad; clave: string; modelo: VersionVista; bloq: boolean; cambiar: Cambiar; etq: string; id: (x: string) => string
 }
 
 function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFormatosProps) {
+  const procesoId = useContext(ProcesoActual)
   const [form, setForm] = useState<BorradorFormato | null>(null)
   const [msg, setMsg] = useState('')
+  const [sobre, setSobre] = useState(false)
+  /** Una subida en vuelo: `enVuelo` para las guardias (sin esperar al render), `subiendo` para pintar. */
+  const [subiendo, setSubiendo] = useState(false)
+  const enVuelo = useRef(false)
+  /** Sube con «Cancelar» y «Guardar formato»: la subida en vuelo de un formulario ya cerrado no lo reabre. */
+  const turno = useRef(0)
+  /** El estado de la versión si está bloqueada, para la subida que termina después de que se bloqueó. */
+  const bloqueo = useRef<EstadoVersion | null>(null)
+  useEffect(() => { bloqueo.current = bloq ? modelo.estado : null })
+  const archivoRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLElement>(null)
   const idTope = useId()
+  // Una versión bloqueada no se edita (cambiar lo rechazaría): el formulario abierto se cierra. Durante el render,
+  // como deriva React un estado de las props; la subida en vuelo, al volver, dice por qué no entró.
+  if (bloq && form) setForm(null)
   /** Abrir enfoca «Nombre del formato»; cerrar devuelve el foco a «+ Adjuntar formato» (ver la cabecera). Lo pide
    *  el botón que se pulsó: el formulario abre y cierra solo por ellos. */
   const enfocar = useRef<'form' | 'boton' | null>(null)
@@ -232,15 +283,21 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
   /** Tras «Quitar» (Task 4.13): la posición del que se quitó. El foco va al formato que ocupa su lugar o, si no queda
    *  ninguno después, a «+ Adjuntar formato»; antes caía al `body`. */
   const trasQuitar = useRef<number | null>(null)
+  /** Task 6.2: «elige uno» y «Cambiar» se reemplazan uno a otro. Tras subir, si el foco cayó al `body` (estaba en
+   *  «elige uno»), va a «Cambiar»; tras «Cambiar», a «elige uno». Si estaba en otro campo, no se mueve. */
+  const trasArchivo = useRef<'subido' | 'cambiar' | null>(null)
   useLayoutEffect(() => {
-    const i = trasQuitar.current
     const caja = raiz.current
+    const boton = (texto: string) => Array.from(caja?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(b => b.textContent === texto)
+    const tras = trasArchivo.current
+    trasArchivo.current = null
+    if (tras === 'cambiar') boton('elige uno')?.focus()
+    else if (tras === 'subido' && (!document.activeElement || document.activeElement === document.body)) boton('Cambiar')?.focus()
+    const i = trasQuitar.current
     if (i === null || !caja) return
     trasQuitar.current = null
     const siguiente = caja.querySelectorAll<HTMLElement>('.fmt')[i]
-    const destino = siguiente
-      ? siguiente.querySelector<HTMLElement>('.fmt__acc a, .fmt__acc button')
-      : Array.from(caja.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '+ Adjuntar formato')
+    const destino = siguiente ? siguiente.querySelector<HTMLElement>('.fmt__acc a, .fmt__acc button') : boton('+ Adjuntar formato')
     destino?.focus()
   })
   useEffect(() => {
@@ -253,17 +310,44 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
     // Solo al abrir o cerrar el formulario; `id` da lo mismo en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [abierto])
-  const cerrar = () => { enfocar.current = 'boton'; setForm(null); setMsg('') }
+  const cerrar = () => { turno.current++; enfocar.current = 'boton'; setForm(null); setMsg('') }
   const lista = a.formatos || []
   const otros = formatosDelModelo(modelo).filter(f => !lista.some(x => normalizarTexto(x.codigo || x.nombre) === f.llave))
   const tope = topeFormatos(a)
   const upd = (et: string, fn: (x: Actividad) => void) => cambiar(et + ' en ' + etq, (_p, m) => { const x = m.actividades[clave]; if (x) { x.formatos = (x.formatos || []).slice(); fn(x) } })
+  const subir = async (file: File | null | undefined) => {
+    if (!file || enVuelo.current || bloq) return
+    if (file.size > MAX_ARCHIVO) { setMsg(avisoTamano(file.name, file.size)); return }
+    const t = ++turno.current
+    enVuelo.current = true
+    setSubiendo(true)
+    setMsg('Guardando «' + file.name + '»…')
+    let r: Subida
+    try {
+      r = await guardarArchivo(procesoId, file)
+    } catch (e) {
+      // La navegación de la sesión caducada (NEXT_REDIRECT) sigue hacia Next; solo un corte de red se dice aquí.
+      if (!esCorteDeRed(e)) throw e
+      r = { ok: false, error: errorDeSubida(null, file.name, file.size) }
+    } finally {
+      enVuelo.current = false
+      setSubiendo(false)
+    }
+    if (t !== turno.current) return
+    if (!r.ok) { setMsg(r.error); return }
+    // Se bloqueó mientras subía: no entra en el documento (el objeto queda huérfano en el bucket, §4.4).
+    if (bloqueo.current) { setMsg(avisoBloqueada(bloqueo.current)); return }
+    setMsg('')
+    trasArchivo.current = 'subido'
+    const meta = r.archivo
+    setForm(f => ({ ...vacioFormato(), ...f, archivo: meta, nombre: (f && f.nombre) || file.name.replace(/\.[^.]+$/, '') }))
+  }
   const guardar = (e: FormEvent) => {
     e.preventDefault()
     const f = form
-    if (!f) return
+    if (!f || enVuelo.current) return
     if (!f.nombre.trim()) { setMsg('Escribe el nombre del formato.'); return }
-    if (!tope) upd('Adjuntó «' + f.nombre.trim() + '»', x => { x.formatos.push(nuevoFormato({ nombre: f.nombre.trim(), codigo: f.codigo.trim() || null, version: f.version.trim() || null, archivo: null, enlace: f.enlace.trim() || null })) })
+    if (!tope) upd('Adjuntó «' + f.nombre.trim() + '»', x => { x.formatos.push(nuevoFormato({ nombre: f.nombre.trim(), codigo: f.codigo.trim() || null, version: f.version.trim() || null, archivo: f.archivo, enlace: f.enlace.trim() || null })) })
     cerrar()
   }
   const reusar = (llave: string) => {
@@ -271,13 +355,57 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
     if (!f || tope) return
     upd('Usó el formato «' + f.nombre + '»', x => { x.formatos.push(nuevoFormato({ nombre: f.nombre, codigo: f.codigo, version: f.version, archivo: f.archivo, enlace: f.enlace })) })
   }
-  const campo = (k: keyof BorradorFormato, sufijo: string, rotulo: string, placeholder: string, tipo?: string) => form && (
+  /** `bajar` de actividades.jsx:487-493, contra Storage: una URL firmada (`urlDescargaAction`, que también da el
+   *  nombre saneado) y la descarga del navegador. También en una versión bloqueada: solo lee. */
+  const bajar = async (f: Formato) => {
+    const ar = f.archivo
+    if (!ar) return
+    setMsg('')
+    let r: Awaited<ReturnType<typeof urlDescargaAction>>
+    try {
+      r = await urlDescargaAction(ar.path, ar.nombre)
+    } catch (e) {
+      if (!esCorteDeRed(e)) throw e
+      setMsg(errorDeDescarga(null, ar.nombre)); return
+    }
+    if (!r.ok) { setMsg(r.error); return }
+    let datos: Blob
+    try {
+      const res = await fetch(r.url)
+      if (!res.ok) { setMsg(errorDeDescarga(codigoDeStorage(res.status, await cuerpoDe(res)), ar.nombre)); return }
+      datos = await res.blob()
+    } catch {
+      setMsg(errorDeDescarga(null, ar.nombre)); return
+    }
+    const b = bajarBlob(r.nombre, datos)
+    if (!b.ok) setMsg(b.msg)
+  }
+  // Soltar un archivo: como en el prototipo, sobre toda la sección y aunque el formulario esté cerrado (lo abre).
+  // No con la versión bloqueada, con una subida en vuelo ni, con el formulario cerrado, en el tope. Aun entonces el
+  // `dragover` se cancela: si no, el navegador abriría el archivo en la pestaña y el editor se iría.
+  const aceptaSoltar = !bloq && !subiendo && (form !== null || !tope)
+  const conArchivos = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files')
+  const soltar = (e: DragEvent) => {
+    e.preventDefault()
+    setSobre(false)
+    if (!aceptaSoltar) return
+    const file = e.dataTransfer?.files?.[0]
+    if (file) void subir(file)
+  }
+  const campo = (k: Exclude<keyof BorradorFormato, 'archivo'>, sufijo: string, rotulo: string, placeholder: string, tipo?: string) => form && (
     <div className="campo"><label className="campo__rot" htmlFor={id(sufijo)}>{rotulo}</label>
       <input id={id(sufijo)} className="kz-input" type={tipo} maxLength={TOPES.texto} value={form[k]}
         onChange={e => setForm({ ...form, [k]: e.target.value })} placeholder={placeholder} /></div>
   )
   return (
-    <section ref={raiz} className="ficha__sec" aria-label="Formatos y adjuntos">
+    <section ref={raiz} className={cx('ficha__sec', sobre && 'ficha__sec--sobre')} aria-label="Formatos y adjuntos"
+      onDragOver={e => {
+        if (!conArchivos(e)) return
+        e.preventDefault()
+        if (aceptaSoltar) setSobre(true)
+        else e.dataTransfer.dropEffect = 'none'
+      }}
+      onDragLeave={() => setSobre(false)} onDrop={soltar}>
       <h3 className="ficha__st">Formatos y adjuntos<span className="ficha__sn">{lista.length ? plural(lista.length, 'formato', 'formatos') : 'ninguno'}</span></h3>
       {lista.length === 0 && !form && <p className="nota">Los formatos, plantillas o tablas que se usan en esta actividad. Quedan en el anexo del documento y la tarea lleva una hoja en el diagrama.</p>}
       {lista.length > 0 && (
@@ -292,6 +420,7 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
                   <span className="fmt__meta">{f.archivo ? f.archivo.nombre + ' · ' + tamanoLegible(f.archivo.tamano) : f.enlace ? 'Enlace' : 'Sin archivo adjunto'}</span>
                 </div>
                 <div className="kz-row fmt__acc">
+                  {f.archivo && <button type="button" className="kz-link" onClick={() => { void bajar(f) }}>Descargar</button>}
                   {enlace && <a className="kz-link" href={enlace} target="_blank" rel="noopener noreferrer">Abrir enlace</a>}
                   {!bloq && <button type="button" className="kz-link" onClick={() => { trasQuitar.current = i; upd('Quitó «' + f.nombre + '»', x => { x.formatos = x.formatos.filter(y => y.id !== f.id) }) }}>Quitar</button>}
                 </div>
@@ -314,13 +443,22 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
       )}
       {form && (
         <form className="fmt-form" onSubmit={guardar} aria-label="Adjuntar formato">
+          <div className="fmt-drop">
+            <IconoBPMN nombre="hoja" tamano={20} />
+            {form.archivo
+              ? <span><b>{form.archivo.nombre}</b> · {tamanoLegible(form.archivo.tamano)} <button type="button" className="kz-link" aria-disabled={subiendo || undefined}
+                  onClick={() => { if (enVuelo.current) return; trasArchivo.current = 'cambiar'; setForm({ ...form, archivo: null }) }}>Cambiar</button></span>
+              : <span>Suelta aquí el archivo o <button type="button" className="kz-link" aria-disabled={subiendo || undefined}
+                  onClick={() => { if (!enVuelo.current) archivoRef.current?.click() }}>elige uno</button> (hasta 25 MB). También puedes dejar solo un enlace.</span>}
+            <input ref={archivoRef} type="file" className="kz-sr" tabIndex={-1} aria-hidden="true" onChange={e => { void subir(e.target.files?.[0]); e.target.value = '' }} />
+          </div>
           <div className="rejilla-3">
             {campo('nombre', 'fmn', 'Nombre del formato', 'Formato de conciliación bancaria')}
             {campo('codigo', 'fmc', 'Código', 'FT-CON-01')}
             {campo('version', 'fmv', 'Versión', '3')}
           </div>
           {campo('enlace', 'fme', 'Enlace (opcional)', 'https://… donde vive la versión vigente', 'url')}
-          <div className="kz-row"><Boton tamano="sm" variante="primario" type="submit">Guardar formato</Boton><Boton tamano="sm" type="button" onClick={cerrar}>Cancelar</Boton></div>
+          <div className="kz-row"><Boton tamano="sm" variante="primario" type="submit" aria-disabled={subiendo || undefined}>Guardar formato</Boton><Boton tamano="sm" type="button" onClick={cerrar}>Cancelar</Boton></div>
         </form>
       )}
       {msg && <p className="nota" role="status">{msg}</p>}

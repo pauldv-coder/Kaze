@@ -423,6 +423,19 @@ test.describe('en la semilla', () => {
     await expect(form).toHaveCount(0)
     await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
     expect((await act('a_registrar')).formatos.every(f => f.archivo === null)).toBe(true)
+
+    // «Cancelar» con la subida en vuelo la descarta: al volver no reabre el formulario.
+    const ret = await retenerSubidas(page)
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    await elegir(form, FORMATO)
+    await expect.poll(() => ret.retenidas).toBe(1)
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(form).toHaveCount(0)
+    ret.soltar()
+    await expect.poll(async () => (await archivosE2E(id!)).length).toBe(2)
+    await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('status')).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
   })
 
   test('F4 · un archivo de más de 25 MB no se sube: lo dice con el copy del prototipo', async ({ page }) => {
