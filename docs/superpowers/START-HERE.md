@@ -28,7 +28,7 @@
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
-| F6 Documento y Storage | 6.1–6.3 | ⬜ |
+| F6 Documento y Storage | 6.1–6.3 | 🔄 **6.1 ✅**; 6.2 y 6.3 implementadas (`734cbc0`…`49fdbe0`), **falta su revisión conjunta (R2)** — 1586 tests, 356 e2e |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
@@ -99,8 +99,19 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   «Ficha» (la pestaña Actividades es la ruta equivalente); el lienzo ignora gestos sin avisar mientras llega su diagrama (~0,5 s
   en 200 pasos); `__KZ_PRUEBA`/`__kzModeler` (puerta de las pruebas, heredada del prototipo) va en el bundle de producción:
   solo expone el lienzo en el propio navegador; documentada donde se fija.
-- **Siguiente: F6** (6.1 bucket `kaze-captura`, R1, migración con timestamp posterior a la última; 6.2 formatos —recupera la
-  zona de soltar y «Descargar»—; 6.3 Word/.zip, su puerta usa `revisionBloquea`).
+- **F6 (pausada el 2026-12-01 por el límite semanal de uso):**
+  - **6.1** bucket `kaze-captura` ✅ (R1, `928b0c7`…`12c72b9`, migración `20261201124823`): privado, 25 MiB, lista de tipos
+    permitidos (nada que el navegador ejecute: ni SVG, ni HTML, ni XML genérico); los miembros solo leen y crean
+    (**escritura única**: sin update ni delete, y la policy de insert rechaza copiar y mover por la forma del `metadata`);
+    nombre de descarga saneado y con la extensión guardada. Dos rondas de arreglos tras la revisión adversarial.
+  - **6.2** formatos con archivo, implementada (`734cbc0`, `71ce65b`): zona de soltar, «elige uno», «Cambiar» y «Descargar»
+    contra Storage; constantes puras en `lib/captura/archivos.ts`.
+  - **6.3** Word y .zip, implementada (`ef7c404`, `49fdbe0`): `lib/captura/word.ts` + `modal-documento.tsx`; el .docx se arma en
+    un Web Worker por exportación (Turbopack recuerda un chunk que falló: sin worker nuevo, «Reintentar» no recargaba
+    `docx`); el XML del diagrama sale de un worker aparte; la ficha de una versión en revisión o aprobada sale de su
+    fotografía (`leerFotografiaSolicitud`); puerta: `revisionBloquea`.
+  - **Siguiente: la revisión conjunta R2 de 6.2 + 6.3** (`7189160..49fdbe0`; informes `task-6.2-report.md` y
+    `task-6.3-report.md` del ledger), arreglos, verificación y F6 ✅. Luego **F7**.
 - **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
   límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
   editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
@@ -134,6 +145,13 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   Y el de la 4.13: «El To-Be se creó, pero no pudimos traerlo: recarga la página para seguir.», «Recargar la página»,
   «Ya lo estamos intentando: espera un momento.», «Confirmado · ver estado y ficha» (botón del estado en la Tabla), las
   descripciones de fila («ACT-04 · Investigar diferencias») y ««X» admite hasta 50.000 caracteres: se pegó solo el principio.».
+- Copy nuevo de la 6.2: «No se pudo subir «X». Vuelve a intentarlo.», «No se pudo subir «X»: ese tipo de archivo no se
+  admite.», «El nombre del archivo es demasiado largo: hasta 200 caracteres.», «El archivo «X» ya no está guardado.». Y de
+  la 6.3: «Reintentar»; «Revisando el diagrama…», «Trayendo la versión enviada…», «No se puede exportar: el diagrama tiene
+  un error.» / «… N errores.»; «N archivo(s) adjunto(s) no se pudo/pudieron traer y no va(n) en el .zip.»; «No se pudo
+  traer la versión enviada…», «La versión enviada ya no está», «No se pudo leer la versión enviada».
+- **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
+  mostraba la solicitud abierta («Pendiente» / «Pidió cambios»). ¿Se recupera?
 - **¿Subir Next a ≥ 16.3?** Arregla el React #310 (ver «Dónde va F4»). Al subir: `unstable_catchError` → `catchError`,
   `unstable_retry` → `retry`, e invertir la tercera prueba de `e2e/limites-error.spec.ts`. Afecta a toda la app (y a la otra
   sesión): decisión del usuario.
@@ -668,8 +686,10 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F5 están cerradas; sigue F6 desde
-la 6.1, y sigue sin pararte hasta la 8.3
+ejecución con superpowers:subagent-driven-development. F0–F5 están cerradas; de F6, la 6.1
+está cerrada y la 6.2 y la 6.3 implementadas: falta su revisión conjunta (R2, 7189160..49fdbe0).
+Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
+(mcp__ccd_session_mgmt__get_usage) y para con un relevo limpio si no alcanza
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
 del controlador (.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md). Lee en START-HERE «Dónde va F4» y «Cómo se
 trabaja» antes de empezar: el rigor va por nivel de riesgo (§3b del plan). Por tarea:
