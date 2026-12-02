@@ -185,3 +185,42 @@ export async function retirarE2E(solicitud: string): Promise<void> {
   if (r.error) throw r.error
   if (r.data !== 'ok') throw new Error('aprobacion_retirar: ' + JSON.stringify(r.data))
 }
+
+/* ---------- adjuntos de formatos (Task 6.2) ---------- */
+
+/** El bucket de los adjuntos (§4.4). Un miembro no puede borrar ni reemplazar objetos (escritura única,
+ *  Task 6.1): los e2e que suben limpian con el cliente de servicio, o el bucket local crece en cada corrida. */
+const almacen = () => adminDb().storage.from('kaze-captura')
+
+export interface ObjetoE2E { path: string; tipo: string; tamano: number }
+
+/** Los objetos de `procesos/<id>/` (rutas `procesos/<id>/<uuid>/<nombre>`), con el content-type y el tamaño
+ *  que guardó Storage. Sin orden garantizado: el uuid de cada subida es aleatorio. */
+export async function archivosE2E(procesoId: string): Promise<ObjetoE2E[]> {
+  const raiz = `procesos/${procesoId}`
+  const { data: carpetas, error } = await almacen().list(raiz, { limit: 1000 })
+  if (error) throw error
+  const out: ObjetoE2E[] = []
+  for (const c of carpetas) {
+    const { data, error: e } = await almacen().list(`${raiz}/${c.name}`, { limit: 1000 })
+    if (e) throw e
+    for (const o of data) out.push({ path: `${raiz}/${c.name}/${o.name}`, tipo: String(o.metadata?.mimetype), tamano: Number(o.metadata?.size) })
+  }
+  return out
+}
+
+/** Borra todos los objetos del proceso. Va en el `afterEach` de quien sube, antes de borrar el proceso. */
+export async function borrarArchivosE2E(procesoId: string): Promise<void> {
+  const paths = (await archivosE2E(procesoId)).map(o => o.path)
+  if (!paths.length) return
+  const { error } = await almacen().remove(paths)
+  if (error) throw error
+}
+
+/** Sube un objeto como lo dejaría `urlSubida` + el PUT del navegador, y devuelve su ruta. */
+export async function subirArchivoE2E(procesoId: string, nombre: string, datos: Buffer, tipo: string): Promise<string> {
+  const path = `procesos/${procesoId}/${crypto.randomUUID()}/${nombre}`
+  const { error } = await almacen().upload(path, datos, { contentType: tipo })
+  if (error) throw error
+  return path
+}

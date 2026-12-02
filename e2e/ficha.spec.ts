@@ -1,13 +1,19 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { crearProcesoE2E, borrarProcesoE2E, borrarProcesosPorNombreE2E, escribirDocumentoE2E, leerProcesoE2E } from './_datos'
+import { readFileSync } from 'node:fs'
+import {
+  abrirSolicitudSinRevE2E, archivosE2E, borrarArchivosE2E, crearProcesoE2E, borrarProcesoE2E, borrarProcesosPorNombreE2E, enviarARevisionE2E,
+  escribirDocumentoE2E, idDeAccion, leerProcesoE2E, subirArchivoE2E,
+} from './_datos'
 import { completitud } from '@/lib/captura/modelo'
+import { MAX_ARCHIVO, PATRON_RUTA } from '@/lib/data/procesos-archivos'
 import type { Actividad, Evento, Version } from '@/lib/captura/tipos'
 
 /* Task 4.10 · Actividades · 2 Caracterizar: la ficha, sus eventos, sus decisiones y su relato (ESCENARIOS A4,
-   F1–F3 y F5–F7; F4 sin subir ni descargar archivos, que llega con la 6.2), las decisiones por ubicar, la
-   primera actividad marcada sin que se pida y los topes del documento (spec §5.3) en la ficha. Corre en los
-   dos proyectos: a 400 px la lista de la izquierda no se ve y se navega con el selector «Actividad». Cada
-   prueba crea su propio proceso. */
+   F1–F7), las decisiones por ubicar, la primera actividad marcada sin que se pida y los topes del documento
+   (spec §5.3) en la ficha. Corre en los dos proyectos: a 400 px la lista de la izquierda no se ve y se navega con
+   el selector «Actividad». Cada prueba crea su propio proceso.
+   Task 6.2: F4 con archivos (subir a Storage y descargar). Lo subido se borra con el cliente de servicio al
+   terminar cada prueba: un miembro no puede borrar (escritura única, Task 6.1). */
 
 let id: string | null = null
 /** El del proceso que A4 crea desde la lista: si falla antes de leer el id de la URL, se borra por nombre. */
@@ -24,7 +30,7 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 test.afterEach(async () => {
-  if (id) await borrarProcesoE2E(id)
+  if (id) { await borrarArchivosE2E(id); await borrarProcesoE2E(id) }
   else if (nombreNuevo) await borrarProcesosPorNombreE2E(nombreNuevo)
   id = null; nombreNuevo = null
 })
@@ -70,6 +76,54 @@ async function apagado(control: Locator, porque: string) {
   // Y lo dice también al lector de pantalla, no solo en el `title` (Task 4.13).
   await expect(control).toHaveAccessibleDescription(porque)
   await expect(control).toHaveAttribute('aria-describedby', /.+/)
+}
+
+/* ---------- formatos con archivo (Task 6.2) ---------- */
+
+const FORMATO = 'e2e/fixtures/formato.xlsx'
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+const RE_RUTA = new RegExp(PATRON_RUTA)
+const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+const brindis = (page: Page) => page.locator('.brindis')
+
+/** Cuenta lo que sale hacia Storage (el PUT) y hacia `urlSubidaAction` (con el manifiesto del build) desde que se llama. */
+function vigilarSubidas(page: Page) {
+  const accion = idDeAccion('urlSubidaAction')
+  const n = { puts: 0, firmas: 0 }
+  page.on('request', q => {
+    if (q.method() === 'PUT' && q.url().includes('/storage/v1/object/upload/sign/kaze-captura/')) n.puts++
+    if (accion && q.method() === 'POST' && q.headers()['next-action'] === accion) n.firmas++
+  })
+  return n
+}
+/** Retiene los PUT a Storage hasta `soltar()`: una subida en vuelo. */
+async function retenerSubidas(page: Page) {
+  let soltar!: () => void
+  const suelto = new Promise<void>(r => { soltar = r })
+  const estado = { retenidas: 0, soltar: () => soltar() }
+  await page.route('**/storage/v1/object/upload/sign/**', async route => {
+    if (route.request().method() === 'PUT') { estado.retenidas++; await suelto }
+    await route.continue()
+  })
+  return estado
+}
+/** «elige uno» con el teclado, y el archivo en el selector que abre. */
+async function elegir(form: Locator, archivo: string | { name: string; mimeType: string; buffer: Buffer }) {
+  const boton = form.getByRole('button', { name: 'elige uno' })
+  await boton.focus()
+  const [selector] = await Promise.all([form.page().waitForEvent('filechooser'), boton.press('Enter')])
+  await selector.setFiles(archivo)
+}
+/** Arrastra y suelta un archivo sobre `zona`, como el navegador: `dragover` con 'Files' y después `drop`. */
+async function soltarArchivo(zona: Locator, nombre: string, datos: Buffer, tipo: string, op: { soloEncima?: boolean } = {}) {
+  const dt = await zona.page().evaluateHandle(({ nombre, b64, tipo }) => {
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+    const t = new DataTransfer()
+    t.items.add(new File([bytes], nombre, { type: tipo }))
+    return t
+  }, { nombre, b64: datos.toString('base64'), tipo })
+  await zona.dispatchEvent('dragover', { dataTransfer: dt })
+  if (!op.soloEncima) await zona.dispatchEvent('drop', { dataTransfer: dt })
 }
 
 test.describe('en la semilla', () => {
@@ -219,9 +273,6 @@ test.describe('en la semilla', () => {
     await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
     const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
     await expect(form.getByLabel('Nombre del formato')).toBeFocused()
-    // Subir y descargar archivos llega con la 6.2: ni la zona para soltar ni el selector de archivo.
-    await expect(form.locator('input[type="file"]')).toHaveCount(0)
-    await expect(form.getByRole('button', { name: 'elige uno' })).toHaveCount(0)
     await form.getByRole('button', { name: 'Guardar formato' }).click()
     await expect(formatos.getByRole('status')).toHaveText('Escribe el nombre del formato.')
     await form.getByLabel('Nombre del formato').fill('Lista de chequeo del cierre')
@@ -250,6 +301,227 @@ test.describe('en la semilla', () => {
     await expect.poll(async () => (await act('a_revisar')).formatos.map(f => f.codigo)).toEqual(['FT-CON-01', 'FT-CON-03', 'FT-CON-02'])
     await formatos.locator('.fmt').filter({ hasText: 'FT-CON-01' }).getByRole('button', { name: 'Quitar' }).click()
     await expect.poll(async () => (await act('a_revisar')).formatos.map(f => f.codigo)).toEqual(['FT-CON-03', 'FT-CON-02'])
+  })
+
+  test('F4 · «+ Adjuntar formato» sube formato.xlsx con FT-CON-03, y «Descargar» baja el mismo archivo con su nombre', async ({ page }) => {
+    const bytes = readFileSync(FORMATO)
+    const n = vigilarSubidas(page)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    const zona = form.locator('.fmt-drop')
+    await expect(zona).toHaveText('Suelta aquí el archivo o elige uno (hasta 25 MB). También puedes dejar solo un enlace.')
+    await elegir(form, FORMATO)
+    await expect(zona).toHaveText('formato.xlsx · 2 KB Cambiar')
+    // «elige uno» se fue con la subida: el foco pasa a «Cambiar», no al body.
+    await expect(form.getByRole('button', { name: 'Cambiar' })).toBeFocused()
+    // Como en el prototipo, el nombre del archivo sin extensión llena «Nombre del formato» si está vacío.
+    await expect(form.getByLabel('Nombre del formato')).toHaveValue('formato')
+    await form.getByLabel('Nombre del formato').fill('Lista de chequeo del cierre')
+    await form.getByLabel('Código').fill('FT-CON-03')
+    await form.getByRole('button', { name: 'Guardar formato' }).click()
+    await expect(form).toHaveCount(0)
+    await expect(formatos.locator('.fmt__nom')).toHaveText(['FT-CON-01 Formato de conciliación bancaria · v3', 'FT-CON-03 Lista de chequeo del cierre'])
+    await expect(formatos.locator('.fmt__meta')).toHaveText(['Sin archivo adjunto', 'formato.xlsx · 2 KB'])
+
+    // En el documento: la referencia al objeto, no el archivo.
+    await expect.poll(async () => (await act('a_revisar')).formatos.length).toBe(2)
+    const archivo = (await act('a_revisar')).formatos[1].archivo!
+    expect(archivo).toEqual({ id: expect.stringMatching(/^ar_/), path: expect.stringMatching(RE_RUTA), nombre: 'formato.xlsx', tipo: XLSX, tamano: bytes.length })
+    expect(archivo.path.startsWith(`procesos/${id}/`)).toBe(true)
+    // En el bucket: ese objeto, con su content-type y su tamaño.
+    expect(await archivosE2E(id!)).toEqual([{ path: archivo.path, tipo: XLSX, tamano: bytes.length }])
+    expect(n.puts).toBe(1)
+
+    // «Descargar» baja el mismo archivo, con el nombre original; el foco se queda en el botón.
+    const fila = formatos.locator('.fmt').filter({ hasText: 'FT-CON-03' })
+    const descargar = fila.getByRole('button', { name: 'Descargar' })
+    await expect(formatos.locator('.fmt').filter({ hasText: 'FT-CON-01' }).getByRole('button', { name: 'Descargar' })).toHaveCount(0)
+    const [bajada] = await Promise.all([page.waitForEvent('download'), descargar.click()])
+    expect(bajada.suggestedFilename()).toBe('formato.xlsx')
+    expect(readFileSync(await bajada.path())).toEqual(bytes)
+    await expect(descargar).toBeFocused()
+    await expect(formatos.getByRole('status')).toHaveCount(0)
+  })
+
+  test('F4 · mientras sube no se sube otro ni se guarda; «Cambiar» sube un objeto nuevo; un .svg va como octet-stream', async ({ page }) => {
+    const n = vigilarSubidas(page)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    const zona = form.locator('.fmt-drop')
+    const ret = await retenerSubidas(page)
+    await elegir(form, { name: 'dibujo.svg', mimeType: 'image/svg+xml', buffer: SVG })
+    await expect.poll(() => ret.retenidas).toBe(1)
+    await expect(formatos.getByRole('status')).toHaveText('Guardando «dibujo.svg»…')
+    // En vuelo: «elige uno» y «Guardar formato» quedan apagados sin soltar el foco, y soltar otro no hace nada.
+    const elige = form.getByRole('button', { name: 'elige uno' })
+    await expect(elige).toHaveAttribute('aria-disabled', 'true')
+    await expect(elige).toBeFocused()
+    await expect(form.getByRole('button', { name: 'Guardar formato' })).toHaveAttribute('aria-disabled', 'true')
+    await form.getByLabel('Nombre del formato').fill('Plantilla del cierre')
+    await form.getByRole('button', { name: 'Guardar formato' }).click({ force: true })
+    await expect(form).toHaveCount(1)
+    await soltarArchivo(formatos, 'otro.pdf', Buffer.from('%PDF-1.4'), 'application/pdf')
+    let abrioSelector = false
+    page.once('filechooser', () => { abrioSelector = true })
+    await elige.click({ force: true })
+    ret.soltar()
+    await expect(zona).toHaveText('dibujo.svg · 1 KB Cambiar')
+    expect(abrioSelector).toBe(false)
+    expect(n.puts).toBe(1)
+    // Lo escrito durante la subida se queda.
+    await expect(form.getByLabel('Nombre del formato')).toHaveValue('Plantilla del cierre')
+    // El SVG no se guarda como algo que el navegador pinte: octet-stream.
+    const [svg] = await archivosE2E(id!)
+    expect(svg.tipo).toBe('application/octet-stream')
+
+    // «Cambiar» vuelve a la zona (el foco a «elige uno») y el archivo nuevo es un objeto nuevo: el anterior no se toca.
+    await form.getByRole('button', { name: 'Cambiar' }).click()
+    await expect(zona).toContainText('Suelta aquí el archivo o elige uno')
+    await expect(elige).toBeFocused()
+    await elegir(form, FORMATO)
+    await expect(zona).toHaveText('formato.xlsx · 2 KB Cambiar')
+    await expect(form.getByRole('button', { name: 'Cambiar' })).toBeFocused()
+    await form.getByRole('button', { name: 'Guardar formato' }).click()
+    await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
+    await expect.poll(async () => (await act('a_revisar')).formatos.length).toBe(2)
+    const archivo = (await act('a_revisar')).formatos[1].archivo!
+    expect([archivo.nombre, archivo.tipo]).toEqual(['formato.xlsx', XLSX])
+    const objetos = await archivosE2E(id!)
+    expect(objetos.map(o => o.path).sort()).toEqual([svg.path, archivo.path].sort())
+    expect(archivo.path).not.toBe(svg.path)
+    expect(n.puts).toBe(2)
+    if (idDeAccion('urlSubidaAction')) expect(n.firmas).toBe(2)
+
+    // «Quitar» lo quita del documento; el archivo se queda en el bucket (escritura única, §4.4).
+    await formatos.locator('.fmt').filter({ hasText: 'Plantilla del cierre' }).getByRole('button', { name: 'Quitar' }).click()
+    await expect.poll(async () => (await act('a_revisar')).formatos.length).toBe(1)
+    expect(await archivosE2E(id!)).toHaveLength(2)
+  })
+
+  test('F4 · soltar un archivo sobre «Formatos y adjuntos» abre el formulario con él', async ({ page }) => {
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await soltarArchivo(formatos, 'formato.xlsx', readFileSync(FORMATO), XLSX, { soloEncima: true })
+    await expect(formatos).toHaveClass(/ficha__sec--sobre/)
+    await formatos.dispatchEvent('dragleave')
+    await expect(formatos).not.toHaveClass(/ficha__sec--sobre/)
+    await soltarArchivo(formatos, 'formato.xlsx', readFileSync(FORMATO), XLSX)
+    await expect(formatos).not.toHaveClass(/ficha__sec--sobre/)
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    await expect(form.locator('.fmt-drop')).toHaveText('formato.xlsx · 2 KB Cambiar')
+    await expect(form.getByLabel('Nombre del formato')).toHaveValue('formato')
+    // «Cancelar» lo descarta: el documento no cambia, y el foco vuelve a «+ Adjuntar formato».
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
+    expect((await act('a_registrar')).formatos.every(f => f.archivo === null)).toBe(true)
+  })
+
+  test('F4 · un archivo de más de 25 MB no se sube: lo dice con el copy del prototipo', async ({ page }) => {
+    const n = vigilarSubidas(page)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    await elegir(form, { name: 'grande.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(26 * 1024 * 1024) })
+    await expect(formatos.getByRole('status')).toHaveText('«grande.pdf» pesa 26,0 MB: el límite es 25 MB.')
+    await expect(form.locator('.fmt-drop')).toContainText('Suelta aquí el archivo o elige uno')
+    await expect(form.getByRole('button', { name: 'elige uno' })).toBeFocused()
+    expect(n).toEqual({ puts: 0, firmas: 0 })
+    expect(await archivosE2E(id!)).toEqual([])
+  })
+
+  test('urlSubidaAction: el servidor también rechaza más de 25 MB y lo que no es un tamaño', async ({ page }) => {
+    const accion = idDeAccion('urlSubidaAction')
+    test.skip(!accion, 'sin manifiesto del build (correr contra `next start`)')
+    const llamar = async (args: unknown[]) => {
+      const r = await page.request.post(`/procesos/${id}`, {
+        headers: { 'next-action': accion!, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component' }, data: JSON.stringify(args),
+      })
+      expect(r.status()).toBe(200)
+      return r.text()
+    }
+    const grande = await llamar([id, 'grande.pdf', 26 * 1024 * 1024])
+    expect(grande).toContain('«grande.pdf» pesa 26,0 MB: el límite es 25 MB.')
+    expect(grande).not.toContain('signedUrl')
+    expect(await llamar([id, 'justo.pdf', MAX_ARCHIVO])).toContain('signedUrl')
+    for (const t of [-1, 1.5, '10', null]) expect(await llamar([id, 'x.pdf', t])).toContain('Datos inválidos')
+    expect(await llamar(['no-es-uuid', 'x.pdf', 10])).toContain('Datos inválidos')
+    // Firmar no crea el objeto.
+    expect(await archivosE2E(id!)).toEqual([])
+  })
+
+  test('F4 · en una versión en revisión no se adjunta, cambia ni quita, pero sí se descarga', async ({ page }) => {
+    const bytes = readFileSync(FORMATO)
+    const d = await doc()
+    const path = await subirArchivoE2E(id!, 'formato.xlsx', bytes, XLSX)
+    d.versiones.asis.actividades.a_revisar.formatos[0].archivo = { id: 'ar_e2e', path, nombre: 'Conciliación marzo.xlsx', tipo: XLSX, tamano: bytes.length }
+    await escribirDocumentoE2E(id!, d)
+    await enviarARevisionE2E(id!)
+    const n = vigilarSubidas(page)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await expect(formatos.locator('.fmt__meta')).toHaveText(['Conciliación marzo.xlsx · 2 KB'])
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toHaveCount(0)
+    await expect(formatos.getByRole('button', { name: 'Quitar' })).toHaveCount(0)
+    await soltarArchivo(formatos, 'otro.xlsx', bytes, XLSX)
+    await expect(formatos).not.toHaveClass(/ficha__sec--sobre/)
+    await expect(formatos.getByRole('form', { name: 'Adjuntar formato' })).toHaveCount(0)
+    const [bajada] = await Promise.all([page.waitForEvent('download'), formatos.getByRole('button', { name: 'Descargar' }).click()])
+    expect(bajada.suggestedFilename()).toBe('Conciliación marzo.xlsx')
+    expect(readFileSync(await bajada.path())).toEqual(bytes)
+    expect(n).toEqual({ puts: 0, firmas: 0 })
+    expect(await archivosE2E(id!)).toHaveLength(1)
+  })
+
+  test('F4 · si la versión se bloquea con el formulario abierto, el formato no entra', async ({ page }) => {
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    await elegir(form, FORMATO)
+    await expect(form.locator('.fmt-drop')).toHaveText('formato.xlsx · 2 KB Cambiar')
+    await form.getByLabel('Código').fill('FT-CON-03')
+    // Otra persona la envió a revisión sin que este editor lo sepa todavía.
+    await abrirSolicitudSinRevE2E(id!)
+    await form.getByRole('button', { name: 'Guardar formato' }).click()
+    await expect(brindis(page)).toContainText('Esta versión está en revisión: crea una versión nueva para editarla.')
+    await expect(formatos.locator('.fmt__nom')).toHaveText(['FT-CON-01 Formato de conciliación bancaria · v3'])
+    await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toHaveCount(0)
+    expect((await act('a_revisar')).formatos.map(f => f.codigo)).toEqual(['FT-CON-01'])
+  })
+
+  test('F4 · una subida en vuelo cuando la versión se bloquea no escribe en ella, y lo dice', async ({ page }) => {
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    const ret = await retenerSubidas(page)
+    await elegir(form, FORMATO)
+    await expect.poll(() => ret.retenidas).toBe(1)
+    // Otra persona la envía a revisión; el editor se entera al guardar otro campo.
+    await abrirSolicitudSinRevE2E(id!)
+    await page.getByLabel('Departamento', { exact: true }).fill('Tesorería')
+    await page.getByLabel('Departamento', { exact: true }).press('Tab')
+    await expect(brindis(page)).toContainText('Esta versión está en revisión: crea una versión nueva para editarla.')
+    await expect(form).toHaveCount(0)
+    ret.soltar()
+    await expect(formatos.getByRole('status')).toHaveText('Esta versión está en revisión: crea una versión nueva para editarla.')
+    await expect(form).toHaveCount(0)
+    await expect(formatos.locator('.fmt__nom')).toHaveText(['FT-CON-01 Formato de conciliación bancaria · v3'])
+    expect((await act('a_revisar')).formatos.map(f => f.archivo)).toEqual([null])
   })
 
   test('F5 · la decisión se captura al final de la ficha de su origen', async ({ page }) => {
@@ -669,6 +941,12 @@ test.describe('topes', () => {
     })
     await expect.poll(async () => (await act('a_registrar')).formatos.length).toBe(50)
     await expect(formatos.locator('.fmt')).toHaveCount(50)
+    // Soltar un archivo tampoco abre el formulario ni sube nada.
+    const n = vigilarSubidas(page)
+    await soltarArchivo(formatos, 'formato.xlsx', readFileSync(FORMATO), XLSX)
+    await expect(formatos).not.toHaveClass(/ficha__sec--sobre/)
+    await expect(formatos.getByRole('form', { name: 'Adjuntar formato' })).toHaveCount(0)
+    expect(n).toEqual({ puts: 0, firmas: 0 })
   })
 
   test('con 500 decisiones, «+ Agregar decisión» se apaga; con 20 salidas, «+ Salida» también, sin soltar el foco', async ({ page }) => {
