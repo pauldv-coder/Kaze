@@ -224,3 +224,39 @@ export async function subirArchivoE2E(procesoId: string, nombre: string, datos: 
   if (error) throw error
   return path
 }
+
+/* ---------- versión aprobada con visto bueno (Task 6.3) ---------- */
+
+/** Pone el As-Is v1 en revisión como el servidor, con visto bueno de Marta Ríos y aprobación final de Rosa Álvarez
+ *  (los dos con su cargo), enviado por Carmen Vidal. Devuelve la solicitud. Se usa antes de abrir el editor. */
+export async function enviarConVoboE2E(id: string): Promise<string> {
+  const db = adminDb()
+  const { data: p, error } = await db.from('procesos').select('rev, documento').eq('id', id).single()
+  if (error) throw error
+  const persona = (etapa: 'vobo' | 'final', contacto: number, nombre: string, cargo: string, codigo: string) =>
+    ({ etapa, orden: 1, contacto_num: contacto, nombre, cargo, area: 'Contabilidad', correo: 'e2e@ejemplo.co', codigo, codigo_hash: hashCodigo(codigo) })
+  const r = await db.rpc('aprobacion_enviar', {
+    p_proceso: id, p_version: 'asis', p_rev: p.rev, p_con_vobo: true, p_token: nuevoToken(),
+    p_fotografia: armarFotografia(p.documento as unknown as ProcesoDoc, 'asis', 1) as never, p_svg: null as never,
+    p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
+    p_personas: [persona('vobo', 1, 'Marta Ríos', 'Analista contable', 'CBM-01-P3GM'), persona('final', 3, 'Rosa Álvarez', 'Jefe de contabilidad', 'CBM-03-R4TN')] as never,
+  })
+  if (r.error) throw r.error
+  const sol = (r.data as { solicitud?: string }).solicitud
+  if (!sol) throw new Error('aprobacion_enviar: ' + JSON.stringify(r.data))
+  return sol
+}
+
+/** Todas las personas de la solicitud aprueban por el enlace, visto bueno primero: la versión queda aprobada. */
+export async function aprobarTodosE2E(solicitud: string): Promise<void> {
+  const db = adminDb()
+  const { data, error } = await db.from('aprobacion_personas').select('id, etapa, orden')
+    .eq('solicitud_id', solicitud).order('etapa', { ascending: false }).order('orden').order('id')
+  if (error) throw error
+  for (const per of data) {
+    const r = await db.rpc('aprobacion_registrar', { p_solicitud: solicitud, p_persona: per.id, p_decision: 'aprobado',
+      p_comentario: null as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })
+    if (r.error) throw r.error
+    if (r.data !== 'ok') throw new Error('aprobacion_registrar: ' + JSON.stringify(r.data))
+  }
+}
