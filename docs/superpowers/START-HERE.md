@@ -697,12 +697,12 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F5 están cerradas; de F6, la 6.1
-está cerrada y la 6.2 y la 6.3 implementadas y revisadas (R2): falta su ronda de arreglos,
-escrita con lo que hay que hacer y lo diferido en
-.superpowers/sdd/2026-09-24-kaze-captura-procesos/task-6.2-6.3-findings-r1.md (Important I1: la
-puerta del Word lee una revisión vieja). Tras los arreglos, verifica (sin re-revisión: R2 sin
-Critical), marca F6 ✅ y sigue con F7.
+ejecución con superpowers:subagent-driven-development. F0–F6 están cerradas (HEAD esperado:
+el commit que deja este prompt, o posterior). Sigue con F7 desde la 7.1 (R1: implementador →
+revisión combinada + adversarial → arreglos → re-revisión si hubo Critical/Important). Lleva al
+implementador de la 7.1 lo anotado para ella en el ledger («Task 7.1: carry»: recargar las
+solicitudes junto con el proceso tras enviar). Medida de esta sesión: una ronda de arreglos de
+F6 gastó ~43 % del límite de 5 horas; una tarea R1 entera no cabe con menos de ~50 % libre.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
 (mcp__ccd_session_mgmt__get_usage) y para con un relevo limpio si no alcanza
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
