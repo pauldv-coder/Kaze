@@ -110,8 +110,9 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
     un Web Worker por exportación (Turbopack recuerda un chunk que falló: sin worker nuevo, «Reintentar» no recargaba
     `docx`); el XML del diagrama sale de un worker aparte; la ficha de una versión en revisión o aprobada sale de su
     fotografía (`leerFotografiaSolicitud`); puerta: `revisionBloquea`.
-  - **Siguiente: la revisión conjunta R2 de 6.2 + 6.3** (`7189160..49fdbe0`; informes `task-6.2-report.md` y
-    `task-6.3-report.md` del ledger), arreglos, verificación y F6 ✅. Luego **F7**.
+  - Revisión conjunta R2 de 6.2 + 6.3 hecha: 6.2 aprobable (menores), 6.3 con una Important (la puerta del Word/.zip lee
+    la revisión del editor, que puede ser de otra copia: debe usar la que calcula el worker del propio modal).
+  - **Siguiente: la ronda de arreglos** (`task-6.2-6.3-findings-r1.md` del ledger), verificación y F6 ✅. Luego **F7**.
 - **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
   límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
   editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
@@ -150,6 +151,8 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   la 6.3: «Reintentar»; «Revisando el diagrama…», «Trayendo la versión enviada…», «No se puede exportar: el diagrama tiene
   un error.» / «… N errores.»; «N archivo(s) adjunto(s) no se pudo/pudieron traer y no va(n) en el .zip.»; «No se pudo
   traer la versión enviada…», «La versión enviada ya no está», «No se pudo leer la versión enviada».
+- **F7: participantes en la fotografía.** El «Elaboró» del Word sale de los participantes vivos (la fotografía no los
+  guarda): en una versión aprobada puede cambiar después. ¿Guardarlos en la fotografía al enviar?
 - **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
   mostraba la solicitud abierta («Pendiente» / «Pidió cambios»). ¿Se recupera?
 - **¿Subir Next a ≥ 16.3?** Arregla el React #310 (ver «Dónde va F4»). Al subir: `unstable_catchError` → `catchError`,
@@ -687,7 +690,11 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
 ejecución con superpowers:subagent-driven-development. F0–F5 están cerradas; de F6, la 6.1
-está cerrada y la 6.2 y la 6.3 implementadas: falta su revisión conjunta (R2, 7189160..49fdbe0).
+está cerrada y la 6.2 y la 6.3 implementadas y revisadas (R2): falta su ronda de arreglos,
+escrita con lo que hay que hacer y lo diferido en
+.superpowers/sdd/2026-09-24-kaze-captura-procesos/task-6.2-6.3-findings-r1.md (Important I1: la
+puerta del Word lee una revisión vieja). Tras los arreglos, verifica (sin re-revisión: R2 sin
+Critical), marca F6 ✅ y sigue con F7.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
 (mcp__ccd_session_mgmt__get_usage) y para con un relevo limpio si no alcanza
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
