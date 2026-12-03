@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
-import { adminDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, type DB } from './_captura'
+import { adminDb, sesionDe, crearProcesoPrueba, crearSolicitudPrueba, limpiarProcesos, registrarProceso, clienteAndrade, docSemilla, type DB } from './_captura'
 
 /* Una server action es un endpoint POST PÚBLICO: el gate de la página no la protege, lo que la
    protege es requireMiembro() DENTRO de la acción. Este archivo existe porque ese gate no lo
@@ -21,7 +21,8 @@ vi.mock('server-only', () => ({}))
 const NAV = 'NEXT_REDIRECT_SIMULADO'
 vi.mock('next/navigation', () => ({ redirect: vi.fn((url: string) => { throw new Error(`${NAV}:${url}`) }) }))
 
-import { crearProcesoAction, crearTobeAction, crearVersionSiguienteAction, eliminarProcesoAction } from '@/app/(app)/procesos/actions'
+import { crearProcesoAction, crearTobeAction, crearVersionSiguienteAction, eliminarProcesoAction, enviarARevisionAction } from '@/app/(app)/procesos/actions'
+import { revalidatePath } from 'next/cache'
 
 let db: DB, userId: string
 const comoMiembro = () => { gate.responder = () => ({ user: { id: userId }, perfil: { id: userId, nombre: 'Carmen', iniciales: 'CV', rol: 'admin' }, supabase: db }) }
@@ -203,5 +204,90 @@ describe('crearTobeAction y crearVersionSiguienteAction', () => {
     const id = '00000000-0000-4000-8000-000000000000'
     expect(await crearTobeAction(id, 0)).toEqual({ ok: false, error: 'No se pudo crear el To-Be' })
     expect(await crearVersionSiguienteAction(id, 'asis', 0)).toEqual({ ok: false, error: 'No se pudo crear la versión nueva' })
+  })
+})
+
+/* Task 7.1 (§6.1 paso 2). La capa de datos (tests/data/aprobaciones.test.ts) ya prueba las reglas, la fotografía, el
+   saneo y los códigos de `enviarARevision`; aquí, lo que añade la acción: el gate antes que nada, la validación de
+   la entrada (se DEVUELVE, sin lanzar y sin llegar a la base) y el genérico si la capa lanza. */
+describe('enviarARevisionAction', () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect x="1" y="1" width="8" height="8"/></svg>'
+  const SEL = { conVobo: true, vobo: ['u_marta', 'u_carlos'], final: ['u_rosa', 'u_laura'] }
+  const fila = async (id: string) => (await adminDb().from('procesos').select('rev').eq('id', id).single()).data!
+  const solicitudes = async (id: string) =>
+    (await adminDb().from('aprobacion_solicitudes').select('id, estado, diagrama_svg').eq('proceso_id', id)).data!
+
+  it('sin pasar el gate no envía nada', async () => {
+    const p = await crearProcesoPrueba()
+    comoIntruso()
+    expect((await capturar(() => enviarARevisionAction(p.id, 'asis', p.rev, SEL, SVG)))?.message).toMatch(/miembro/)
+    expect(await solicitudes(p.id)).toEqual([])
+    expect((await fila(p.id)).rev).toBe(p.rev)
+  })
+
+  it('exige el gate ANTES de mirar los datos', async () => {
+    comoIntruso()
+    expect((await capturar(() => enviarARevisionAction('no-es-un-uuid', 'v9', 'x', null, 42)))?.message).toMatch(/miembro/)
+    expect(gate.llamadas).toBe(1)
+  })
+
+  it('una entrada mala se DEVUELVE como error, sin lanzar y sin llegar a la base', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    const invalido = { ok: false, error: 'Datos inválidos' }
+    const largo = (n: number) => Array.from({ length: n }, (_, i) => 'u_' + i)
+    const malas: [unknown, unknown, unknown, unknown, unknown][] = [
+      ['-'.repeat(36), 'asis', p.rev, SEL, SVG], [p.id.toUpperCase(), 'asis', p.rev, SEL, SVG], [null, 'asis', p.rev, SEL, SVG],
+      [p.id, 'ASIS', p.rev, SEL, SVG], [p.id, null, p.rev, SEL, SVG], [p.id, ['asis'], p.rev, SEL, SVG],
+      [p.id, 'asis', -1, SEL, SVG], [p.id, 'asis', 1.5, SEL, SVG], [p.id, 'asis', String(p.rev), SEL, SVG], [p.id, 'asis', null, SEL, SVG],
+      [p.id, 'asis', p.rev, null, SVG], [p.id, 'asis', p.rev, 'sel', SVG], [p.id, 'asis', p.rev, [], SVG],
+      [p.id, 'asis', p.rev, { ...SEL, conVobo: 'true' }, SVG], [p.id, 'asis', p.rev, { vobo: [], final: ['u_rosa'] }, SVG],
+      [p.id, 'asis', p.rev, { ...SEL, vobo: 'u_marta' }, SVG], [p.id, 'asis', p.rev, { ...SEL, final: null }, SVG],
+      [p.id, 'asis', p.rev, { ...SEL, final: ['u_rosa', 42] }, SVG], [p.id, 'asis', p.rev, { ...SEL, final: [''] }, SVG],
+      [p.id, 'asis', p.rev, { ...SEL, final: ['x'.repeat(201)] }, SVG],
+      [p.id, 'asis', p.rev, { ...SEL, final: largo(151) }, SVG], [p.id, 'asis', p.rev, { ...SEL, vobo: largo(151) }, SVG],
+      [p.id, 'asis', p.rev, SEL, 42], [p.id, 'asis', p.rev, SEL, undefined], [p.id, 'asis', p.rev, SEL, { svg: SVG }],
+    ]
+    for (const [id, v, rev, sel, svg] of malas) expect(await enviarARevisionAction(id, v, rev, sel, svg), JSON.stringify([id, v, rev, sel, svg]).slice(0, 120)).toEqual(invalido)
+    expect(await solicitudes(p.id)).toEqual([])
+    expect((await fila(p.id)).rev).toBe(p.rev)
+  })
+
+  it('con datos buenos envía: la solicitud con el SVG saneado, el rev nuevo y la lista revalidada', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    vi.mocked(revalidatePath).mockClear()
+    const r = await enviarARevisionAction(p.id, 'asis', p.rev, SEL, SVG)
+    expect(r).toEqual({ ok: true, solicitudId: expect.any(String), rev: p.rev + 1 })
+    expect(await solicitudes(p.id)).toEqual([{ id: (r as { solicitudId: string }).solicitudId, estado: 'revision', diagrama_svg: expect.stringContaining('<rect') }])
+    expect(revalidatePath).toHaveBeenCalledWith('/procesos')
+    // Con el rev viejo, `rev`, y nada más cambia.
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, SVG)).toEqual({ ok: false, error: 'rev' })
+    expect(await solicitudes(p.id)).toHaveLength(1)
+  })
+
+  it('un id de contacto largo pero válido para el documento (hasta TOPES.id) se puede enviar', async () => {
+    const doc = docSemilla(); doc.nombre = 'TEST · ids largos'
+    const largo = 'u_' + 'r'.repeat(198)
+    doc.participantes.find(c => c.id === 'u_rosa')!.id = largo
+    const p = await crearProcesoPrueba(adminDb(), { documento: doc as never })
+    comoMiembro()
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, { ...SEL, final: [largo, 'u_laura'] }, SVG)).toMatchObject({ ok: true })
+  })
+
+  it('los bloqueos y códigos de la capa se devuelven tal cual (sin aprobador final; versión sin crear)', async () => {
+    const p = await crearProcesoPrueba()
+    comoMiembro()
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, { ...SEL, final: [] }, SVG)).toEqual({ ok: false, bloqueos: ['sin_final'] })
+    expect(await enviarARevisionAction(p.id, 'tobe', p.rev, SEL, SVG)).toEqual({ ok: false, error: 'sin_version' })
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, null)).toMatchObject({ ok: true })
+  })
+
+  it('si la capa de datos lanza, el error sale como genérico, devuelto', async () => {
+    gate.responder = () => ({
+      user: { id: userId }, perfil: { id: userId, nombre: 'Carmen', iniciales: 'CV', rol: 'admin' },
+      supabase: { from: () => { throw new Error('permission denied for table procesos') } },
+    })
+    expect(await enviarARevisionAction('00000000-0000-4000-8000-000000000000', 'asis', 0, SEL, SVG)).toEqual({ ok: false, error: 'No se pudo enviar a revisión' })
   })
 })

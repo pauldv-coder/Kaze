@@ -260,3 +260,25 @@ export async function aprobarTodosE2E(solicitud: string): Promise<void> {
     if (r.data !== 'ok') throw new Error('aprobacion_registrar: ' + JSON.stringify(r.data))
   }
 }
+
+/* ---------- enviar a revisión desde la pestaña (Task 7.1) ---------- */
+
+/** Las solicitudes del proceso con lo que guardó el envío: el SVG saneado, la fotografía y las personas (visto bueno
+ *  primero, por orden). De la más vieja a la más nueva. */
+export async function solicitudesE2E(procesoId: string): Promise<{
+  id: string; estado: string; ronda: number; con_vobo: boolean; diagrama_svg: string | null; fotografia: unknown
+  personas: { etapa: string; nombre: string; decision: string }[]
+}[]> {
+  const db = adminDb()
+  const { data, error } = await db.from('aprobacion_solicitudes').select('id, estado, ronda, con_vobo, diagrama_svg, fotografia')
+    .eq('proceso_id', procesoId).order('numero').order('ronda').order('id')
+  if (error) throw error
+  const out = []
+  for (const s of data) {
+    const p = await db.from('aprobacion_personas').select('etapa, nombre, decision').eq('solicitud_id', s.id)
+      .order('etapa', { ascending: false }).order('orden').order('id')
+    if (p.error) throw p.error
+    out.push({ ...s, personas: p.data })
+  }
+  return out
+}
