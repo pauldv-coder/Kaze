@@ -23,12 +23,18 @@
    - Task 4.7b: la pestaña y la versión iniciales salen de la URL del cliente (`useSearchParams`), no del
      `searchParams` del servidor; un campo con el foco se resincroniza cuando llega un documento ajeno
      (`DocumentoAjeno`); `beforeunload` ve el borrador de un campo; y tras Atrás/Adelante no se edita hasta
-     conciliar. */
+     conciliar.
+   - Task 7.1: la pestaña Aprobación es la de verdad (`TabAprobacion`). «Enviar a revisión» sube el rev: va por
+     `cola.exclusivo` (`enviarARevision`, con `enviarCopia` de lib/captura/envio.ts) con el contenido `inert`, y no
+     reinicia la historia: la versión enviada queda en revisión en todas sus copias y deshacer la respeta (4.12). */
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
+import { mismoJson } from '@/lib/captura/json'
+import type { Seleccion } from '@/lib/captura/aprobacion'
+import { enviarCopia, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import {
@@ -41,7 +47,8 @@ import type { ProcesoDoc, ProcesoVista, VersionId, VersionVista } from '@/lib/ca
 import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
 import {
-  cambiarPrefijoAction, cambiarVinculosAction, crearTobeAction, crearVersionSiguienteAction, guardarProcesoAction, recargarProcesoAction, revisionProcesoAction,
+  cambiarPrefijoAction, cambiarVinculosAction, crearTobeAction, crearVersionSiguienteAction, enviarARevisionAction, guardarProcesoAction, recargarProcesoAction,
+  revisionProcesoAction,
 } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
@@ -52,6 +59,9 @@ import { TabResumen } from './_components/tab-resumen'
 import { TabFases } from './_components/tab-fases'
 import { TabActividades } from './_components/tab-actividades'
 import { TabDiagrama } from './_components/tab-diagrama'
+import { TabAprobacion } from './_components/tab-aprobacion'
+import { calcularDiagramaDocumento } from './_components/diagrama-documento'
+import { svgDelDiagrama } from './_components/lienzo'
 import { ModalPegar } from './_components/modal-pegar'
 import { ModalDocumento } from './_components/modal-documento'
 
@@ -72,6 +82,9 @@ export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fa
 
 /** Los modales que abren las pestañas (app.jsx:31, `setModal`). Sin la IA, solo «Pegar lista». */
 export type ModalPestana = { tipo: 'pegar'; destino: string }
+
+/** Lo que la pestaña Aprobación envía (Task 7.1): la versión, la selección y lo que ya calculó de la copia que ve. */
+export interface EnvioPestana { version: VersionId; seleccion: Seleccion; previo: DiagramaDeCopia | null }
 
 /** Las columnas `client_id` y `project_id` del proceso (§5.5). */
 export interface Vinculos { clientId: string; projectId: string | null }
@@ -96,6 +109,14 @@ export interface ComunPestana {
   /** Por `cola.exclusivo` (spec §5.2): espera a que se guarde lo pendiente, y lo que se edite mientras
    *  viaja sale después, con el rev nuevo. */
   cambiarPrefijo: (prefijo: string) => Promise<CambioPrefijo>
+  /** «Enviar … a revisión» (Task 7.1): por `cola.exclusivo`, con el contenido `inert` mientras tanto (`ocupado`).
+   *  true si entró (la versión ya está en revisión y la lista trae su solicitud). No rechaza nunca. */
+  enviarARevision: (e: EnvioPestana) => Promise<boolean>
+  /** Trae el proceso y sus solicitudes (la pestaña Aprobación al montarse y con «Actualizar»). `pedida`: la pidió el
+   *  usuario, y si falla se le avisa. */
+  actualizarAprobacion: (pedida: boolean) => Promise<void>
+  /** Una acción que sube el rev está en vuelo (crear una versión, enviar a revisión): el contenido está `inert`. */
+  ocupado: boolean
 }
 
 export interface EditorProps {
@@ -128,11 +149,12 @@ const redOLanzar = (e: unknown): typeof SIN_RED => { if (esCorteDeRed(e)) return
 const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
 
 /** `ajeno`: el servidor cambió fuera de la cola (la acción del prefijo o la de una versión respondió
- *  conflicto o error); `sinAviso`: quien la pide ya avisó, y su aviso no se pisa. `version`: se creó el To-Be
+ *  conflicto o error; la pestaña Aprobación trae las respuestas, Task 7.1); `sinAviso`: quien la pide ya avisó, y su
+ *  aviso no se pisa; `pedida`: la pidió el usuario («Actualizar»), y si falla se avisa; `alFallar`: no se pudo traer. `version`: se creó el To-Be
  *  o la versión siguiente (Task 4.12); `callada`: si falla, no se avisa (lo hace el aviso de reintento).
  *  `estructura`: un guardado se rechazó con `estructura` sin un campo fuera de tope (revisión de la 4.12). */
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
-  | { tipo: 'ajeno'; sinAviso?: boolean } | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
+  | { tipo: 'ajeno'; sinAviso?: boolean; pedida?: boolean; alFallar?: () => void } | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
 /** Por qué no se pudo traer el proceso: un corte de red, otra excepción (un 500 de la acción, un 502/504 del proxy:
  *  reintentar puede servir en los dos) o la respuesta del servidor (`{ ok: false, error }`: no). */
 type FalloRecarga = 'red' | 'excepcion' | { error: string }
@@ -145,7 +167,7 @@ const paraDeReintentar = (f: FalloRecarga | undefined): f is { error: string } =
 type RecargaTobe = { tipo: 'esperando'; enVuelo: boolean } | { tipo: 'perdido'; error: string }
 /** Las recargas que no responden a algo que el usuario está mirando: si fallan, no se avisa. */
 const callada = (m: Recarga): boolean =>
-  m.tipo === 'conciliar' || m.tipo === 'ajeno' || m.tipo === 'estructura' || (m.tipo === 'version' && m.callada === true)
+  m.tipo === 'conciliar' || (m.tipo === 'ajeno' && !m.pedida) || m.tipo === 'estructura' || (m.tipo === 'version' && m.callada === true)
 /** Espera antes del reintento número `i` de la recarga tras crear el To-Be: 1, 2, 4 y 8 s, y de ahí 8 s. */
 const esperaRecarga = (i: number): number => Math.min(8000, 1000 * 2 ** i)
 /** Aviso fijo mientras el To-Be creado no se pudo traer (revisión de la 4.12). */
@@ -168,10 +190,6 @@ const TITULO_PESTANA: Record<Pestana, string> = {
   resumen: 'el resumen', fases: 'las fases', actividades: 'las actividades', diagrama: 'el diagrama', aprobacion: 'la aprobación',
 }
 const TITULO_MODAL: Record<ModalPestana['tipo'], string> = { pegar: 'la lista para pegar' }
-
-function Marcador({ titulo }: { titulo: string } & Partial<ComunPestana>) {
-  return <div className="tarjeta"><h2 className="tarjeta__t">{titulo}</h2></div>
-}
 
 export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, proyectos, yo, cargaId }: EditorProps) {
   const id = inicial.id
@@ -255,15 +273,17 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         relanzar(e)           // la sesión caducada: que Next navegue a /login
         if (motivo.tipo === 'version') motivo.alFallar?.('excepcion')
       }
+      if (motivo.tipo === 'ajeno') motivo.alFallar?.()
       return false
     }
     if (!r.ok) {
       if (!callada(motivo)) setAviso(r.error + '.')
       if (motivo.tipo === 'version') motivo.alFallar?.({ error: r.error })
+      if (motivo.tipo === 'ajeno') motivo.alFallar?.()
       return false
     }
     const cola = colaRef.current
-    if (!cola) return false      // desmontado mientras viajaba
+    if (!cola) { if (motivo.tipo === 'ajeno') motivo.alFallar?.(); return false }      // desmontado mientras viajaba
     const p = r.proceso
     // Las columnas no están en el documento ni en la historia: lo del servidor manda siempre.
     setPrefijo(p.prefijo)
@@ -320,7 +340,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         if (!motivo.sinAviso) setAviso(AVISO_TOBE_CURADO)
         return true
       }
-      if (p.rev === cola.rev) fijarHist(conInfo(histRef.current, infoDeCargado(p)))
+      // Solo si número o estado cambiaron (Task 7.1): la pestaña Aprobación recarga al montarse, y una copia nueva
+      // (otra identidad) sin cambios haría recalcular su revisión y fallar un envío en curso («el proceso cambió»).
+      if (p.rev === cola.rev && !mismoJson(infoDe(histRef.current.local), infoDeCargado(p))) fijarHist(conInfo(histRef.current, infoDeCargado(p)))
       setSolicitudes(r.solicitudes)
       return false
     }
@@ -617,6 +639,57 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     }
   }, [id, recargar, reemplazarDocumento, hastaAdoptar])
 
+  /** «Enviar … a revisión» (Task 7.1, §6.1). Sube el rev: por `cola.exclusivo`, como crear una versión, y con el
+   *  contenido `inert` mientras tanto. `enviarCopia` revisa y dibuja la copia en pantalla al pulsar y, si al tomar la
+   *  cola ya no es esa, no envía. Con el ok NO se reinicia la historia (nota de F4): la recarga trae la solicitud y el
+   *  estado nuevo para todas las copias (`conInfo`), y deshacer respeta la versión enviada (4.12). Si la recarga falla,
+   *  el estado se completa a mano: lo que hizo el servidor se sabe. Con un error, su aviso y, si el servidor pudo
+   *  cambiar, la recarga (sin pisar el aviso). Nunca rechaza: lo que no es de red se relanza fuera. */
+  const enviarARevision = useCallback(async (e: EnvioPestana): Promise<boolean> => {
+    const cola = colaRef.current
+    if (!cola || creandoRef.current) return false
+    creandoRef.current = true
+    setCreando(true)
+    try {
+      let res: EnvioLeido
+      try {
+        res = await enviarCopia({
+          copia: histRef.current.local, version: e.version, seleccion: e.seleccion, previo: e.previo,
+          vigente: () => histRef.current.local,
+          calcular: (c, v) => calcularDiagramaDocumento(c, v).promesa,
+          dibujar: svgDelDiagrama,
+          exclusivo: fn => cola.exclusivo(fn),
+          enviar: (rev, sel, svg) => enviarARevisionAction(id, e.version, rev, sel, svg),
+          esCorteDeRed,
+        })
+      } catch (err) {
+        relanzar(err)         // la sesión caducada: que Next navegue a /login
+        return false
+      }
+      if (!res.ok) {
+        setAviso(res.error)
+        if (res.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
+        return false
+      }
+      let fallo = false
+      await recargar({ tipo: 'ajeno', sinAviso: true, alFallar: () => { fallo = true } })
+      const info = infoDe(histRef.current.local)
+      const v = info[e.version]
+      if (fallo && colaRef.current && v) fijarHist(conInfo(histRef.current, { ...info, [e.version]: { ...v, estado: 'revision' } }))
+      return true
+    } finally {
+      creandoRef.current = false
+      setCreando(false)
+    }
+  }, [id, fijarHist, recargar])
+
+  /** La pestaña Aprobación, al montarse y con «Actualizar». Mientras una acción que sube el rev viaja, no: ella recarga al
+   *  terminar, y una recarga cruzada podría tomar por ajeno el rev que ella misma subió. */
+  const actualizarAprobacion = useCallback(async (pedida: boolean): Promise<void> => {
+    if (creandoRef.current) return
+    await recargar({ tipo: 'ajeno', pedida })
+  }, [recargar])
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const t = e.target instanceof HTMLElement ? e.target : null
@@ -696,7 +769,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
     solicitudes, clientes, proyectos, yo,
-    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo }
+    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, ocupado: creando }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
   const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])
@@ -759,7 +832,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
             {vista.tab === 'actividades' && <TabActividades {...comun} />}
             {vista.tab === 'fases' && <TabFases {...comun} />}
             {vista.tab === 'diagrama' && <TabDiagrama {...comun} />}
-            {vista.tab === 'aprobacion' && <Marcador key={version} titulo="Aprobación" {...comun} />}
+            {vista.tab === 'aprobacion' && <TabAprobacion key={version} {...comun} />}
           </LimitePestana>
           {/* El modal, con su propio límite: si revienta, el aviso sale aquí, bajo la pestaña, y el editor sigue en
               pie. Cambiar de pestaña lo cierra (con el modal abierto no se llega a las pestañas), así que el «prueba

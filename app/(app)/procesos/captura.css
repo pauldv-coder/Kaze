@@ -479,6 +479,8 @@
   /* Aprobación */
   .aprob-vobo { margin: var(--kz-spacing-3) 0; font-weight: 600; }
   .selper { margin-bottom: var(--kz-spacing-3); }
+  /* Un fieldset (Task 7.1): su legend no es un elemento flex y no recibe el `gap` de `.campo`. */
+  .selper > legend { margin-bottom: 6px; }
   .selper__caja { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .selper__chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--color-borde); border-radius: var(--kz-radius-full); background: var(--color-blanco); font-size: 13px; line-height: 18px; }
   .selper__cargo { color: var(--color-apagado); }

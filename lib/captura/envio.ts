@@ -27,6 +27,8 @@ export const SIN_REVISION = 'No se pudo revisar el diagrama: mientras tanto no s
 
 /** «El diagrama tiene un error / N errores: corrígelos antes de enviarlo.» (aprobar.jsx:227, su primera frase). */
 export const textoErrores = (n: number): string => 'El diagrama tiene ' + (n === 1 ? 'un error' : n + ' errores') + ': corrígelos antes de enviarlo.'
+/** «Una persona no puede estar en las dos etapas: Marta Ríos.» (aprobar.jsx:216). */
+export const textoRepetidos = (nombres: string[]): string => 'Una persona no puede estar en las dos etapas: ' + nombres.join(', ') + '.'
 
 /** El texto de cada bloqueo. Los que el prototipo dice (sin_final, repetidos, errores) van con su texto; sin
  *  actividades, con el de `avisos()` para ese caso; el resto es copy nuevo. Sin datos (`repetidos` sin nombres,
@@ -79,7 +81,7 @@ export function estadoEnvio(doc: Pick<ProcesoDoc, 'participantes'>, m: Pick<Vers
   const regla = (b: BloqueoEnvio) => (bloqueos.includes(b) ? b : null)
   const primera = regla('sin_actividades') ?? regla('sin_final') ?? regla('vobo_vacio') ?? regla('repetidos') ?? regla('demasiadas_personas')
   const motivo = !contactos.length ? SIN_CONTACTOS
-    : primera === 'repetidos' ? 'Una persona no puede estar en las dos etapas: ' + repetidos.join(', ') + '.'
+    : primera === 'repetidos' ? textoRepetidos(repetidos)
     : primera ? TEXTO_BLOQUEO[primera]
     : revision.tipo === 'calculando' ? REVISANDO
     : revision.tipo === 'fallo' ? SIN_REVISION
