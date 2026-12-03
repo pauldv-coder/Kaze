@@ -11,7 +11,8 @@ import path from 'node:path'
 
 /* Task 6.3 · El documento Word y el .zip con anexos (ESCENARIOS §I, I1–I7). Corre contra `next start` (el build): el
    generador (`docx`) va en su propio chunk, que se busca en .next/static por una cadena que solo tiene esa librería.
-   Cada grupo crea su proceso en `beforeAll` y lo borra (con sus archivos del bucket) en `afterAll`. */
+   Cada grupo crea su proceso (en `beforeAll`, o en `beforeEach` si tiene más de un escenario: ver abajo) y lo borra con
+   sus archivos del bucket. */
 
 /** Los chunks del build que traen la librería `docx` (sus nombres de archivo). */
 function chunksDocx(): string[] {
@@ -151,11 +152,16 @@ test.afterEach(async ({ page }) => { await sinDesborde(page) })
 
 type Doc = { versiones: { asis: Version } }
 
+/* Los grupos con más de un escenario crean su proceso en cada uno (`beforeEach`): así el editor se abre antes de 10 s
+   desde la última escritura, cuando el indicador dice «Guardado · ahora». Entre 10 y 60 s dice «hace N s», con el
+   segundo exacto, y si entre el render del servidor y la hidratación cambia de segundo, React avisa del texto distinto
+   (#418, anotado en los informes de la 6.3 y de su ronda 1): un escenario que tardaba en llegar ahí (o con una ruta
+   interceptada, que hace la carga más lenta) fallaba por la consola sin que su comportamiento tuviera nada que ver. */
 test.describe('la semilla', () => {
   let id: string
   let nombre: string
   const pdf = Buffer.from('%PDF-1.4\n% Formato de conciliación (e2e)\n%%EOF\n')
-  test.beforeAll(async ({}, info) => {
+  test.beforeEach(async ({}, info) => {
     nombre = `E2E · Documento ${info.project.name}`
     id = await crearProcesoE2E(nombre)
     // Dos formatos con archivo: FT-CON-01 (ACT-06) está en el bucket; el de FT-CON-02 (ACT-05) ya no (su objeto no existe).
@@ -167,12 +173,12 @@ test.describe('la semilla', () => {
     versiones.asis.actividades.a_registrar.formatos[0].archivo = a(`procesos/${id}/00000000-0000-4000-8000-000000000000/partidas.pdf`, 'partidas.pdf', 10)
     await escribirDocumentoE2E(id, { ...d.documento, versiones })
   })
-  test.afterAll(async () => {
+  test.afterEach(() => { expect(errores).toEqual([]) })
+  test.afterEach(async () => {
     if (!id) return
     await borrarArchivosE2E(id)
     await borrarProcesoE2E(id)
   })
-  test.afterEach(() => { expect(errores).toEqual([]) })
 
   test('I1 · el generador de Word no se carga al abrir el proceso, solo al exportar', async ({ page }) => {
     const chunks = chunksDocx()
@@ -271,9 +277,6 @@ test.describe('la semilla', () => {
   })
 })
 
-/* Cada uno con su proceso recién creado: el editor se abre antes de 10 s desde la última escritura, cuando el indicador
-   dice «Guardado · ahora». Entre 10 y 60 s dice «hace N s», con el segundo exacto, y si entre el render del servidor y la
-   hidratación cambia de segundo, React avisa del texto distinto (#418, anotado en el informe de la 6.3). */
 test.describe('la revisión del documento: reintentar, cerrar y una copia que cambia', () => {
   let id: string
   let nombre: string
@@ -412,15 +415,15 @@ test.describe('la copia que se exporta', () => {
 test.describe('una versión en revisión', () => {
   let id: string
   let objetivoEnviado: string
-  test.beforeAll(async ({}, info) => {
+  test.beforeEach(async ({}, info) => {
     id = await crearProcesoE2E(`E2E · Documento en revisión ${info.project.name}`)
     objetivoEnviado = String((await leerProcesoE2E(id)).documento.objetivo)
     await enviarConVoboE2E(id)
     // La ficha se sigue editando con la versión en revisión (§5.4): el Word sale de la fotografía de la solicitud abierta.
     await guardarComoOtroE2E(id, { objetivo: 'Un objetivo escrito después de enviar' })
   })
-  test.afterAll(async () => { if (id) await borrarProcesoE2E(id) })
   test.afterEach(() => { expect(errores).toEqual([]) })
+  test.afterEach(async () => { if (id) await borrarProcesoE2E(id) })
 
   test('I6 · mientras llega la versión enviada los botones esperan; el Word sale de su fotografía', async ({ page }) => {
     test.skip(!idDeAccion('fotografiaSolicitudAction'), 'sin manifiesto del build (correr contra `next start`)')
