@@ -20,7 +20,7 @@ const enviar = (page: Page) => page.getByRole('button', { name: 'Enviar As-Is v1
 const etapa = (page: Page, nombre: string) => page.getByRole('group', { name: nombre, exact: true })
 const chips = (page: Page, nombre: string) => etapa(page, nombre).locator('.selper__chip')
 const brindis = (page: Page) => page.locator('.brindis')
-const estadoCabecera = (page: Page) => page.locator('.kz-head__estado')
+const estadoCabecera = (page: Page) => page.locator('.kz-head__estado .kz-chip')
 const panel = (page: Page) => page.locator('.kz-appr')
 const fila = (page: Page, nombre: string) => panel(page).locator('.kz-appr__item').filter({ hasText: nombre })
 const tieneMotivo = async (page: Page, motivo: string) => {
@@ -28,6 +28,17 @@ const tieneMotivo = async (page: Page, motivo: string) => {
   await expect(enviar(page)).toHaveAccessibleDescription(motivo)
 }
 const nombreFase = (page: Page, fase: string) => page.getByRole('region', { name: fase }).getByRole('textbox', { name: 'Nombre de la fase' })
+
+/** Las server actions de la página (llevan la cabecera `next-action`): las que terminaron y las que viajan. */
+function contarAcciones(page: Page) {
+  let enVuelo = 0, terminadas = 0
+  const esAccion = (r: { headers(): Record<string, string> }) => 'next-action' in r.headers()
+  page.on('request', r => { if (esAccion(r)) enVuelo += 1 })
+  const fin = (r: { headers(): Record<string, string> }) => { if (esAccion(r)) { enVuelo -= 1; terminadas += 1 } }
+  page.on('requestfinished', fin)
+  page.on('requestfailed', fin)
+  return { enVuelo: () => enVuelo, terminadas: () => terminadas }
+}
 
 async function abrirAprobacion(page: Page, procesoId: string) {
   await page.goto(`/procesos/${procesoId}?tab=aprobacion`)
@@ -167,7 +178,8 @@ test('enviar: lo pendiente se guarda antes, la versión queda en revisión con s
   const word = page.getByRole('dialog', { name: 'Exportar documento del proceso' }).getByRole('button', { name: 'Descargar Word', exact: true })
   await expect(word).not.toHaveAttribute('aria-disabled', { timeout: 30_000 })
   await expect(page.getByText('No se encontró la versión enviada', { exact: false })).toHaveCount(0)
-  await page.getByRole('dialog', { name: 'Exportar documento del proceso' }).getByRole('button', { name: 'Cerrar' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Exportar documento del proceso' })).toHaveCount(0)
   await pestana(page, 'Actividades').click()
   await expect(page.getByText('As-Is v1 está en revisión: nadie la edita mientras los aprobadores la leen.', { exact: false })).toBeVisible()
   expect(errores).toEqual([])
@@ -175,8 +187,13 @@ test('enviar: lo pendiente se guarda antes, la versión queda en revisión con s
 
 test('conflicto: otra persona guardó antes; no se envía, se ve lo suyo y el siguiente intento entra', async ({ page }) => {
   id = await crearProcesoE2E('E2E · Enviar conflicto')
+  const acciones = contarAcciones(page)
   await abrirAprobacion(page, id)
   await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  // La comprobación del rev al montar el editor y la recarga de la pestaña ya volvieron: lo de la otra persona no
+  // llega con ellas (se adoptaría antes de pulsar) sino con el envío.
+  await expect.poll(() => acciones.terminadas()).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => acciones.enVuelo()).toBe(0)
   await guardarComoOtroE2E(id, { objetivo: 'Objetivo escrito por otra persona' })
   await enviar(page).click()
   await expect(brindis(page)).toContainText('Alguien más actualizó este proceso: no se envió As-Is v1 a revisión. Vuelve a intentarlo.')
