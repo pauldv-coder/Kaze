@@ -7,8 +7,9 @@
      octet-stream); «Descargar» pide otra (`urlDescargaAction`) y baja el archivo con el nombre original saneado.
      Sin `archivosPersistentes`: todo navegador «persiste». El objeto es de escritura única: «Cambiar» sube uno
      nuevo y «Quitar» solo saca el formato del documento (el archivo queda; los huérfanos, después, §4.4).
-     Lo nuevo: mientras sube, «elige uno», «Cambiar» y «Guardar formato» se apagan (`aria-disabled`) y soltar
-     otro no hace nada (en el prototipo, dos subidas a la vez); «Cancelar» descarta la subida en vuelo (en el
+     Lo nuevo: mientras sube, «elige uno», «Cambiar» y «Guardar formato» se apagan como en un tope (`aria-disabled`,
+     el motivo en `title` y ligado al aviso «Guardando «X»…» con `aria-describedby`) y soltar otro no hace nada (en
+     el prototipo, dos subidas a la vez); «Cancelar» descarta la subida en vuelo y suelta sus guardias (en el
      prototipo la terminaba reabriendo el formulario); con la versión bloqueada el formulario se cierra y la
      subida que vuelve después no entra y lo dice (`avisoBloqueada`); soltar con la versión bloqueada, con una
      subida en vuelo o en el tope no hace nada, y tampoco deja que el navegador abra el archivo en la pestaña.
@@ -262,17 +263,22 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
   const [form, setForm] = useState<BorradorFormato | null>(null)
   const [msg, setMsg] = useState('')
   const [sobre, setSobre] = useState(false)
-  /** Una subida en vuelo: `enVuelo` para las guardias (sin esperar al render), `subiendo` para pintar. */
-  const [subiendo, setSubiendo] = useState(false)
+  /** Una subida en vuelo: `enVuelo` para las guardias (sin esperar al render); `subiendo`, el nombre del archivo,
+   *  para pintar «Guardando «X»…» y apagar lo que no se puede usar mientras tanto. El aviso de la subida sale de
+   *  `subiendo`, no de `msg`: nada lo borra mientras sube (antes, «Descargar» otro formato lo borraba). */
+  const [subiendo, setSubiendo] = useState<string | null>(null)
   const enVuelo = useRef(false)
-  /** Sube con «Cancelar» y «Guardar formato»: la subida en vuelo de un formulario ya cerrado no lo reabre. */
+  /** Sube con cada subida, con «Cancelar» y con «Guardar formato»: la subida en vuelo de un formulario ya cerrado no
+   *  lo reabre, y solo la vigente suelta sus guardias al volver. */
   const turno = useRef(0)
-  /** El estado de la versión si está bloqueada, para la subida que termina después de que se bloqueó. */
+  /** El estado de la versión si está bloqueada, para la subida que termina después de que se bloqueó. Antes de pintar
+   *  (no en un efecto pasivo): la subida que vuelve justo después del render que la bloqueó ya lo ve. */
   const bloqueo = useRef<EstadoVersion | null>(null)
-  useEffect(() => { bloqueo.current = bloq ? modelo.estado : null })
+  useLayoutEffect(() => { bloqueo.current = bloq ? modelo.estado : null })
   const archivoRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLElement>(null)
   const idTope = useId()
+  const idAviso = useId()
   // Una versión bloqueada no se edita (cambiar lo rechazaría): el formulario abierto se cierra. Durante el render,
   // como deriva React un estado de las props; la subida en vuelo, al volver, dice por qué no entró.
   if (bloq && form) setForm(null)
@@ -310,7 +316,9 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
     // Solo al abrir o cerrar el formulario; `id` da lo mismo en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [abierto])
-  const cerrar = () => { turno.current++; enfocar.current = 'boton'; setForm(null); setMsg('') }
+  /** Cierra el formulario. Una subida en vuelo queda descartada y sus guardias se sueltan: si no, al volver a abrirlo
+   *  «elige uno» seguiría apagado sin aviso que dijera por qué. */
+  const cerrar = () => { turno.current++; enVuelo.current = false; setSubiendo(null); enfocar.current = 'boton'; setForm(null); setMsg('') }
   const lista = a.formatos || []
   const otros = formatosDelModelo(modelo).filter(f => !lista.some(x => normalizarTexto(x.codigo || x.nombre) === f.llave))
   const tope = topeFormatos(a)
@@ -320,24 +328,27 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
     if (file.size > MAX_ARCHIVO) { setMsg(avisoTamano(file.name, file.size)); return }
     const t = ++turno.current
     enVuelo.current = true
-    setSubiendo(true)
-    setMsg('Guardando «' + file.name + '»…')
+    setSubiendo(file.name)
+    setMsg('')
     let r: Subida
     try {
       r = await guardarArchivo(procesoId, file)
     } catch (e) {
-      // La navegación de la sesión caducada (NEXT_REDIRECT) sigue hacia Next; solo un corte de red se dice aquí.
-      if (!esCorteDeRed(e)) throw e
+      // La navegación de la sesión caducada (NEXT_REDIRECT) sigue hacia Next, y cualquier otra excepción también; solo
+      // un corte de red se reintenta a mano. Pero el aviso no se queda en «Guardando…»: dice que no se subió.
+      if (!esCorteDeRed(e)) {
+        if (t === turno.current) setMsg(errorDeSubida(null, file.name, file.size))
+        throw e
+      }
       r = { ok: false, error: errorDeSubida(null, file.name, file.size) }
     } finally {
-      enVuelo.current = false
-      setSubiendo(false)
+      // Solo la subida vigente suelta las guardias: la que «Cancelar» descartó ya las soltó, y puede haber otra en vuelo.
+      if (t === turno.current) { enVuelo.current = false; setSubiendo(null) }
     }
     if (t !== turno.current) return
     if (!r.ok) { setMsg(r.error); return }
     // Se bloqueó mientras subía: no entra en el documento (el objeto queda huérfano en el bucket, §4.4).
     if (bloqueo.current) { setMsg(avisoBloqueada(bloqueo.current)); return }
-    setMsg('')
     trasArchivo.current = 'subido'
     const meta = r.archivo
     setForm(f => ({ ...vacioFormato(), ...f, archivo: meta, nombre: (f && f.nombre) || file.name.replace(/\.[^.]+$/, '') }))
@@ -383,7 +394,7 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
   // Soltar un archivo: como en el prototipo, sobre toda la sección y aunque el formulario esté cerrado (lo abre).
   // No con la versión bloqueada, con una subida en vuelo ni, con el formulario cerrado, en el tope. Aun entonces el
   // `dragover` se cancela: si no, el navegador abriría el archivo en la pestaña y el editor se iría.
-  const aceptaSoltar = !bloq && !subiendo && (form !== null || !tope)
+  const aceptaSoltar = !bloq && subiendo === null && (form !== null || !tope)
   const conArchivos = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files')
   const soltar = (e: DragEvent) => {
     e.preventDefault()
@@ -392,6 +403,9 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
     const file = e.dataTransfer?.files?.[0]
     if (file) void subir(file)
   }
+  // El aviso de la sección: el de la subida en vuelo, si la hay. Lo que se apaga mientras sube lo dice, como en un tope.
+  const aviso = subiendo !== null ? 'Guardando «' + subiendo + '»…' : msg
+  const apagadoSubiendo = apagadoPorTope(subiendo !== null ? aviso : null, idAviso)
   const campo = (k: Exclude<keyof BorradorFormato, 'archivo'>, sufijo: string, rotulo: string, placeholder: string, tipo?: string) => form && (
     <div className="campo"><label className="campo__rot" htmlFor={id(sufijo)}>{rotulo}</label>
       <input id={id(sufijo)} className="kz-input" type={tipo} maxLength={TOPES.texto} value={form[k]}
@@ -446,9 +460,9 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
           <div className="fmt-drop">
             <IconoBPMN nombre="hoja" tamano={20} />
             {form.archivo
-              ? <span><b>{form.archivo.nombre}</b> · {tamanoLegible(form.archivo.tamano)} <button type="button" className="kz-link" aria-disabled={subiendo || undefined}
+              ? <span><b>{form.archivo.nombre}</b> · {tamanoLegible(form.archivo.tamano)} <button type="button" className="kz-link" {...apagadoSubiendo}
                   onClick={() => { if (enVuelo.current) return; trasArchivo.current = 'cambiar'; setForm({ ...form, archivo: null }) }}>Cambiar</button></span>
-              : <span>Suelta aquí el archivo o <button type="button" className="kz-link" aria-disabled={subiendo || undefined}
+              : <span>Suelta aquí el archivo o <button type="button" className="kz-link" {...apagadoSubiendo}
                   onClick={() => { if (!enVuelo.current) archivoRef.current?.click() }}>elige uno</button> (hasta 25 MB). También puedes dejar solo un enlace.</span>}
             <input ref={archivoRef} type="file" className="kz-sr" tabIndex={-1} aria-hidden="true" onChange={e => { void subir(e.target.files?.[0]); e.target.value = '' }} />
           </div>
@@ -458,10 +472,10 @@ function SeccionFormatos({ a, clave, modelo, bloq, cambiar, etq, id }: SeccionFo
             {campo('version', 'fmv', 'Versión', '3')}
           </div>
           {campo('enlace', 'fme', 'Enlace (opcional)', 'https://… donde vive la versión vigente', 'url')}
-          <div className="kz-row"><Boton tamano="sm" variante="primario" type="submit" aria-disabled={subiendo || undefined}>Guardar formato</Boton><Boton tamano="sm" type="button" onClick={cerrar}>Cancelar</Boton></div>
+          <div className="kz-row"><Boton tamano="sm" variante="primario" type="submit" {...apagadoSubiendo}>Guardar formato</Boton><Boton tamano="sm" type="button" onClick={cerrar}>Cancelar</Boton></div>
         </form>
       )}
-      {msg && <p className="nota" role="status">{msg}</p>}
+      {aviso && <p className="nota" role="status" id={idAviso}>{aviso}</p>}
     </section>
   )
 }

@@ -771,7 +771,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           )}
           {documento && (
             <LimitePestana key={'documento:' + version} titulo="el documento">
-              <ModalDocumento proc={local} modelo={modelo} version={version} revision={revision} solicitudes={solicitudes}
+              <ModalDocumento proc={local} modelo={modelo} version={version} solicitudes={solicitudes}
                 onCerrar={() => setDocumento(false)}
                 onVerDiagrama={() => { setDocumento(false); ir('diagrama') }} />
             </LimitePestana>

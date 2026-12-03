@@ -23,7 +23,7 @@
 import type * as Docx from 'docx'
 import {
   secuencia, tieneValor, esEspecial, DESCONOCIDO, NA, mostrarTexto, EJECUCION, TIPOS_REFERENCIA,
-  fraseEvento, fraseCiclo, fechaCorta, normalizarTexto, completitud,
+  fraseEvento, fraseCiclo, fechaCorta, normalizarTexto, completitud, bloqueada,
 } from './modelo'
 import { anexosDe, type Anexo } from './anexos'
 import { zip, type ArchivoZip } from './zip'
@@ -229,6 +229,18 @@ export function fichaDeFotografia<T extends ProcesoWord>(proc: T, foto: Fotograf
     inicio: foto.inicio, disparador: foto.disparador, resultados: foto.resultados, cliente: foto.cliente, clienteExterno: foto.clienteExterno,
     dueno: foto.dueno, departamentos: foto.departamentos, proveedores: foto.proveedores, referencias: foto.referencias,
   }
+}
+
+/** De dónde sale la ficha del documento: la viva si la versión no está bloqueada; si lo está, la fotografía de su
+ *  solicitud (la abierta de una versión en revisión, la aprobada de una aprobada, spec §5.4). `sin`: bloqueada y sin
+ *  esa solicitud en la lista que tiene el editor; el documento no sale con la ficha viva en silencio (fix round 1
+ *  de 6.2+6.3, M4). */
+export type OrigenFicha = { tipo: 'viva' } | { tipo: 'solicitud'; id: string } | { tipo: 'sin' }
+export function origenFicha(solicitudes: { id: string; version: VersionId; numero: number; estado: string }[], version: VersionId, m: Pick<VersionVista, 'numero' | 'estado'>): OrigenFicha {
+  if (!bloqueada(m.estado)) return { tipo: 'viva' }
+  const estado = m.estado === 'revision' ? 'revision' : 'aprobada'
+  const s = solicitudes.find(x => x.version === version && x.numero === m.numero && x.estado === estado)
+  return s ? { tipo: 'solicitud', id: s.id } : { tipo: 'sin' }
 }
 
 /* ---------- aprobaciones (de las solicitudes, §6.2) ---------- */
