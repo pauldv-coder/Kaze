@@ -1,7 +1,7 @@
 import { test, expect, type Page, type Download } from '@playwright/test'
 import {
   crearProcesoE2E, borrarProcesoE2E, borrarArchivosE2E, escribirDocumentoE2E, leerProcesoE2E, subirArchivoE2E, enviarConVoboE2E,
-  aprobarTodosE2E, guardarComoOtroE2E, idDeAccion,
+  aprobarTodosE2E, guardarComoOtroE2E, idDeAccion, abrirSolicitudSinRevE2E,
 } from './_datos'
 import { entradasZip, leerEntradaZip, parrafosDocx, titulosDocx } from './_zip'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
@@ -56,9 +56,10 @@ async function abrir(page: Page, id: string) {
 /** Los Web Workers de la página, controlados desde el test (un `Worker` propio, instalado antes que la página):
  *  - `retener()`: lo que la página manda a los workers que ya existen se guarda sin enviar hasta `soltar()`. Con el
  *    del editor, su revisión «todavía se calcula» y el editor sigue mostrando la anterior.
+ *  - `retenerNuevos()`: lo mismo con los que se creen desde ahora (hasta `soltar()`).
  *  - `fallar(n)`: los n workers siguientes que se creen contestan a cada pedido `{ ok: false }`, sin calcular.
  *  - `creados()` y `recibidos()`: los workers creados y las respuestas que llegaron. */
-interface WorkersE2E { retener(): void; soltar(): void; fallar(n: number): void; creados(): number; recibidos(): number }
+interface WorkersE2E { retener(): void; retenerNuevos(): void; soltar(): void; fallar(n: number): void; creados(): number; recibidos(): number }
 async function controlarWorkers(page: Page) {
   await page.addInitScript(() => {
     // Sin campos de clase: la función viaja como texto (`toString`) y un helper del transpilador no existiría allí.
@@ -66,10 +67,11 @@ async function controlarWorkers(page: Page) {
     const estado = new Map<Worker, { retenido: unknown[][] | null; falla: boolean }>()
     let porFallar = 0
     let recibidos = 0
+    let nuevosRetenidos = false
     class Controlado extends W {
       constructor(url: string | URL, op?: WorkerOptions) {
         super(url, op)
-        estado.set(this, { retenido: null, falla: porFallar > 0 })
+        estado.set(this, { retenido: nuevosRetenidos ? [] : null, falla: porFallar > 0 })
         if (porFallar > 0) porFallar -= 1
         this.addEventListener('message', () => { recibidos += 1 })
       }
@@ -87,7 +89,8 @@ async function controlarWorkers(page: Page) {
     window.Worker = Controlado
     const control: WorkersE2E = {
       retener: () => { estado.forEach(e => { e.retenido = e.retenido ?? [] }) },
-      soltar: () => { estado.forEach((e, w) => { const r = e.retenido; e.retenido = null; r?.forEach(a => w.postMessage(...(a as [unknown]))) }) },
+      retenerNuevos: () => { nuevosRetenidos = true },
+      soltar: () => { nuevosRetenidos = false; estado.forEach((e, w) => { const r = e.retenido; e.retenido = null; r?.forEach(a => w.postMessage(...(a as [unknown]))) }) },
       fallar: n => { porFallar = n },
       creados: () => estado.size,
       recibidos: () => recibidos,
@@ -99,7 +102,7 @@ async function controlarWorkers(page: Page) {
     return q === 'fallar' ? (c.fallar(x as number), 0) : q === 'creados' ? c.creados() : q === 'recibidos' ? c.recibidos() : (c[q](), 0)
   }, [que, n] as const)
   return {
-    retener: () => llamar('retener'), soltar: () => llamar('soltar'), fallar: (n: number) => llamar('fallar', n),
+    retener: () => llamar('retener'), retenerNuevos: () => llamar('retenerNuevos'), soltar: () => llamar('soltar'), fallar: (n: number) => llamar('fallar', n),
     creados: () => llamar('creados'), recibidos: () => llamar('recibidos'),
   }
 }
@@ -266,6 +269,20 @@ test.describe('la semilla', () => {
     await expect(word(page)).toBeFocused()
     errores = errores.filter(e => !/docx|chunk|Failed to load|ERR_FAILED/i.test(e))
   })
+})
+
+/* Cada uno con su proceso recién creado: el editor se abre antes de 10 s desde la última escritura, cuando el indicador
+   dice «Guardado · ahora». Entre 10 y 60 s dice «hace N s», con el segundo exacto, y si entre el render del servidor y la
+   hidratación cambia de segundo, React avisa del texto distinto (#418, anotado en el informe de la 6.3). */
+test.describe('la revisión del documento: reintentar, cerrar y una copia que cambia', () => {
+  let id: string
+  let nombre: string
+  test.beforeEach(async ({}, info) => {
+    nombre = `E2E · Documento reintentar ${info.project.name}`
+    id = await crearProcesoE2E(nombre)
+  })
+  test.afterEach(() => { expect(errores).toEqual([]) })
+  test.afterEach(async () => { if (id) await borrarProcesoE2E(id) })
 
   test('I5 · si no se pudo revisar el diagrama del documento, no baja; «Reintentar» lo vuelve a calcular', async ({ page }) => {
     const w = await controlarWorkers(page)
@@ -316,6 +333,37 @@ test.describe('la semilla', () => {
     // Lo que tarda en armarse el Word de la semilla (~1 s), con margen.
     await page.waitForTimeout(4000)
     expect(descargas).toBe(0)
+  })
+
+  test('I4 · si con el modal abierto la versión pasa a revisión, se espera a revisar la copia de su fotografía', async ({ page }) => {
+    test.skip(!idDeAccion('guardarProcesoAction'), 'sin manifiesto del build (correr contra `next start`)')
+    const w = await controlarWorkers(page)
+    const guardado = await retenerAccion(page, 'guardarProcesoAction')
+    await page.goto(`/procesos/${id}?tab=actividades&sub=caracterizar`)
+    await expect(tituloFicha(page)).toBeVisible()
+    // Un cambio en la versión sale a guardarse (retenido) y, mientras tanto, otra persona la envía a revisión.
+    await page.getByLabel('Departamento', { exact: true }).fill('Tesorería')
+    await page.getByLabel('Departamento', { exact: true }).press('Tab')
+    await expect.poll(() => guardado.retenidas).toBe(1)
+    await abrirSolicitudSinRevE2E(id)
+    await cta(page).click()
+    await expect(word(page)).not.toHaveAttribute('aria-disabled')   // la copia viva, revisada
+    // Lo que se calcule desde aquí queda retenido, y la fotografía también.
+    await w.retenerNuevos()
+    const foto = await retenerAccion(page, 'fotografiaSolicitudAction')
+    guardado.soltar()
+    // El guardado vuelve con `bloqueada`: el editor adopta la versión en revisión, con el modal abierto.
+    await expect(word(page)).toHaveAccessibleDescription('Trayendo la versión enviada…')
+    await expect.poll(() => foto.retenidas).toBe(1)
+    foto.soltar()
+    // Con la fotografía, la copia es otra: hasta revisarla, nada (no la revisión de la copia de antes).
+    await expect(word(page)).toHaveAccessibleDescription('Revisando el diagrama…')
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+    await w.soltar()
+    await expect(word(page)).not.toHaveAttribute('aria-disabled')
+    // Sale de la fotografía (la de esta solicitud se escribió vacía: sin nombre ni código).
+    const r = await bajar(page, word(page))
+    expect(r.nombre).toBe('Proceso - As-Is v1.docx')
   })
 })
 
