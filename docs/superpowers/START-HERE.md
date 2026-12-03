@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-12-01:**
+**Estado de las fases (§3 del plan), a 2026-12-02:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -28,7 +28,7 @@
 | F3 Lista | 3.1–3.2 | ✅ `be48b61`…`74cb0a1` — **713 tests de Captura** (884 en total) + **13 e2e** (A1–A6 × escritorio y móvil) |
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
-| F6 Documento y Storage | 6.1–6.3 | 🔄 **6.1 ✅**; 6.2 y 6.3 implementadas (`734cbc0`…`49fdbe0`), **falta su revisión conjunta (R2)** — 1586 tests, 356 e2e |
+| F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
 | F7 Aprobación | 7.1–7.8 | ⬜ |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
@@ -99,7 +99,7 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   «Ficha» (la pestaña Actividades es la ruta equivalente); el lienzo ignora gestos sin avisar mientras llega su diagrama (~0,5 s
   en 200 pasos); `__KZ_PRUEBA`/`__kzModeler` (puerta de las pruebas, heredada del prototipo) va en el bundle de producción:
   solo expone el lienzo en el propio navegador; documentada donde se fija.
-- **F6 (pausada el 2026-12-01 por el límite semanal de uso):**
+- **F6 Documento y Storage ✅** (2026-12-02):
   - **6.1** bucket `kaze-captura` ✅ (R1, `928b0c7`…`12c72b9`, migración `20261201124823`): privado, 25 MiB, lista de tipos
     permitidos (nada que el navegador ejecute: ni SVG, ni HTML, ni XML genérico); los miembros solo leen y crean
     (**escritura única**: sin update ni delete, y la policy de insert rechaza copiar y mover por la forma del `metadata`);
@@ -112,7 +112,15 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
     fotografía (`leerFotografiaSolicitud`); puerta: `revisionBloquea`.
   - Revisión conjunta R2 de 6.2 + 6.3 hecha: 6.2 aprobable (menores), 6.3 con una Important (la puerta del Word/.zip lee
     la revisión del editor, que puede ser de otra copia: debe usar la que calcula el worker del propio modal).
-  - **Siguiente: la ronda de arreglos** (`task-6.2-6.3-findings-r1.md` del ledger), verificación y F6 ✅. Luego **F7**.
+  - Ronda de arreglos (`6f1b72a`…`b9500a9`): la puerta del Word/.zip es la revisión que calcula el worker del propio
+    modal **para la copia que se exporta** (y exporta esa misma copia); «Reintentar» recalcula una revisión fallida; una
+    versión bloqueada sin su solicitud en la lista es un error, no la ficha viva; cerrar a media exportación no baja nada;
+    lo apagado mientras sube dice por qué. Copy nuevo a bendecir: «No se encontró la versión enviada. Recarga la página y
+    vuelve a abrir el documento.» y «Reintentar» junto a «No se pudo revisar el diagrama…».
+  - Visto de paso (para la 8.2): «Guardado · hace N s» cambia cada segundo entre los 10 y 60 s tras guardar, así que el
+    HTML del servidor y la hidratación pueden no coincidir (React #418) y un e2e que abra el editor en esa ventana falla a
+    ratos. Arreglo: `suppressHydrationWarning` en ese texto o calcularlo tras montar (`components/kaze`, compartido).
+  - **Siguiente: F7** (aprobación).
 - **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
   límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
   editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
