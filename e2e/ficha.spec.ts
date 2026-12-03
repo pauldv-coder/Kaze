@@ -506,6 +506,38 @@ test.describe('en la semilla', () => {
     await expect(formatos.getByRole('button', { name: '+ Adjuntar formato' })).toBeFocused()
   })
 
+  test('F4 · «Cancelar» suelta la subida en vuelo: se puede subir otro, y la descartada, al volver, no toca la nueva', async ({ page }) => {
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    const putA = await retenerSubidas(page)
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    await elegir(form, FORMATO)
+    await expect.poll(() => putA.retenidas).toBe(1)
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(form).toHaveCount(0)
+    // Ya no hay nada que esperar: «elige uno» no está apagado y sube otro (su PUT, retenido aparte).
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    await expect(form.getByRole('button', { name: 'elige uno' })).not.toHaveAttribute('aria-disabled')
+    const putB = await retenerSubidas(page)
+    await elegir(form, { name: 'otro.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })
+    await expect.poll(() => putB.retenidas).toBe(1)
+    await expect(formatos.getByRole('status')).toHaveText('Guardando «otro.pdf»…')
+    // Vuelve la descartada: no entra, y la nueva sigue en vuelo (sus guardias y su aviso siguen ahí).
+    const respuestaA = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/storage/v1/object/upload/sign/kaze-captura/'))
+    putA.soltar()
+    expect((await respuestaA).ok()).toBe(true)
+    await page.waitForTimeout(500)
+    await expect(formatos.getByRole('status')).toHaveText('Guardando «otro.pdf»…')
+    await apagado(form.getByRole('button', { name: 'elige uno' }), 'Guardando «otro.pdf»…')
+    putB.soltar()
+    await expect(form.locator('.fmt-drop')).toHaveText(/^otro\.pdf · \d+ KB Cambiar$/)
+    await expect(formatos.getByRole('status')).toHaveCount(0)
+    // Las dos llegaron al bucket; la descartada queda huérfana (§4.4).
+    await expect.poll(async () => (await archivosE2E(id!)).length).toBe(2)
+  })
+
   test('F4 · un archivo de más de 25 MB no se sube: lo dice con el copy del prototipo', async ({ page }) => {
     const n = vigilarSubidas(page)
     await abrirCaracterizar(page)
