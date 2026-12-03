@@ -31,6 +31,10 @@ export const MAX_CODIGO = 40
 /** Largo máximo del comentario de una respuesta (el `check` de aprobacion_personas y el tope de
  *  aprobacion_registrar). Cuidado al compararlo: Postgres cuenta CARACTERES, no unidades UTF-16. */
 export const MAX_COMENTARIO = 4000
+/** Personas por solicitud (`jsonb_array_length(p_personas) not between 1 and 100` en aprobacion_enviar). Vive aquí
+ *  y no en lib/data/aprobaciones.ts (que lo reexporta) porque la pestaña Aprobación lo usa en el navegador (Task 7.1)
+ *  y aquella arrastra `node:crypto`. */
+export const MAX_PERSONAS = 100
 
 /* ---------- códigos ---------- */
 const PALABRAS_VACIAS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'a', 'al', 'en', 'para', 'por', 'con', 'un', 'una', 'o', 'u'])
@@ -62,6 +66,23 @@ export function estadoVersion(sols: { version: VersionId; numero: number; ronda:
   const ult = sols.filter(s => s.version === version && s.numero === numero).sort((a, b) => b.ronda - a.ronda)[0]
   return ult ? ESTADO_DE[ult.estado] : 'borrador'
 }
+/** Cómo va una etapa (`EtapaAprobacion` del DS): en espera, en curso, completa o con cambios pedidos. */
+export type EstadoEtapa = 'espera' | 'activa' | 'completa' | 'cambios'
+/** Las etapas de una solicitud con sus personas y cómo va cada una: `etapaEnCurso` y `estadoEtapa` del prototipo
+ *  (aprobacion.js:60-71) sobre las filas de `aprobacion_personas`. Con visto bueno, dos etapas (visto bueno y
+ *  final); sin él, solo la final. La etapa en curso es la primera que no está aprobada entera. */
+export function etapasDeSolicitud<P extends { etapa: Etapa; decision: Decision }>(s: { con_vobo: boolean; personas: P[] }): { tipo: Etapa; personas: P[]; estado: EstadoEtapa }[] {
+  const tipos: Etapa[] = s.con_vobo ? ['vobo', 'final'] : ['final']
+  const etapas = tipos.map(tipo => ({ tipo, personas: s.personas.filter(p => p.etapa === tipo) }))
+  const completa = (ps: P[]) => ps.length > 0 && ps.every(p => p.decision === 'aprobado')
+  const actual = etapas.findIndex(e => !completa(e.personas))
+  return etapas.map((e, i) => ({
+    ...e,
+    estado: e.personas.some(p => p.decision === 'cambios') ? 'cambios'
+      : completa(e.personas) ? 'completa'
+      : i === actual ? 'activa' : actual >= 0 && i < actual ? 'completa' : 'espera',
+  }))
+}
 export function etapaAbierta(personas: { etapa: Etapa; decision: Decision }[], etapa: Etapa): boolean {
   return etapa === 'vobo' || personas.filter(p => p.etapa === 'vobo').every(p => p.decision === 'aprobado')
 }
@@ -80,7 +101,7 @@ export function seleccionInicial(contactos: Contacto[], anterior: { etapa: Etapa
 export type Bloqueo = 'sin_actividades' | 'sin_final' | 'vobo_vacio' | 'repetidos' | 'errores_diagrama'
 export interface ReglasEnvio { bloqueos: Bloqueo[]; sinCorreo: string[] }
 /** Las reglas de aprobar.jsx:117-121 menos el remitente (ahora es el usuario de la sesión). */
-export function reglasEnvio(doc: ProcesoDoc, m: Version, sel: Seleccion, erroresDiagrama: number): ReglasEnvio {
+export function reglasEnvio(doc: Pick<ProcesoDoc, 'participantes'>, m: Pick<Version, 'actividades'>, sel: Seleccion, erroresDiagrama: number): ReglasEnvio {
   const bloqueos: Bloqueo[] = []
   if (!Object.keys(m.actividades).length) bloqueos.push('sin_actividades')
   if (!sel.final.length) bloqueos.push('sin_final')

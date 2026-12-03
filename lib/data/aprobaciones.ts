@@ -20,7 +20,7 @@ import type { VersionId } from '@/lib/captura/tipos'
 import { selectAllRows } from '@/lib/data/query'
 import { obtenerProceso } from '@/lib/data/procesos'
 import {
-  reglasEnvio, personasDeSeleccion,
+  reglasEnvio, personasDeSeleccion, MAX_PERSONAS,
   type Bloqueo, type Decision as DecisionPersona, type Etapa, type EstadoSolicitud, type Seleccion,
 } from '@/lib/captura/aprobacion'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
@@ -63,8 +63,9 @@ async function usuarioDeSesion(db: DB): Promise<User | null> {
 
 /* ---------- límites de aprobacion_enviar (20260924000002) ---------- */
 
-/** Personas por solicitud (`jsonb_array_length(p_personas) not between 1 and 100`). */
-export const MAX_PERSONAS = 100
+/** Personas por solicitud (`jsonb_array_length(p_personas) not between 1 and 100`). Definido en
+ *  lib/captura/aprobacion.ts: la pestaña Aprobación lo usa en el navegador (Task 7.1). */
+export { MAX_PERSONAS }
 /** Caracteres por campo de cada persona (`length(x->>'nombre') <= 200`…). `length` de Postgres cuenta
  *  caracteres (puntos de código), no unidades UTF-16: aquí se cuentan igual. */
 export const MAX_CAMPO_PERSONA = { nombre: 200, cargo: 200, area: 200, correo: 320 } as const

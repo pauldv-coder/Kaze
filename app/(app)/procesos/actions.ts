@@ -6,10 +6,15 @@ import {
   crearProceso, eliminarProceso, esErrorDeDominio, guardarProceso, obtenerProceso, cambiarVinculos, cambiarPrefijo,
   type ProcesoCargado, type ResultadoGuardado, type ResultadoPrefijo,
 } from '@/lib/data/procesos'
-import { crearTobe, crearVersionSiguiente, leerAprobaciones, leerFotografiaSolicitud, type ResultadoVersion, type SolicitudVista } from '@/lib/data/aprobaciones'
+import {
+  crearTobe, crearVersionSiguiente, enviarARevision, leerAprobaciones, leerFotografiaSolicitud,
+  type ResultadoEnvio, type ResultadoVersion, type SolicitudVista,
+} from '@/lib/data/aprobaciones'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-archivos'
 import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/captura/archivos'
+import { TOPES } from '@/lib/captura/documento'
+import type { Seleccion } from '@/lib/captura/aprobacion'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 import type { Fotografia } from '@/lib/captura/fotografia'
 
@@ -219,6 +224,45 @@ export async function crearVersionSiguienteAction(id: unknown, version: unknown,
     return { ok: false, error: 'No se pudo crear la versión nueva' }
   }
   if (r.ok) revalidatePath('/procesos')
+  return r
+}
+
+/* ---------- enviar a revisión (Task 7.1, §6.1) ---------- */
+
+/** Personas por etapa que la acción deja pasar. La capa de datos corta en MAX_PERSONAS (100) entre las dos
+ *  etapas con un bloqueo `demasiadas_personas` que el editor sabe decir; esto solo evita listas enormes. */
+const MAX_LISTA_SELECCION = 150
+const esIdContacto = (x: unknown): x is string => typeof x === 'string' && x !== '' && x.length <= TOPES.id
+const esListaIds = (x: unknown): x is string[] => Array.isArray(x) && x.length <= MAX_LISTA_SELECCION && x.every(esIdContacto)
+
+/** La selección tal como llega (no confiable): la misma forma, reconstruida sin campos de más; o null. Los ids
+ *  miden lo que el documento admite (`TOPES.id`): uno más corto haría imposible enviar un documento válido. */
+function seleccionDe(x: unknown): Seleccion | null {
+  if (!esObjeto(x) || Array.isArray(x) || typeof x.conVobo !== 'boolean' || !esListaIds(x.vobo) || !esListaIds(x.final)) return null
+  return { conVobo: x.conVobo, vobo: [...x.vobo], final: [...x.final] }
+}
+
+/**
+ * «Enviar As-Is vN a revisión»: crea la solicitud y sube el rev en una transacción. Sube el rev: SIEMPRE dentro de
+ * `cola.exclusivo` (lib/captura/envio.ts, `enviarCopia`). `svg`: el diagrama dibujado en el navegador (se sanea en
+ * la capa de datos) o null. Los bloqueos y los códigos de `enviarARevision` se devuelven tal cual; si la capa de
+ * datos lanza, el genérico de siempre.
+ */
+export async function enviarARevisionAction(id: unknown, version: unknown, revEsperada: unknown, seleccion: unknown, svg: unknown): Promise<ResultadoEnvio | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  const sel = seleccionDe(seleccion)
+  if (typeof id !== 'string' || !UUID.test(id) || (version !== 'asis' && version !== 'tobe') || !esRevValido(revEsperada)
+      || !sel || (svg !== null && typeof svg !== 'string')) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  let r: ResultadoEnvio
+  try {
+    r = await enviarARevision(supabase, createAdminClient(), { procesoId: id, version, rev: revEsperada, seleccion: sel, svg })
+  } catch (e) {
+    console.error('[procesos] enviarARevision falló', e)
+    return { ok: false, error: 'No se pudo enviar a revisión' }
+  }
+  if (r.ok) revalidatePath('/procesos')   // la lista muestra el estado de cada versión
   return r
 }
 
