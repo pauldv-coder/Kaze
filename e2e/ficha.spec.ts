@@ -405,6 +405,68 @@ test.describe('en la semilla', () => {
     expect(await archivosE2E(id!)).toHaveLength(2)
   })
 
+  test('F4 · mientras sube, lo que se apaga dice por qué, y «Descargar» otro formato no borra «Guardando…»', async ({ page }) => {
+    const bytes = readFileSync(FORMATO)
+    const d = await doc()
+    const path = await subirArchivoE2E(id!, 'formato.xlsx', bytes, XLSX)
+    d.versiones.asis.actividades.a_revisar.formatos[0].archivo = { id: 'ar_e2e', path, nombre: 'Conciliación marzo.xlsx', tipo: XLSX, tamano: bytes.length }
+    await escribirDocumentoE2E(id!, d)
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    const ret = await retenerSubidas(page)
+    await elegir(form, FORMATO)
+    await expect.poll(() => ret.retenidas).toBe(1)
+    const guardando = 'Guardando «formato.xlsx»…'
+    await expect(formatos.getByRole('status')).toHaveText(guardando)
+    // Apagados como en un tope (F4, Task 4.13): `aria-disabled`, el motivo en `title` y ligado con `aria-describedby`.
+    await apagado(form.getByRole('button', { name: 'elige uno' }), guardando)
+    await apagado(form.getByRole('button', { name: 'Guardar formato' }), guardando)
+    // Bajar otro formato mientras tanto: baja, y el aviso sigue diciendo que se guarda.
+    const descargar = formatos.locator('.fmt').filter({ hasText: 'FT-CON-01' }).getByRole('button', { name: 'Descargar' })
+    const [bajada] = await Promise.all([page.waitForEvent('download'), descargar.click()])
+    expect(bajada.suggestedFilename()).toBe('Conciliación marzo.xlsx')
+    await expect(formatos.getByRole('status')).toHaveText(guardando)
+    await apagado(form.getByRole('button', { name: 'Guardar formato' }), guardando)
+    ret.soltar()
+    await expect(form.locator('.fmt-drop')).toHaveText('formato.xlsx · 2 KB Cambiar')
+    await expect(formatos.getByRole('status')).toHaveCount(0)
+    await expect(form.getByRole('button', { name: 'Guardar formato' })).not.toHaveAttribute('aria-disabled')
+    await expect(form.getByRole('button', { name: 'Guardar formato' })).not.toHaveAttribute('title')
+
+    // Soltar otro con el archivo ya puesto: mientras sube, «Cambiar» también se apaga y dice por qué.
+    await page.unrouteAll({ behavior: 'wait' })
+    const otra = await retenerSubidas(page)
+    await soltarArchivo(formatos, 'otro.pdf', Buffer.from('%PDF-1.4'), 'application/pdf')
+    await expect.poll(() => otra.retenidas).toBe(1)
+    await apagado(form.getByRole('button', { name: 'Cambiar' }), 'Guardando «otro.pdf»…')
+    otra.soltar()
+    await expect(form.locator('.fmt-drop')).toHaveText(/^otro\.pdf · \d+ KB Cambiar$/)
+    await expect(form.getByRole('button', { name: 'Cambiar' })).not.toHaveAttribute('aria-disabled')
+  })
+
+  test('F4 · si pedir la subida falla con algo que no es la red, no se queda en «Guardando…»', async ({ page }) => {
+    const accion = idDeAccion('urlSubidaAction')
+    test.skip(!accion, 'sin manifiesto del build (correr contra `next start`)')
+    await abrirCaracterizar(page)
+    await irA(page, 'ACT-06 · Revisar y aprobar la conciliación')
+    const formatos = seccion(page, 'Formatos y adjuntos')
+    await formatos.getByRole('button', { name: '+ Adjuntar formato' }).click()
+    const form = formatos.getByRole('form', { name: 'Adjuntar formato' })
+    // La acción responde un 500: el cliente de Next lo rechaza con un Error que no es un corte de red.
+    await page.route(u => u.pathname === `/procesos/${id}`, r => (r.request().method() === 'POST' && r.request().headers()['next-action'] === accion
+      ? r.fulfill({ status: 500, contentType: 'text/plain', body: 'falla de prueba' }) : r.fallback()))
+    await elegir(form, FORMATO)
+    await expect(formatos.getByRole('status')).toHaveText('No se pudo subir «formato.xlsx». Vuelve a intentarlo.')
+    await expect(form.getByRole('button', { name: 'elige uno' })).not.toHaveAttribute('aria-disabled')
+    expect(await archivosE2E(id!)).toEqual([])
+    // La excepción no se traga (la de la sesión caducada tiene que llegar a Next): sale como error de la página.
+    await expect.poll(() => errores.some(e => /falla de prueba/.test(e))).toBe(true)
+    errores = errores.filter(e => !/falla de prueba|status of 500/.test(e))
+  })
+
   test('F4 · soltar un archivo sobre «Formatos y adjuntos» abre el formulario con él', async ({ page }) => {
     await abrirCaracterizar(page)
     await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
@@ -431,7 +493,13 @@ test.describe('en la semilla', () => {
     await expect.poll(() => ret.retenidas).toBe(1)
     await form.getByRole('button', { name: 'Cancelar' }).click()
     await expect(form).toHaveCount(0)
+    await expect(formatos.getByRole('status')).toHaveCount(0)
+    // La respuesta del PUT tiene que llegar a la página (no solo el objeto al bucket) antes de mirar que no reabrió,
+    // y la página, tener tiempo de atenderla (fix round 1, M7b).
+    const put = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/storage/v1/object/upload/sign/kaze-captura/'))
     ret.soltar()
+    expect((await put).ok()).toBe(true)
+    await page.waitForTimeout(500)
     await expect.poll(async () => (await archivosE2E(id!)).length).toBe(2)
     await expect(form).toHaveCount(0)
     await expect(formatos.getByRole('status')).toHaveCount(0)

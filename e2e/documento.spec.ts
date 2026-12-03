@@ -1,7 +1,7 @@
 import { test, expect, type Page, type Download } from '@playwright/test'
 import {
   crearProcesoE2E, borrarProcesoE2E, borrarArchivosE2E, escribirDocumentoE2E, leerProcesoE2E, subirArchivoE2E, enviarConVoboE2E,
-  aprobarTodosE2E, guardarComoOtroE2E,
+  aprobarTodosE2E, guardarComoOtroE2E, idDeAccion,
 } from './_datos'
 import { entradasZip, leerEntradaZip, parrafosDocx, titulosDocx } from './_zip'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
@@ -36,11 +36,95 @@ const word = (page: Page) => modal(page).getByRole('button', { name: 'Descargar 
 const conAnexos = (page: Page) => modal(page).getByRole('button', { name: 'Word con anexos (.zip)', exact: true })
 const pestanaDiagrama = (page: Page) => page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: /^Diagrama/ })
 
+/** Nada se sale a lo ancho (también a 400 px, el proyecto móvil): ni la página ni el modal, cuya caja recorta lo que
+ *  se sale (`overflow: hidden`) y cuyo cuerpo lo desplazaría de lado. */
+async function sinDesborde(page: Page) {
+  expect(await page.evaluate(() => {
+    const sale = (sel: string) => { const el = document.querySelector(sel); return !!el && el.scrollWidth > el.clientWidth }
+    return { pagina: document.documentElement.scrollWidth > window.innerWidth, caja: sale('.modal__caja'), cuerpo: sale('.modal__cuerpo'), pie: sale('.modal__pie') }
+  })).toEqual({ pagina: false, caja: false, cuerpo: false, pie: false })
+}
+
 async function abrir(page: Page, id: string) {
   await page.goto(`/procesos/${id}`)
   await expect(page.getByLabel('Objetivo', { exact: true })).toBeVisible()
   await cta(page).click()
   await expect(modal(page)).toBeVisible()
+  await sinDesborde(page)
+}
+
+/** Los Web Workers de la página, controlados desde el test (un `Worker` propio, instalado antes que la página):
+ *  - `retener()`: lo que la página manda a los workers que ya existen se guarda sin enviar hasta `soltar()`. Con el
+ *    del editor, su revisión «todavía se calcula» y el editor sigue mostrando la anterior.
+ *  - `fallar(n)`: los n workers siguientes que se creen contestan a cada pedido `{ ok: false }`, sin calcular.
+ *  - `creados()` y `recibidos()`: los workers creados y las respuestas que llegaron. */
+interface WorkersE2E { retener(): void; soltar(): void; fallar(n: number): void; creados(): number; recibidos(): number }
+async function controlarWorkers(page: Page) {
+  await page.addInitScript(() => {
+    // Sin campos de clase: la función viaja como texto (`toString`) y un helper del transpilador no existiría allí.
+    const W = window.Worker
+    const estado = new Map<Worker, { retenido: unknown[][] | null; falla: boolean }>()
+    let porFallar = 0
+    let recibidos = 0
+    class Controlado extends W {
+      constructor(url: string | URL, op?: WorkerOptions) {
+        super(url, op)
+        estado.set(this, { retenido: null, falla: porFallar > 0 })
+        if (porFallar > 0) porFallar -= 1
+        this.addEventListener('message', () => { recibidos += 1 })
+      }
+      postMessage(...a: unknown[]): void {
+        const e = estado.get(this)
+        if (e?.retenido) { e.retenido.push(a); return }
+        if (e?.falla) {
+          const id = (a[0] as { id?: number } | null)?.id ?? 0
+          setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { id, ok: false, error: 'falla de prueba' } })), 0)
+          return
+        }
+        ;(W.prototype.postMessage as (...x: unknown[]) => void).apply(this, a)
+      }
+    }
+    window.Worker = Controlado
+    const control: WorkersE2E = {
+      retener: () => { estado.forEach(e => { e.retenido = e.retenido ?? [] }) },
+      soltar: () => { estado.forEach((e, w) => { const r = e.retenido; e.retenido = null; r?.forEach(a => w.postMessage(...(a as [unknown]))) }) },
+      fallar: n => { porFallar = n },
+      creados: () => estado.size,
+      recibidos: () => recibidos,
+    }
+    ;(window as unknown as { __kzWorkers: WorkersE2E }).__kzWorkers = control
+  })
+  const llamar = (que: keyof WorkersE2E, n?: number) => page.evaluate(([q, x]) => {
+    const c = (window as unknown as { __kzWorkers: WorkersE2E }).__kzWorkers
+    return q === 'fallar' ? (c.fallar(x as number), 0) : q === 'creados' ? c.creados() : q === 'recibidos' ? c.recibidos() : (c[q](), 0)
+  }, [que, n] as const)
+  return {
+    retener: () => llamar('retener'), soltar: () => llamar('soltar'), fallar: (n: number) => llamar('fallar', n),
+    creados: () => llamar('creados'), recibidos: () => llamar('recibidos'),
+  }
+}
+
+/** Retiene la llamada a la acción `nombre` (POST con `next-action`, el id del manifiesto del build) hasta `soltar()`. */
+async function retenerAccion(page: Page, nombre: string) {
+  const accion = idDeAccion(nombre)
+  let soltar!: () => void
+  const suelto = new Promise<void>(r => { soltar = r })
+  const estado = { retenidas: 0, soltar: () => soltar() }
+  await page.route(u => u.pathname.startsWith('/procesos/'), async route => {
+    if (route.request().method() !== 'POST' || route.request().headers()['next-action'] !== accion) return route.fallback()
+    estado.retenidas++
+    await suelto
+    await route.continue()
+  })
+  return estado
+}
+
+/* El editor, para el escenario de la copia que se exporta (I1 de la revisión de 6.2+6.3). */
+const tituloFicha = (page: Page) => page.locator('.ficha__t')
+async function irA(page: Page, rotulo: string) {
+  if ((page.viewportSize()?.width ?? 1280) > 860) await page.getByRole('navigation', { name: 'Actividades por caracterizar' }).locator('.lf__i').filter({ hasText: rotulo.split(' · ')[1] }).click()
+  else await page.getByRole('combobox', { name: 'Actividad', exact: true }).selectOption({ label: rotulo })
+  await expect(tituloFicha(page)).toHaveText(rotulo.split(' · ')[1])
 }
 
 /** Descarga y devuelve los bytes, el nombre y lo que tardó desde el clic (ms). */
@@ -59,6 +143,8 @@ test.beforeEach(async ({ page }) => {
   page.on('console', m => { if (m.type() === 'error') errores.push(m.text()) })
   page.on('pageerror', e => errores.push(e.message))
 })
+/* …y sin desborde a lo ancho, con el modal en el estado en que quedó (fix round 1, M7c). */
+test.afterEach(async ({ page }) => { await sinDesborde(page) })
 
 type Doc = { versiones: { asis: Version } }
 
@@ -179,6 +265,160 @@ test.describe('la semilla', () => {
     // El foco no cae al body: queda en «Descargar Word».
     await expect(word(page)).toBeFocused()
     errores = errores.filter(e => !/docx|chunk|Failed to load|ERR_FAILED/i.test(e))
+  })
+
+  test('I5 · si no se pudo revisar el diagrama del documento, no baja; «Reintentar» lo vuelve a calcular', async ({ page }) => {
+    const w = await controlarWorkers(page)
+    await page.goto(`/procesos/${id}`)
+    await expect(page.getByLabel('Objetivo', { exact: true })).toBeVisible()
+    await expect.poll(() => w.creados()).toBeGreaterThan(0)   // el del editor
+    // El worker que crea el modal (el diagrama y la revisión de la copia que se exporta) contesta con un fallo.
+    await w.fallar(1)
+    await cta(page).click()
+    const m = modal(page)
+    const alerta = m.getByRole('alert').filter({ hasText: 'No se pudo revisar el diagrama' })
+    await expect(alerta).toHaveText(/^No se pudo revisar el diagrama: mientras tanto no se puede exportar el proceso\./)
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(word(page)).toHaveAccessibleDescription('No se pudo revisar el diagrama: mientras tanto no se puede exportar el proceso.')
+    let descargas = 0
+    page.on('download', () => { descargas += 1 })
+    await word(page).click({ force: true })
+    await page.waitForTimeout(1000)
+    expect(descargas).toBe(0)
+    // «Reintentar» vuelve a calcular (un worker nuevo); el foco pasa a «Descargar Word», que ya baja.
+    await alerta.getByRole('button', { name: 'Reintentar' }).click()
+    await expect(word(page)).toBeFocused()
+    await expect(m.getByRole('alert')).toHaveCount(0)
+    await expect(word(page)).not.toHaveAttribute('aria-disabled')
+    const r = await bajar(page, word(page))
+    expect(r.nombre).toBe(`PR-CON-01 ${nombre} - As-Is v1.docx`)
+    errores = errores.filter(e => !/falla de prueba/.test(e))
+  })
+
+  test('cerrar el modal mientras se arma el Word no baja nada', async ({ page }) => {
+    const chunks = chunksDocx()
+    expect(chunks.length).toBeGreaterThan(0)
+    let soltar!: () => void
+    const suelto = new Promise<void>(r => { soltar = r })
+    let pedidos = 0
+    await page.route(u => esChunkDocx(u.toString(), chunks), async r => { pedidos++; await suelto; await r.continue() })
+    let descargas = 0
+    page.on('download', () => { descargas += 1 })
+    await abrir(page, id)
+    await word(page).click()
+    await expect.poll(() => pedidos).toBeGreaterThan(0)
+    await expect(modal(page).locator('.pensando')).toHaveText('Cargando el generador de Word…')
+    await page.keyboard.press('Escape')
+    await expect(modal(page)).toBeHidden()
+    const respuesta = page.waitForResponse(r => esChunkDocx(r.url(), chunks))
+    soltar()
+    await respuesta
+    // Lo que tarda en armarse el Word de la semilla (~1 s), con margen.
+    await page.waitForTimeout(4000)
+    expect(descargas).toBe(0)
+  })
+})
+
+test.describe('la copia que se exporta', () => {
+  let id: string
+  test.beforeAll(async ({}, info) => { id = await crearProcesoE2E(`E2E · Documento copia ${info.project.name}`) })
+  test.afterAll(async () => { if (id) await borrarProcesoE2E(id) })
+  test.afterEach(() => { expect(errores).toEqual([]) })
+
+  test('I4 · la puerta es la revisión de la copia que se exporta, no la del editor (que aún no llega)', async ({ page }) => {
+    const w = await controlarWorkers(page)
+    await page.goto(`/procesos/${id}?tab=actividades&sub=caracterizar`)
+    await expect(tituloFicha(page)).toBeVisible()
+    // La revisión del editor llegó (sin errores) y desde aquí lo que se le pide queda retenido: sigue mostrando esa.
+    await expect.poll(() => w.recibidos()).toBeGreaterThan(0)
+    await w.retener()
+    // Una decisión sin caminos: errores del diagrama que la revisión del editor todavía no ve.
+    await irA(page, 'ACT-07 · Enviar informe de conciliación al cliente')
+    const decision = page.locator('article.ficha').getByRole('region', { name: 'Decisión', exact: true })
+    await decision.getByRole('button', { name: '+ Agregar decisión' }).click()
+    await decision.getByRole('form', { name: 'Editar decisión' }).getByLabel('¿Qué se decide?').fill('¿El cliente pidió el informe en PDF?')
+    await decision.getByRole('form', { name: 'Editar decisión' }).getByLabel('¿Qué se decide?').press('Enter')
+    await expect(decision.locator('.kz-dec__q')).toHaveText(['¿El cliente pidió el informe en PDF?'])
+    await expect(pestanaDiagrama(page).locator('.tab__alerta')).toHaveCount(0)
+
+    let descargas = 0
+    page.on('download', () => { descargas += 1 })
+    await cta(page).click()
+    const m = modal(page)
+    const bloqueo = m.locator('.doc-bloqueo')
+    await expect(bloqueo).toBeVisible({ timeout: 30_000 })
+    await expect(bloqueo.getByText(/^No se puede exportar: el diagrama tiene \d+ errores\./)).toBeVisible()
+    await expect(bloqueo.locator('.revd__i--error').filter({ hasText: '¿El cliente pidió el informe en PDF?' }).first()).toBeVisible()
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(word(page)).toHaveAccessibleDescription(/^No se puede exportar: el diagrama tiene \d+ errores\.$/)
+    await word(page).click({ force: true })
+    await page.waitForTimeout(1500)
+    expect(descargas).toBe(0)
+    // Cuando la del editor llega, dice lo mismo.
+    await w.soltar()
+    await expect(pestanaDiagrama(page).locator('.tab__alerta')).toHaveCount(1)
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+test.describe('una versión en revisión', () => {
+  let id: string
+  let objetivoEnviado: string
+  test.beforeAll(async ({}, info) => {
+    id = await crearProcesoE2E(`E2E · Documento en revisión ${info.project.name}`)
+    objetivoEnviado = String((await leerProcesoE2E(id)).documento.objetivo)
+    await enviarConVoboE2E(id)
+    // La ficha se sigue editando con la versión en revisión (§5.4): el Word sale de la fotografía de la solicitud abierta.
+    await guardarComoOtroE2E(id, { objetivo: 'Un objetivo escrito después de enviar' })
+  })
+  test.afterAll(async () => { if (id) await borrarProcesoE2E(id) })
+  test.afterEach(() => { expect(errores).toEqual([]) })
+
+  test('I6 · mientras llega la versión enviada los botones esperan; el Word sale de su fotografía', async ({ page }) => {
+    test.skip(!idDeAccion('fotografiaSolicitudAction'), 'sin manifiesto del build (correr contra `next start`)')
+    const foto = await retenerAccion(page, 'fotografiaSolicitudAction')
+    await abrir(page, id)
+    await expect.poll(() => foto.retenidas).toBe(1)
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(word(page)).toHaveAccessibleDescription('Trayendo la versión enviada…')
+    foto.soltar()
+    await expect(word(page)).not.toHaveAttribute('aria-disabled')
+    const r = await bajar(page, word(page))
+    const p = parrafosDocx(documentoXml(r.datos))
+    expect(p[p.indexOf('Estado') + 1]).toBe('En revisión')
+    expect(p).toContain(objetivoEnviado)
+    expect(p).not.toContain('Un objetivo escrito después de enviar')
+  })
+
+  test('I6 · si la versión enviada no llega, lo dice y no baja; al volver a abrir el documento, sí', async ({ page }) => {
+    const accion = idDeAccion('fotografiaSolicitudAction')
+    test.skip(!accion, 'sin manifiesto del build (correr contra `next start`)')
+    const esAccion = (q: { method(): string; headers(): Record<string, string> }) => q.method() === 'POST' && q.headers()['next-action'] === accion
+    // Sin red.
+    await page.route(u => u.pathname.startsWith('/procesos/'), r => (esAccion(r.request()) ? r.abort() : r.fallback()))
+    await abrir(page, id)
+    const m = modal(page)
+    const sinRed = 'No se pudo traer la versión enviada. Revisa tu conexión y vuelve a abrir el documento.'
+    await expect(m.getByRole('alert')).toHaveText(sinRed)
+    await expect(word(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(word(page)).toHaveAccessibleDescription(sinRed)
+    await sinDesborde(page)
+    await page.keyboard.press('Escape')
+    await page.unrouteAll({ behavior: 'wait' })
+    errores = errores.filter(e => !/Failed to load|Failed to fetch|ERR_FAILED/i.test(e))
+    // La solicitud ya no está (la acción responde `{ ok: false }`): se le pregunta por otra que no existe.
+    await page.route(u => u.pathname.startsWith('/procesos/'), r => (esAccion(r.request())
+      ? r.continue({ postData: JSON.stringify(['00000000-0000-4000-8000-000000000000']) }) : r.fallback()))
+    await cta(page).click()
+    const yaNo = 'La versión enviada ya no está. Vuelve a abrir el documento.'
+    await expect(m.getByRole('alert')).toHaveText(yaNo)
+    await expect(word(page)).toHaveAccessibleDescription(yaNo)
+    await page.keyboard.press('Escape')
+    await page.unrouteAll({ behavior: 'wait' })
+    // Con todo en orden, al volver a abrir ya se puede.
+    await cta(page).click()
+    await expect(m.getByRole('alert')).toHaveCount(0)
+    await expect(word(page)).not.toHaveAttribute('aria-disabled')
   })
 })
 

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as D from 'docx'
 import {
-  aprobacionesDe, armarDocumento, cargarDocx, componerSvg, fichaDeFotografia, medidasDiagrama, nombreDocumento, planFranjas,
+  aprobacionesDe, armarDocumento, cargarDocx, componerSvg, fichaDeFotografia, medidasDiagrama, nombreDocumento, origenFicha, planFranjas,
   planHojasFase, PAPELES, revisarDocumento, svgIcono, type SolicitudDocumento,
 } from '@/lib/captura/word'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
@@ -102,6 +102,27 @@ describe('fichaDeFotografia', () => {
     expect(f.referencias).toEqual(p.referencias)
     expect(f.participantes).toBe(cambiado.participantes)
     expect(f.versiones).toBe(cambiado.versiones)
+  })
+})
+
+describe('origenFicha', () => {
+  const s = (id: string, o: Partial<{ version: 'asis' | 'tobe'; numero: number; estado: string }> = {}) => ({ id, version: 'asis' as const, numero: 1, estado: 'revision', ...o })
+  it('la ficha viva si la versión no está bloqueada; si lo está, la solicitud de la que sale', () => {
+    const lista = [s('ret', { estado: 'retirada' }), s('v2', { numero: 2 }), s('tobe', { version: 'tobe' }), s('abierta'), s('aprob', { numero: 3, estado: 'aprobada' })]
+    expect(origenFicha(lista, 'asis', { numero: 1, estado: 'borrador' })).toEqual({ tipo: 'viva' })
+    expect(origenFicha(lista, 'asis', { numero: 1, estado: 'cambios' })).toEqual({ tipo: 'viva' })
+    // En revisión: la abierta de esa versión y número (no la retirada, ni la de otro número o del To-Be).
+    expect(origenFicha(lista, 'asis', { numero: 1, estado: 'revision' })).toEqual({ tipo: 'solicitud', id: 'abierta' })
+    expect(origenFicha(lista, 'tobe', { numero: 1, estado: 'revision' })).toEqual({ tipo: 'solicitud', id: 'tobe' })
+    // Aprobada: la aprobada de ese número.
+    expect(origenFicha(lista, 'asis', { numero: 3, estado: 'aprobado' })).toEqual({ tipo: 'solicitud', id: 'aprob' })
+  })
+  it('bloqueada sin su solicitud en la lista: `sin` (nunca la ficha viva en silencio)', () => {
+    expect(origenFicha([], 'asis', { numero: 1, estado: 'revision' })).toEqual({ tipo: 'sin' })
+    // Una abierta no sirve para una versión aprobada, ni una aprobada para una en revisión.
+    expect(origenFicha([s('abierta')], 'asis', { numero: 1, estado: 'aprobado' })).toEqual({ tipo: 'sin' })
+    expect(origenFicha([s('aprob', { estado: 'aprobada' })], 'asis', { numero: 1, estado: 'revision' })).toEqual({ tipo: 'sin' })
+    expect(origenFicha([s('ret', { estado: 'retirada' })], 'asis', { numero: 1, estado: 'revision' })).toEqual({ tipo: 'sin' })
   })
 })
 
