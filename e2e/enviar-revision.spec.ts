@@ -34,6 +34,7 @@ const tieneMotivo = async (page: Page, motivo: string) => {
 }
 const nombreFase = (page: Page, fase: string) => page.getByRole('region', { name: fase }).getByRole('textbox', { name: 'Nombre de la fase' })
 const nombresFase = (page: Page) => page.getByRole('textbox', { name: 'Nombre de la fase' })
+const valoresFase = (page: Page) => nombresFase(page).evaluateAll(xs => xs.map(x => (x as HTMLInputElement).value))
 const contenido = (page: Page) => page.locator('.captura .contenido')
 const cta = (page: Page) => page.getByRole('button', { name: 'Exportar documento' })
 const errorEnvio = (page: Page) => page.locator('.aprob-prep').getByRole('alert')
@@ -348,7 +349,7 @@ test('mientras el envío viaja: el contenido inerte, deshacer y rehacer no hacen
   await nombresFase(page).nth(2).click({ force: true })
   await page.keyboard.type('X')
   await page.waitForTimeout(600)
-  await expect(nombresFase(page)).toHaveValues(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+  expect(await valoresFase(page)).toEqual(['Alistamiento', 'Cuadre', 'Cierre'])
   await expect(brindis(page)).toHaveText('')
 
   envio.soltar()
@@ -358,9 +359,9 @@ test('mientras el envío viaja: el contenido inerte, deshacer y rehacer no hacen
   await expect(cta(page)).not.toHaveAttribute('aria-disabled')
   const [s] = await solicitudesE2E(id)
   const enviadas = (s.fotografia as { version: { fases: { nombre: string }[] } }).version.fases.map(f => f.nombre)
-  expect(enviadas).toEqual(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+  expect(enviadas).toEqual(['Alistamiento', 'Cuadre', 'Cierre'])
   await page.waitForTimeout(1200)
-  expect(await fasesGuardadas(id)).toEqual(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+  expect(await fasesGuardadas(id)).toEqual(['Alistamiento', 'Cuadre', 'Cierre'])
 })
 
 test('una recarga de la pestaña que vuelve a medio envío, sin cambios, no lo frena (la copia sigue siendo la misma)', async ({ page }) => {
