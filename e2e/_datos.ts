@@ -282,3 +282,44 @@ export async function solicitudesE2E(procesoId: string): Promise<{
   }
   return out
 }
+
+/* ---------- correos y seguimiento (Tasks 7.2 y 7.3) ---------- */
+
+/** El `enlace_token` de la solicitud: el enlace del correo es `<origen>/aprobar/<token>` (§6.8). */
+export async function tokenE2E(solicitud: string): Promise<string> {
+  const { data, error } = await adminDb().from('aprobacion_solicitudes').select('enlace_token').eq('id', solicitud).single()
+  if (error) throw error
+  return data.enlace_token
+}
+
+/** La persona de la solicitud con ese nombre responde por el enlace (`aprobacion_registrar`, via 'enlace'), como lo
+ *  haría desde /aprobar. Lanza si la función no responde 'ok'. */
+export async function responderE2E(solicitud: string, nombre: string, decision: 'aprobado' | 'cambios', comentario: string | null = null): Promise<void> {
+  const db = adminDb()
+  const { data: per, error } = await db.from('aprobacion_personas').select('id').eq('solicitud_id', solicitud).eq('nombre', nombre).single()
+  if (error) throw error
+  const r = await db.rpc('aprobacion_registrar', { p_solicitud: solicitud, p_persona: per.id, p_decision: decision,
+    p_comentario: comentario as never, p_via: 'enlace', p_registrada_por: null as never, p_fecha: null as never })
+  if (r.error) throw r.error
+  if (r.data !== 'ok') throw new Error('aprobacion_registrar: ' + JSON.stringify(r.data))
+}
+
+/** Pone el As-Is v1 en revisión como el servidor con las personas que se le pasan (visto bueno primero). Para casos
+ *  que `enviarARevisionE2E` y `enviarConVoboE2E` no cubren: alguien sin correo, varias personas por etapa. */
+export async function enviarPersonasE2E(id: string, conVobo: boolean, personas: { etapa: 'vobo' | 'final'; contacto: number; nombre: string; cargo: string; correo: string; codigo: string }[]): Promise<string> {
+  const db = adminDb()
+  const { data: p, error } = await db.from('procesos').select('rev, documento').eq('id', id).single()
+  if (error) throw error
+  const orden = { vobo: 0, final: 0 }
+  const r = await db.rpc('aprobacion_enviar', {
+    p_proceso: id, p_version: 'asis', p_rev: p.rev, p_con_vobo: conVobo, p_token: nuevoToken(),
+    p_fotografia: armarFotografia(p.documento as unknown as ProcesoDoc, 'asis', 1) as never, p_svg: null as never,
+    p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
+    p_personas: personas.map(x => ({ etapa: x.etapa, orden: ++orden[x.etapa], contacto_num: x.contacto, nombre: x.nombre, cargo: x.cargo,
+      area: 'Contabilidad', correo: x.correo, codigo: x.codigo, codigo_hash: hashCodigo(x.codigo) })) as never,
+  })
+  if (r.error) throw r.error
+  const sol = (r.data as { solicitud?: string }).solicitud
+  if (!sol) throw new Error('aprobacion_enviar: ' + JSON.stringify(r.data))
+  return sol
+}
