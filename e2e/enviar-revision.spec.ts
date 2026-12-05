@@ -333,7 +333,10 @@ test('mientras el envío viaja: el contenido inerte, deshacer y rehacer no hacen
   await expect(contenido(page)).toHaveAttribute('inert', '')
   // El estado, en una región viva FUERA del contenido inerte (dentro no se anunciaría).
   await expect(page.getByRole('status').filter({ hasText: 'Enviando a revisión…' })).toBeVisible()
-  await expect(contenido(page).getByText('Enviando a revisión…')).toHaveCount(0)
+  await expect(contenido(page).getByRole('status').filter({ hasText: 'Enviando a revisión…' })).toHaveCount(0)
+  // Junto al botón, un indicador solo a la vista (aria-hidden): el anuncio es el de fuera (revisión de la 7.1, n1).
+  const indicador = page.locator('.aprob-prep [aria-hidden="true"]').filter({ hasText: 'Enviando a revisión…' })
+  await expect(indicador).toBeVisible()
   // La cabecera sigue viva: exportar, deshacer y el historial, apagados con su motivo.
   await expect(cta(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(cta(page)).toHaveAccessibleDescription('Enviando a revisión…')
@@ -356,6 +359,7 @@ test('mientras el envío viaja: el contenido inerte, deshacer y rehacer no hacen
   await expect(page.getByText('As-Is v1 está en revisión: nadie la edita mientras los aprobadores la leen.', { exact: false })).toBeVisible()
   await expect(contenido(page)).not.toHaveAttribute('inert', '')
   await expect(page.getByRole('status').filter({ hasText: 'Enviando a revisión…' })).toHaveCount(0)
+  await expect(indicador).toHaveCount(0)
   await expect(cta(page)).not.toHaveAttribute('aria-disabled')
   const [s] = await solicitudesE2E(id)
   const enviadas = (s.fotografia as { version: { fases: { nombre: string }[] } }).version.fases.map(f => f.nombre)
@@ -411,6 +415,24 @@ test('si la recarga tras enviar falla, la versión se ve en revisión igual: el 
   await page.getByRole('button', { name: 'Actualizar' }).click()
   await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeVisible()
   await expect(panel(page).getByRole('heading', { name: 'Aprobación de As-Is v1' })).toBeVisible()
+})
+
+test('sin red al enviar: no sabemos si llegó; «Actualizar» con el mismo estado lo resuelve y el error y su «Actualizar» se van', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar sin red')
+  await abrirAprobacion(page, id)
+  const corte = await cortarAccion(page, 'enviarARevisionAction')
+  corte.cortar(1)
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  await expect(errorEnvio(page)).toHaveText('Sin conexión: no sabemos si As-Is v1 llegó a enviarse a revisión. Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.')
+  expect(corte.cortadas()).toBe(1)
+  const actualizar = page.locator('.aprob-prep').getByRole('button', { name: 'Actualizar' })
+  await actualizar.click()
+  // La recarga trae lo mismo (no llegó: sigue en borrador, con el mismo rev): ya se sabe, así que el error se va (n2).
+  await expect(errorEnvio(page)).toHaveCount(0)
+  await expect(actualizar).toHaveCount(0)
+  await expect(enviar(page)).toBeFocused()
+  expect(await solicitudesE2E(id)).toEqual([])
 })
 
 test('«Volver» mientras el envío espera lo pendiente: lo pendiente se guarda, el envío no sale y no hay errores', async ({ page }) => {

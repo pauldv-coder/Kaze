@@ -323,3 +323,36 @@ export async function enviarPersonasE2E(id: string, conVobo: boolean, personas: 
   if (!sol) throw new Error('aprobacion_enviar: ' + JSON.stringify(r.data))
   return sol
 }
+
+/** Las personas de la solicitud como quedaron (visto bueno primero, por orden), con el nombre de quien registró a mano
+ *  (`registradaPor`, del perfil) y el día de Bogotá de la respuesta (`dia`, 'AAAA-MM-DD'). */
+export async function personasE2E(solicitud: string): Promise<{
+  nombre: string; etapa: string; decision: string; comentario: string | null; via: string | null; registradaPor: string | null; dia: string | null
+}[]> {
+  const db = adminDb()
+  const { data, error } = await db.from('aprobacion_personas').select('nombre, etapa, decision, comentario, via, registrada_por, respondida_at')
+    .eq('solicitud_id', solicitud).order('etapa', { ascending: false }).order('orden').order('id')
+  if (error) throw error
+  const ids = [...new Set(data.map(x => x.registrada_por).filter((x): x is string => !!x))]
+  const perfiles = ids.length ? (await db.from('profiles').select('id, nombre').in('id', ids)).data ?? [] : []
+  const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' })
+  return data.map(x => ({
+    nombre: x.nombre, etapa: x.etapa, decision: x.decision, comentario: x.comentario, via: x.via,
+    registradaPor: perfiles.find(p => p.id === x.registrada_por)?.nombre ?? null,
+    dia: x.respondida_at ? dia.format(new Date(x.respondida_at)) : null,
+  }))
+}
+
+/** Atrasa el envío de la solicitud `dias` días (como si se hubiera enviado entonces): la ventana de fechas del registro
+ *  a mano empieza ese día. */
+export async function atrasarEnvioE2E(solicitud: string, dias: number): Promise<void> {
+  const { error } = await adminDb().from('aprobacion_solicitudes').update({ enviada_at: new Date(Date.now() - dias * 86_400_000).toISOString() }).eq('id', solicitud)
+  if (error) throw error
+}
+
+/** El estado de la solicitud. */
+export async function estadoSolicitudE2E(solicitud: string): Promise<string> {
+  const { data, error } = await adminDb().from('aprobacion_solicitudes').select('estado').eq('id', solicitud).single()
+  if (error) throw error
+  return data.estado
+}
