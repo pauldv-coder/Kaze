@@ -29,7 +29,7 @@
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
-| F7 Aprobación | 7.1–7.8 | ⬜ |
+| F7 Aprobación | 7.1–7.8 | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`: enviar, correos, seguimiento/registro/retiro, cambios pedidos; R1 con revisión adversarial y una ronda de arreglos cada bloque) — 1716 tests, 452 e2e. Sigue **7.5** |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
 **Dónde va F2:**
@@ -121,6 +121,12 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
     HTML del servidor y la hidratación pueden no coincidir (React #418) y un e2e que abra el editor en esa ventana falla a
     ratos. Arreglo: `suppressHydrationWarning` en ese texto o calcularlo tras montar (`components/kaze`, compartido).
   - **Siguiente: F7** (aprobación).
+- **F7 en curso (2026-12-05):** 7.1 enviar a revisión (`3645052`…`a2d187a`): puerta y SVG de la **copia exacta** que se
+  envía; el SVG va sin las capas de interacción de bpmn-js y su tope de 2 MB se mira en el cliente (spec §6.5, `6199ef8`);
+  el servidor no envía sin SVG. 7.2 correos, 7.3 seguimiento/registro a mano/retiro/reenvío y 7.4 cambios pedidos
+  (`1b1aeac`…`c7bb605`): el reenvío conserva la etapa de visto bueno aunque su contacto ya no exista; lo que no se sabe se
+  dice («no pudimos confirmar…»); `aprobacion_retirar` con `lock_timeout` 2 s (migración editada en su sitio + `alter
+  function` en local). Ledger: decisiones, diferidos y copy en `task-7.1-report.md` y `task-7.2-7.4-report.md`.
 - **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
   límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
   editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
@@ -159,6 +165,12 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   la 6.3: «Reintentar»; «Revisando el diagrama…», «Trayendo la versión enviada…», «No se puede exportar: el diagrama tiene
   un error.» / «… N errores.»; «N archivo(s) adjunto(s) no se pudo/pudieron traer y no va(n) en el .zip.»; «No se pudo
   traer la versión enviada…», «La versión enviada ya no está», «No se pudo leer la versión enviada».
+- **F7 (decisiones tuyas):** (1) un proceso de ~500 actividades no se puede enviar: su SVG mide 2,15–2,26 MB contra el
+  tope de 2 MB de §6.5 (con 400 cabe, 1,72 MB) — ¿subir el tope?; (2) la fecha de aprobación del Word y de «Versiones
+  aprobadas» es `cerrada_at` (cuando se registró), no la fecha que el analista declara para una aprobación en papel;
+  (3) «Cambios pedidos» del Resumen solo aparece si la última ronda de la versión está en cambios (tras reenviar y retirar,
+  los comentarios de la ronda 1 ya no se ven); (4) el texto «Cada persona recibe un correo…» (prototipo) no cuadra con
+  enviar a mano desde el menú; (5) copy nuevo de la 7.1–7.4 (listas en los informes del ledger).
 - **F7: participantes en la fotografía.** El «Elaboró» del Word sale de los participantes vivos (la fotografía no los
   guarda): en una versión aprobada puede cambiar después. ¿Guardarlos en la fotografía al enviar?
 - **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
@@ -697,12 +709,12 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F6 están cerradas (HEAD esperado:
-el commit que deja este prompt, o posterior). Sigue con F7 desde la 7.1 (R1: implementador →
-revisión combinada + adversarial → arreglos → re-revisión si hubo Critical/Important). Lleva al
-implementador de la 7.1 lo anotado para ella en el ledger («Task 7.1: carry»: recargar las
-solicitudes junto con el proceso tras enviar). Medida de esta sesión: una ronda de arreglos de
-F6 gastó ~43 % del límite de 5 horas; una tarea R1 entera no cabe con menos de ~50 % libre.
+ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.4 están cerradas
+(HEAD esperado: el commit que deja este prompt, o posterior). Sigue con la 7.5 + 7.6 (R1, ruta
+pública: implementador → revisión combinada + adversarial → arreglos → re-revisión si hubo
+Critical/Important), luego 7.7 (R2) y 7.8 (revisión de seguridad de F7). Mira en el ledger los
+«carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
+5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
 (mcp__ccd_session_mgmt__get_usage) y para con un relevo limpio si no alcanza
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
