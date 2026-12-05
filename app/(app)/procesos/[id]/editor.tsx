@@ -111,6 +111,8 @@ export interface ComunPestana {
   diagrama: DiagramaCalculado | null; pedirDiagrama: (op: OpcionesLienzo | null) => void
   solicitudes: SolicitudVista[]; clientes: { id: string; nombre: string }[]; proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
+  /** El origen de los enlaces de los correos de aprobación (`KAZE_URL`, Task 7.2): lo calcula la página en el servidor. */
+  origen: string
   /** Columnas del proceso, no del documento: no pasan por `cambiar` ni por el deshacer. */
   prefijo: string; haySolicitudes: boolean; vinculos: Vinculos
   /** null si se cambiaron; si no, el texto del error. */
@@ -136,6 +138,8 @@ export interface EditorProps {
   clientes: { id: string; nombre: string }[]
   proyectos: ProyectoVinculable[]
   yo: { id: string; nombre: string; correo: string }
+  /** El origen de los enlaces de los correos de aprobación (`KAZE_URL` o, de respaldo, las cabeceras; Task 7.2). */
+  origen: string
   /** Distinto en cada render del servidor. Si ya se montó, este montaje es una restauración de la caché del
    *  router (Atrás/Adelante) con un `inicial` que puede ser viejo: no se edita hasta conciliar. */
   cargaId: string
@@ -202,7 +206,7 @@ const TITULO_PESTANA: Record<Pestana, string> = {
 }
 const TITULO_MODAL: Record<ModalPestana['tipo'], string> = { pegar: 'la lista para pegar' }
 
-export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, proyectos, yo, cargaId }: EditorProps) {
+export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, proyectos, yo, origen, cargaId }: EditorProps) {
   const id = inicial.id
   const router = useRouter()
   // La URL del cliente, no el `searchParams` del servidor: con Atrás, Next restaura la página de su caché con
@@ -794,7 +798,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const { revision, diagrama } = useRevisionDiagrama(local, version, opLienzo)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
-    solicitudes, clientes, proyectos, yo,
+    solicitudes, clientes, proyectos, yo, origen,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, ocupado: creando, conciliando }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.

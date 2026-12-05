@@ -1,8 +1,10 @@
 import { notFound } from 'next/navigation'
+import { headers } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { obtenerProceso, proyectosParaVincular } from '@/lib/data/procesos'
 import { leerAprobaciones } from '@/lib/data/aprobaciones'
 import { getClients } from '@/lib/data/clients'
+import { origenKaze } from '@/lib/captura/aprobacion'
 import { Editor } from './editor'
 import '../captura.css'
 
@@ -23,12 +25,17 @@ export default async function ProcesoPage({ params }: { params: Promise<{ id: st
   // El layout de (app) ya redirige a /login sin sesión.
   if (!user) notFound()
   const { data: perfil } = await supabase.from('profiles').select('nombre').eq('id', user.id).maybeSingle()
+  // El origen de los enlaces de los correos de aprobación (§6.8, Task 7.2): KAZE_URL (configuración, no secreta) y, de
+  // respaldo, las cabeceras. Se calcula aquí porque el editor es del cliente y no lee variables del servidor.
+  const h = await headers()
+  const origen = origenKaze(process.env.KAZE_URL, h.get('x-forwarded-proto'), h.get('host'))
   return (
     // key: al ir de un proceso a otro, la ruta es la misma y React conservaría el estado (y la cola)
     // del anterior. Con la key, cada proceso monta su propio editor.
     <Editor key={p.id} inicial={p} solicitudes={solicitudes}
       clientes={clientes.map(c => ({ id: c.id, nombre: c.nombre }))} proyectos={proyectos}
       yo={{ id: user.id, nombre: perfil?.nombre ?? user.email ?? '', correo: user.email ?? '' }}
+      origen={origen}
       // La pestaña y la versión las lee el editor de la URL (useSearchParams), no de aquí: con Atrás, Next
       // restaura esta página de su caché con el searchParams de la primera carga (Task 4.7b).
       cargaId={crypto.randomUUID()} />

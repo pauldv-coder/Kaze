@@ -23,10 +23,18 @@
    - Fix round 1: el error del último envío queda junto al botón (no solo en el brindis, que se va), hasta el siguiente
      intento o hasta que cambie la copia; si no se sabe si llegó (sin red en la acción), con «Actualizar». «Enviando a
      revisión…» lo anuncia el editor fuera del contenido `inert`. La recarga al montarse no va en la carga del editor
-     (lo trajo la página) y, restaurado de la caché, espera a la conciliación. */
+     (lo trajo la página) y, restaurado de la caché, espera a la conciliación.
+   - Task 7.2 (§6.8): en revisión, cada persona pendiente de la etapa en curso tiene «Enviar correo» (`MenuCorreo`) con
+     el enlace de la solicitud (`origen` + /aprobar/ + su token), el código y el correo GUARDADOS en la solicitud y la
+     firma del usuario de la sesión. Sin correo guardado, el menú sale sin destinatario y una nota lo dice (el
+     prototipo mandaba a agregarlo en el Resumen, pero la solicitud ya salió con lo que había). Aprobada, «Avisar a
+     los informados» (en CCO, con el Word adjunto a mano). */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
-import { ETAPAS, NOMBRE_PAPEL, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, seleccionInicial, type Seleccion } from '@/lib/captura/aprobacion'
+import {
+  ETAPAS, NOMBRE_PAPEL, correoDePersona, correoInformados, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, informadosDe, seleccionInicial,
+  type Seleccion,
+} from '@/lib/captura/aprobacion'
 import { estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, textoRepetidos, type DiagramaDeCopia, type RevisionEnvio } from '@/lib/captura/envio'
 import { avisos, fechaCorta, tieneValor } from '@/lib/captura/modelo'
 import { lista } from '@/lib/captura/lengua'
@@ -38,13 +46,23 @@ import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 import type { ComunPestana, Ir } from '../editor'
 import { calcularDiagramaDocumento } from './diagrama-documento'
 import { apagadoPorTope, Aviso, BotonTope } from './ui'
+import { MenuCorreo } from './menu-correo'
 
 /** Copy adaptado de aprobar.jsx:209: ya no hay fotografía adjunta ni respuesta que se pegue (§6.1, §6.7). */
 const TEXTO_ENVIO = 'Cada persona recibe un correo con un enlace y su código. Abre el enlace, escribe su código y aprueba o escribe los cambios que pide; su respuesta llega sola a esta pestaña. Mientras está en revisión, nadie edita esta versión.'
 
-/** Una persona del panel (`PersonaAprobacion` del DS), como `panel()` de aprobar.jsx:166-188, sin las acciones (7.2). */
-function personaDelPanel(x: PersonaVista) {
+/** Los avisos de «Copiar el correo» (aprobar.jsx:51, sin la fotografía adjunta: §6.7). Copy nuevo. */
+const COPIADO_INVITACION = 'Correo copiado: pégalo en un mensaje nuevo.'
+const COPIADO_INFORMADOS = 'Correo copiado: pégalo en un mensaje nuevo y adjunta el documento Word.'
+/** Una persona que salió sin correo en el envío. Copy nuevo: el prototipo decía «Agrega su correo en el Resumen.», pero
+ *  la solicitud ya salió con lo que había y lo que se agregue después no le llega (§6.8). */
+const SIN_CORREO_ENVIO = 'Sin correo en el envío: escribe su dirección en el mensaje, o registra su respuesta a mano.'
+
+/** Una persona del panel (`PersonaAprobacion` del DS), como `panel()` de aprobar.jsx:166-188. `acciones`: las suyas
+ *  («Enviar correo»…), si está pendiente en la etapa en curso de una versión en revisión. */
+function personaDelPanel(x: PersonaVista, acciones?: ReactNode) {
   return {
+    acciones,
     clave: x.id, nombre: x.nombre, iniciales: iniciales(x.nombre), rol: [x.cargo, x.area].filter(Boolean).join(' · ') || 'Sin cargo',
     fecha: x.respondida_at ? fechaCorta(x.respondida_at) : undefined, comentario: x.comentario ?? undefined,
     decision: x.decision === 'aprobado' ? (x.etapa === 'vobo' ? 'vobo' as const : 'aprobado' as const) : x.decision,
@@ -55,17 +73,22 @@ function personaDelPanel(x: PersonaVista) {
   }
 }
 
-function PanelDeSolicitud({ ap, modelo, etiqueta }: { ap: SolicitudVista; modelo: VersionVista; etiqueta: string }) {
+function PanelDeSolicitud({ ap, modelo, etiqueta, acciones, pie }: {
+  ap: SolicitudVista; modelo: VersionVista; etiqueta: string
+  /** Las acciones de una persona pendiente de la etapa en curso (solo en revisión). */
+  acciones?: (x: PersonaVista) => ReactNode
+  pie?: ReactNode
+}) {
   const nAct = Object.keys(modelo.actividades).length
   const resumen = nAct + (nAct === 1 ? ' actividad' : ' actividades') + ' · ' + modelo.decisiones.length + (modelo.decisiones.length === 1 ? ' decisión' : ' decisiones')
   const etapas: EtapaAprobacion[] = etapasDeSolicitud(ap).map(et => ({
     titulo: ETAPAS[et.tipo].titulo, estado: et.estado,
     nota: et.estado === 'espera' ? 'Se abre cuando lleguen todos los vistos buenos.' : undefined,
-    aprobadores: et.personas.map(personaDelPanel),
+    aprobadores: et.personas.map(x => personaDelPanel(x, acciones && et.estado === 'activa' && x.decision === 'pendiente' ? acciones(x) : undefined)),
   }))
   return (
     <PanelAprobacion titulo={'Aprobación de ' + etiqueta} version={'Enviada el ' + fechaCorta(ap.enviada_at) + (ap.remitente_nombre ? ' por ' + ap.remitente_nombre : '')}
-      resumen={resumen} estado={modelo.estado} etapas={etapas} />
+      resumen={resumen} estado={modelo.estado} etapas={etapas} pie={pie} />
   )
 }
 
@@ -233,7 +256,7 @@ function Historial({ solicitudes, version, numero }: { solicitudes: SolicitudVis
   )
 }
 
-export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, ocupado, conciliando }: ComunPestana) {
+export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, ocupado, conciliando, yo, origen, avisar }: ComunPestana) {
   const etiqueta = etiquetaVersion(version, modelo.numero)
   const idEnviar = useId()
   const idActualizar = useId()
@@ -324,16 +347,28 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
           <p className="texto">Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.</p>
           <div className="kz-row">{botonActualizar}</div>
         </section>
-        <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} />
+        <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} acciones={x => (
+          <>
+            <MenuCorreo avisar={avisar} copiado={COPIADO_INVITACION}
+              correo={correoDePersona({ proceso: proc.nombre, codigoDoc: proc.codigoDoc, solicitud: ap, persona: x, origen, remitente: yo.nombre })} />
+            {!x.correo && <span className="nota">{SIN_CORREO_ENVIO}</span>}
+          </>
+        )} />
         {historial}
       </div>
     )
   }
 
-  // Aprobada
+  // Aprobada: «Avisar a los informados» (aprobar.jsx:275-283), de los contactos de ahora con correo válido.
+  const informados = informadosDe(proc.participantes)
+  const pie = informados.length > 0 && (
+    <div className="kz-row aprob-inf"><span className="texto">Avisa a los informados ({informados.map(c => c.nombre).join(', ')}) y adjunta el documento Word.</span>
+      <MenuCorreo etiqueta="Avisar a los informados" avisar={avisar} copiado={COPIADO_INFORMADOS}
+        correo={correoInformados(proc.nombre, proc.codigoDoc, version, ap.numero, informados.map(c => c.correo.trim()), yo.nombre)} /></div>
+  )
   return (
     <div className="aprobacion">
-      <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} />
+      <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} pie={pie || undefined} />
       {historial}
     </div>
   )

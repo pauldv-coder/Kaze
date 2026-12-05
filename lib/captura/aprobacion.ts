@@ -171,3 +171,38 @@ export function enlacesCorreo(c: Correo): Enlaces {
   return { mailto, gmail, outlook }
 }
 export const textoCorreo = (c: Correo): string => [c.para ? 'Para: ' + c.para : null, c.cco ? 'CCO: ' + c.cco : null, 'Asunto: ' + c.asunto, '', c.cuerpo].filter(x => x !== null).join('\n')
+
+/* ---------- lo que arma la pestaña Aprobación con los correos (Task 7.2) ---------- */
+
+/** Una máquina local: allí no hay proxy que ponga `x-forwarded-proto`, y `https://localhost` no responde. */
+const esLocal = (host: string): boolean => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)
+
+/** El origen de los enlaces del correo (§6.8): `KAZE_URL` (configuración del servidor); si falta, el respaldo de las
+ *  cabeceras `x-forwarded-proto` (de una lista, el primero) + `host`. Sin protocolo, http en una máquina local y https
+ *  en las demás. Sin barra al final. Sin nada de dónde sacarlo, '' (el enlace queda relativo: no se inventa un host). */
+export function origenKaze(kazeUrl: string | undefined, proto: string | null, host: string | null): string {
+  const url = (kazeUrl ?? '').trim()
+  if (url) return url.replace(/\/+$/, '')
+  const h = (host ?? '').trim()
+  if (!h) return ''
+  const p = (proto ?? '').split(',')[0].trim()
+  return (p || (esLocal(h) ? 'http' : 'https')) + '://' + h
+}
+
+/** La invitación de una persona de la solicitud (§6.8): el enlace es el de la solicitud y el código y el correo, los
+ *  GUARDADOS en `aprobacion_personas` (no los del documento de ahora, que pudo cambiar después del envío). */
+export function correoDePersona(a: {
+  proceso: string; codigoDoc: string | null
+  solicitud: { version: VersionId; numero: number; enlace_token: string }
+  persona: { etapa: Etapa; nombre: string; correo: string | null; codigo: string }
+  origen: string; remitente: string
+}): Correo {
+  return correoInvitacion({
+    proceso: a.proceso, codigoDoc: a.codigoDoc, version: a.solicitud.version, numero: a.solicitud.numero, etapa: a.persona.etapa,
+    persona: { nombre: a.persona.nombre, correo: a.persona.correo ?? '', codigo: a.persona.codigo },
+    enlace: a.origen + '/aprobar/' + a.solicitud.enlace_token, remitente: a.remitente,
+  })
+}
+
+/** Los informados que reciben «Avisar a los informados» (aprobar.jsx:276): papel informado y un correo válido. */
+export const informadosDe = (contactos: Contacto[]): Contacto[] => contactos.filter(c => c.papel === 'informado' && correoValido(c.correo))
