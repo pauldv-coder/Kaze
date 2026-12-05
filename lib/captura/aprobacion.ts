@@ -88,12 +88,14 @@ export function etapaAbierta(personas: { etapa: Etapa; decision: Decision }[], e
 }
 
 /* ---------- selección y reglas de envío ---------- */
-/** Prototipo aprobar.jsx:107-115. `anterior` = personas de la última solicitud (reenvío tras cambios). */
+/** Prototipo aprobar.jsx:107-115. `anterior` = personas de la última solicitud (reenvío tras cambios), por su número de
+ *  contacto. La etapa de visto bueno es la de la solicitud (`conVobo: !!v` del prototipo): si sus contactos ya no
+ *  existen (se borraron, o se volvieron a agregar con otro número), queda vacía y bloquea (`vobo_vacio`), en vez de
+ *  desaparecer en silencio (fix round 1 de la 7.2–7.4, I1). Lo mismo la final, con `sin_final`. */
 export function seleccionInicial(contactos: Contacto[], anterior: { etapa: Etapa; contacto_num: number }[] | null): Seleccion {
   if (anterior && anterior.length) {
     const ids = (e: Etapa) => anterior.filter(p => p.etapa === e).map(p => contactos.find(c => c.num === p.contacto_num)?.id).filter((x): x is string => !!x)
-    const vobo = ids('vobo')
-    return { conVobo: vobo.length > 0, vobo, final: ids('final') }
+    return { conVobo: anterior.some(p => p.etapa === 'vobo'), vobo: ids('vobo'), final: ids('final') }
   }
   const vobo = contactos.filter(c => c.papel === 'vobo').map(c => c.id)
   return { conVobo: vobo.length > 0, vobo, final: contactos.filter(c => c.papel === 'aprueba').map(c => c.id) }
