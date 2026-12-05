@@ -690,3 +690,70 @@ describe('nada privado sale', () => {
     expect(soloPantalla).not.toContain(solicitud)
   })
 })
+
+/* Task 7.6 (nota de la 4.6c) · El contenido de la página (relato, SIPOC, anexos) se calcula UNA vez por
+   solicitud: con un documento hostil, contenidoPublico tarda ~1,2 s, y la fotografía de una solicitud es
+   inmutable (solo la escribe aprobacion_enviar). Lo demás (estado, persona, SVG, remitente) se sigue leyendo
+   en cada vista: la caché guarda solo lo calculado, nunca decide quién entra. */
+describe('el contenido se calcula una vez por solicitud', () => {
+  it('la segunda vista (de cualquier persona de la solicitud) no vuelve a leer la fotografía, y sale igual', async () => {
+    const { token, solicitud } = await enviar()
+    const e1 = espiar(admin)
+    const p1 = abierta(await pagina(token, await galleta(solicitud, 'CBM-01-P3GM'), undefined, e1.cliente))
+    expect(e1.columnas()).toContain('fotografia')
+    for (const codigo of ['CBM-01-P3GM', 'CBM-04-C8WQ', 'CBM-03-R4TN']) {
+      const e = espiar(admin)
+      const p = abierta(await pagina(token, await galleta(solicitud, codigo), undefined, e.cliente))
+      expect(e.columnas(), codigo).not.toContain('fotografia')
+      expect(e.columnas(), codigo).toContain('diagrama_svg')   // lo demás se sigue leyendo
+      expect(p.contenido, codigo).toStrictEqual(p1.contenido)
+      expect([p.svgDataUrl, p.remitente, p.enviadaAt], codigo).toEqual([p1.svgDataUrl, p1.remitente, p1.enviadaAt])
+    }
+    const { data: fila, error } = await admin.from('aprobacion_solicitudes').select('fotografia').eq('id', solicitud).single()
+    if (error) throw error
+    expect(p1.contenido).toStrictEqual(contenidoPublico(leerFotografia(fila.fotografia)))
+  })
+  it('cada solicitud tiene el suyo: dos fotografías distintas no se cruzan, aunque se alternen', async () => {
+    const otra = armarFotografia({ ...docSemilla(), nombre: 'Otro proceso de la caché' }, 'asis', 1)
+    const a = await enviar(), b = await enviar(PERSONAS, true, SVG, otra)
+    for (let i = 0; i < 2; i++) {
+      expect(abierta(await pagina(a.token, await galleta(a.solicitud, 'CBM-01-P3GM'))).contenido.cabecera.nombre).toBe(docSemilla().nombre)
+      expect(abierta(await pagina(b.token, await galleta(b.solicitud, 'CBM-01-P3GM'))).contenido.cabecera.nombre).toBe('Otro proceso de la caché')
+    }
+  })
+  it('con el contenido ya calculado, sin acceso sigue siendo pideCodigo y una retirada sigue siendo enlace', async () => {
+    const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
+    const cookie = await galleta(a.solicitud, 'CBM-01-P3GM')
+    abierta(await pagina(a.token, cookie))
+    for (const [caso, mala] of await cookiesMalas(a, b)) {
+      const e = espiar(admin)
+      expect(await pagina(a.token, mala, undefined, e.cliente), caso).toStrictEqual({ tipo: 'pideCodigo' })
+      expect(e.columnas(), caso).not.toContain('diagrama_svg')
+    }
+    expect((await admin.rpc('aprobacion_retirar', { p_solicitud: a.solicitud })).data).toBe('ok')
+    expect(await pagina(a.token, cookie)).toStrictEqual({ tipo: 'enlace' })
+  })
+  it('lo que una vista recibe no se puede cambiar para la siguiente', async () => {
+    const { token, solicitud } = await enviar()
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const p1 = abierta(await pagina(token, cookie))
+    const original = structuredClone(p1.contenido)
+    const intentos = [
+      () => { p1.contenido.cabecera.nombre = 'cambiado' },
+      () => { p1.contenido.resumen.push({ tipo: 'texto', runs: [{ t: 'agregado' }] }) },
+      () => { p1.contenido.fases[0].pasos[0].parrafos[0].runs[0].t = 'cambiado' },
+      () => { p1.contenido.sipoc.proveedores.length = 0 },
+    ]
+    for (const f of intentos) { try { f() } catch { /* congelado: lanza en modo estricto */ } }
+    expect(p1.contenido).toStrictEqual(original)
+    expect(abierta(await pagina(token, cookie)).contenido).toStrictEqual(original)
+  })
+  it('dos primeras vistas a la vez calculan una sola vez (una sola lectura de la fotografía)', async () => {
+    const { token, solicitud } = await enviar()
+    const [c1, c2] = [await galleta(solicitud, 'CBM-01-P3GM'), await galleta(solicitud, 'CBM-04-C8WQ')]
+    const e1 = espiar(admin), e2 = espiar(admin)
+    const [p1, p2] = await Promise.all([pagina(token, c1, undefined, e1.cliente), pagina(token, c2, undefined, e2.cliente)])
+    expect(abierta(p1).contenido).toStrictEqual(abierta(p2).contenido)
+    expect([...e1.columnas(), ...e2.columnas()].filter(c => c === 'fotografia')).toHaveLength(1)
+  })
+})

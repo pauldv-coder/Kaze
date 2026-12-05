@@ -58,9 +58,21 @@ const EXCEPCIONES: Record<string, Excepcion> = {
       + 'La guardia de sesión es para que, sin sesión, acabe en /login y no en «Auth session missing!».',
   },
   // Task 7.6 · Las acciones de `app/aprobar/` son públicas a propósito: las usa el aprobador externo, sin
-  // cuenta, con el token de la solicitud. Cuando existan van aquí, una a una, con `guardia: null` y su
-  // porqué (qué valida el token y qué puede hacer con él). Ejemplo de la forma:
-  // 'app/aprobar/[token]/actions.ts#responderAprobacion': { guardia: null, porque: '…' },
+  // cuenta, con el token de la solicitud. Su barrera es la capa (lib/data/aprobacion-publica.ts), que valida
+  // la forma de todo lo que llega y exige el token y la cookie firmada; las prueba tests/data/aprobar-acciones.test.ts.
+  'app/aprobar/[token]/actions.ts#identificarAction': {
+    guardia: null,
+    porque: 'Pública por definición: es la que da el acceso a quien aprueba (no tiene cuenta). Solo dice si el '
+      + 'código es de una persona de la solicitud del token (aprobacion_identificar, con los intentos fallidos '
+      + 'contados por IP y por proceso) y, si lo es, pone la cookie firmada de ESA solicitud y persona, de host y '
+      + 'con path=/aprobar/<token>. Al navegador solo devuelve ok o el código de error.',
+  },
+  'app/aprobar/[token]/actions.ts#responderAction': {
+    guardia: null,
+    porque: 'Pública por definición: responde quien aprueba, sin cuenta. La identidad sale SOLO de la cookie '
+      + 'firmada (firma, vencimiento, solicitud del token y persona de ella), que verifica la capa; '
+      + 'aprobacion_registrar revalida estado, etapa y pendiente bajo bloqueo. Sin esa cookie no registra nada.',
+  },
 }
 
 /** Igual que EXCEPCIONES, para los métodos que escriben de los route handlers (`<archivo>#POST`). Hoy no

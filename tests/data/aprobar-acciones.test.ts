@@ -1,0 +1,259 @@
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest'
+import { adminDb, crearProcesoPrueba, docSemilla, limpiarProcesos } from './_captura'
+import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
+import { DURACION_ACCESO_MS, firmarAcceso, leerAcceso } from '@/lib/aprobar/firma'
+import { armarFotografia } from '@/lib/captura/fotografia'
+
+/* Task 7.6 · Las server actions de /aprobar/[token]. Son endpoints POST públicos (quien aprueba no tiene
+   cuenta): lo que las protege es la capa (lib/data/aprobacion-publica.ts), que exige el token y la cookie
+   firmada. Aquí se prueba lo que ponen ELLAS: qué devuelven al navegador (solo `ok` o el código de error,
+   nunca la solicitud ni la persona), la cookie que escribe identificarAction (httpOnly, de host, solo para
+   este enlace, 8 h) y que la identidad de responderAction sale SOLO de esa cookie. La capa ya tiene sus
+   propios tests; esto prueba el cableado.
+
+   Se moquea el entorno de Next (cookies() y headers() necesitan un request scope que aquí no hay) y el
+   cliente de servicio apunta al stack local. Ni la capa ni la base se moquean. */
+const req = vi.hoisted(() => ({
+  /** Las cookies que trae la petición. */
+  cookies: new Map<string, string>(),
+  /** Lo que la acción escribió con cookies().set / delete. */
+  escritas: [] as { nombre: string; valor: string; opciones: Record<string, unknown> }[],
+  borradas: [] as string[],
+  cabeceras: new Headers(),
+}))
+vi.mock('server-only', () => ({}))
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (nombre: string) => (req.cookies.has(nombre) ? { name: nombre, value: req.cookies.get(nombre) } : undefined),
+    set: (nombre: string, valor: string, opciones: Record<string, unknown>) => { req.escritas.push({ nombre, valor, opciones }) },
+    delete: (nombre: string) => { req.borradas.push(nombre) },
+  }),
+  headers: async () => req.cabeceras,
+}))
+vi.mock('@/lib/supabase/admin', async () => {
+  const { adminDb: db } = await import('./_captura')
+  return { createAdminClient: () => db() }
+})
+
+import { identificarAction, responderAction } from '@/app/aprobar/[token]/actions'
+import { COOKIE_ACCESO } from '@/lib/aprobar/firma'
+
+const admin = adminDb()
+const SECRETO = process.env.KAZE_APROBAR_SECRETO!
+const P = (etapa: string, orden: number, num: number, codigo: string) => ({
+  etapa, orden, contacto_num: num, nombre: 'N' + num, cargo: 'Cargo ' + num, area: 'Área ' + num,
+  correo: `n${num}@ejemplo.co`, codigo, codigo_hash: hashCodigo(codigo),
+})
+const PERSONAS = [P('vobo', 1, 1, 'CBM-01-P3GM'), P('final', 1, 3, 'CBM-03-R4TN')]
+
+const solicitudes: string[] = []
+beforeEach(() => {
+  req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers()
+  vi.unstubAllEnvs()
+})
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  if (!solicitudes.length) return
+  const { error } = await admin.from('aprobacion_intentos').delete().in('solicitud_id', solicitudes)
+  if (error) throw error
+})
+afterAll(() => limpiarProcesos(admin))
+
+async function enviar(personas: unknown[] = PERSONAS) {
+  const p = await crearProcesoPrueba(admin)
+  const token = nuevoToken()
+  const { data, error } = await admin.rpc('aprobacion_enviar', {
+    p_proceso: p.id, p_version: 'asis', p_rev: p.rev, p_con_vobo: true, p_token: token,
+    p_fotografia: armarFotografia(docSemilla(), 'asis', 1) as never, p_svg: '<svg xmlns="http://www.w3.org/2000/svg"/>' as never,
+    p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
+    p_personas: personas as never,
+  })
+  if (error) throw error
+  const r = data as { solicitud?: string }
+  if (!r.solicitud) throw new Error('aprobacion_enviar: ' + JSON.stringify(data))
+  solicitudes.push(r.solicitud)
+  return { token, solicitud: r.solicitud }
+}
+async function personaDe(solicitud: string, codigo: string) {
+  const { data, error } = await admin.from('aprobacion_personas').select('id').eq('solicitud_id', solicitud).eq('codigo_hash', hashCodigo(codigo)).single()
+  if (error) throw error
+  return data.id
+}
+async function fila(solicitud: string, codigo: string) {
+  const { data, error } = await admin.from('aprobacion_personas').select('decision, comentario, via')
+    .eq('solicitud_id', solicitud).eq('codigo_hash', hashCodigo(codigo)).single()
+  if (error) throw error
+  return data
+}
+async function intentos(solicitud: string) {
+  const { data, error } = await admin.from('aprobacion_intentos').select('ip_hash, ok').eq('solicitud_id', solicitud)
+  if (error) throw error
+  return data
+}
+/** Identifica a `codigo` con la acción y deja su cookie en la petición, como haría el navegador. */
+async function entrar(token: string, codigo: string) {
+  expect(await identificarAction(token, codigo)).toStrictEqual({ ok: true })
+  const c = req.escritas.find(x => x.nombre === COOKIE_ACCESO)
+  if (!c) throw new Error('identificarAction no escribió la cookie')
+  req.cookies.set(COOKIE_ACCESO, c.valor)
+  req.escritas.length = 0
+  return c.valor
+}
+
+describe('identificarAction', () => {
+  it('el nombre de la cookie es kz_aprobar', () => {
+    expect(COOKIE_ACCESO).toBe('kz_aprobar')
+  })
+
+  it('código válido → { ok: true } y nada más: ni la solicitud ni la persona llegan al navegador', async () => {
+    const { token, solicitud } = await enviar()
+    const r = await identificarAction(token, 'cbm-01-p3gm')
+    expect(r).toStrictEqual({ ok: true })
+    const persona = await personaDe(solicitud, 'CBM-01-P3GM')
+    expect(JSON.stringify(r)).not.toContain(solicitud)
+    expect(JSON.stringify(r)).not.toContain(persona)
+  })
+
+  it('la cookie: httpOnly, lax, solo para /aprobar/<token>, 8 h y de host (sin Domain, aunque haya dominio de SSO)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_COOKIE_DOMAIN', '.ventosolutions.ca')
+    const { token, solicitud } = await enviar()
+    expect(await identificarAction(token, 'CBM-01-P3GM')).toStrictEqual({ ok: true })
+    expect(req.escritas).toHaveLength(1)
+    const [c] = req.escritas
+    expect(c.nombre).toBe('kz_aprobar')
+    expect(c.opciones).toStrictEqual({ httpOnly: true, secure: false, sameSite: 'lax', path: `/aprobar/${token}`, maxAge: DURACION_ACCESO_MS / 1000 })
+    expect(c.opciones).not.toHaveProperty('domain')
+    // El valor es la cookie firmada de ESTA solicitud y ESTA persona.
+    expect(leerAcceso(SECRETO, c.valor, { solicitud })).toStrictEqual({ solicitud, persona: await personaDe(solicitud, 'CBM-01-P3GM') })
+    expect(req.borradas).toEqual([])
+  })
+
+  it('en producción la cookie es Secure', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const { token } = await enviar()
+    expect(await identificarAction(token, 'CBM-01-P3GM')).toStrictEqual({ ok: true })
+    expect(req.escritas[0].opciones.secure).toBe(true)
+  })
+
+  it('sin un código que valga no escribe cookie: devuelve el código de error, sin lanzar', async () => {
+    const a = await enviar()
+    const retirada = await enviar()
+    expect((await admin.rpc('aprobacion_retirar', { p_solicitud: retirada.solicitud })).data).toBe('ok')
+    const casos: [string, unknown, unknown, string][] = [
+      ['código ajeno', a.token, 'CBM-09-ZZZZ', 'codigo'],
+      ['código vacío', a.token, '   ', 'codigo'],
+      ['código que no es texto', a.token, { codigo: 'CBM-01-P3GM' }, 'codigo'],
+      ['código largo', a.token, 'X'.repeat(41), 'codigo'],
+      ['token sin forma', 'no-es-token', 'CBM-01-P3GM', 'enlace'],
+      ['token que no es texto', 42, 'CBM-01-P3GM', 'enlace'],
+      ['token que no existe', nuevoToken(), 'CBM-01-P3GM', 'enlace'],
+      ['solicitud retirada', retirada.token, 'CBM-01-P3GM', 'enlace'],
+    ]
+    for (const [caso, token, codigo, error] of casos) {
+      expect(await identificarAction(token, codigo), caso).toStrictEqual({ ok: false, error })
+      expect(req.escritas, caso).toEqual([])
+    }
+  })
+
+  it('ronda cerrada → cerrada, sin cookie', async () => {
+    const { token } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    expect(await responderAction(token, 'cambios', 'Falta un paso')).toStrictEqual({ ok: true })
+    req.cookies.clear()
+    expect(await identificarAction(token, 'CBM-03-R4TN')).toStrictEqual({ ok: false, error: 'cerrada' })
+    expect(req.escritas).toEqual([])
+  })
+
+  it('la IP del intento: en Vercel, la de x-vercel-forwarded-for (nunca x-forwarded-for, que la escribe el cliente)', async () => {
+    vi.stubEnv('VERCEL', '1')
+    const { token, solicitud } = await enviar()
+    req.cabeceras = new Headers({ 'x-forwarded-for': '1.1.1.1', 'x-vercel-forwarded-for': '9.9.9.9, 2.2.2.2' })
+    expect(await identificarAction(token, 'CBM-09-ZZZZ')).toStrictEqual({ ok: false, error: 'codigo' })
+    expect(await intentos(solicitud)).toEqual([{ ip_hash: hashIp('2.2.2.2', SECRETO), ok: false }])
+  })
+
+  it('fuera de Vercel (local), la de x-forwarded-for', async () => {
+    vi.stubEnv('VERCEL', '')
+    const { token, solicitud } = await enviar()
+    req.cabeceras = new Headers({ 'x-forwarded-for': '1.1.1.1' })
+    expect(await identificarAction(token, 'CBM-09-ZZZZ')).toStrictEqual({ ok: false, error: 'codigo' })
+    expect(await intentos(solicitud)).toEqual([{ ip_hash: hashIp('1.1.1.1', SECRETO), ok: false }])
+  })
+
+  it('sin KAZE_APROBAR_SECRETO es un error de configuración: lanza y no escribe nada', async () => {
+    const { token } = await enviar()
+    vi.stubEnv('KAZE_APROBAR_SECRETO', '')
+    await expect(identificarAction(token, 'CBM-01-P3GM')).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
+    expect(req.escritas).toEqual([])
+  })
+})
+
+describe('responderAction', () => {
+  it('con la cookie de identificarAction → { ok: true }, registrada por el enlace, sin tocar la cookie', async () => {
+    const { token, solicitud } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: true })
+    expect(await fila(solicitud, 'CBM-01-P3GM')).toStrictEqual({ decision: 'aprobado', comentario: null, via: 'enlace' })
+    expect(req.escritas).toEqual([])
+    expect(req.borradas).toEqual([])
+  })
+
+  it('la identidad sale SOLO de la cookie: un argumento de más (otra persona) no cambia quién responde', async () => {
+    const { token, solicitud } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    const rosa = await personaDe(solicitud, 'CBM-03-R4TN')
+    const conDeMas = responderAction as unknown as (...a: unknown[]) => Promise<unknown>
+    expect(await conDeMas(token, 'aprobado', '', rosa, { persona: rosa })).toStrictEqual({ ok: true })
+    expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('aprobado')
+    expect((await fila(solicitud, 'CBM-03-R4TN')).decision).toBe('pendiente')
+  })
+
+  it('sin una cookie que valga para esta solicitud → sesion, y no se registra nada', async () => {
+    const a = await enviar(), b = await enviar()
+    const marta = await personaDe(a.solicitud, 'CBM-01-P3GM')
+    const deB = await entrar(b.token, 'CBM-01-P3GM')
+    const casos: [string, string | null][] = [
+      ['sin cookie', null],
+      ['basura', 'a.b.c.d'],
+      ['de OTRA solicitud', deB],
+      ['firmada con otro secreto', firmarAcceso(SECRETO + 'x', { solicitud: a.solicitud, persona: marta })],
+      ['vencida', firmarAcceso(SECRETO, { solicitud: a.solicitud, persona: marta }, Date.now() - DURACION_ACCESO_MS - 1)],
+    ]
+    for (const [caso, valor] of casos) {
+      req.cookies.clear()
+      if (valor !== null) req.cookies.set(COOKIE_ACCESO, valor)
+      expect(await responderAction(a.token, 'aprobado', ''), caso).toStrictEqual({ ok: false, error: 'sesion' })
+    }
+    expect((await fila(a.solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+  })
+
+  it('lo esperable sale como { ok: false, error }, sin lanzar', async () => {
+    const { token } = await enviar()
+    await entrar(token, 'CBM-03-R4TN')
+    const casos: [string, unknown, unknown, unknown, string][] = [
+      ['etapa final con vistos buenos pendientes', token, 'aprobado', '', 'etapa'],
+      ['pide cambios sin decir cuáles', token, 'cambios', '  \n ', 'comentario'],
+      ['comentario de más de 4000 caracteres', token, 'cambios', 'x'.repeat(4001), 'comentario_largo'],
+      ['decisión desconocida', token, 'quizas', '', 'invalido'],
+      ['comentario que no es texto', token, 'cambios', { t: 'x' }, 'invalido'],
+      ['token sin forma', 'no-es-token', 'aprobado', '', 'enlace'],
+      ['token que no existe', nuevoToken(), 'aprobado', '', 'enlace'],
+    ]
+    for (const [caso, t, d, c, error] of casos) expect(await responderAction(t, d, c), caso).toStrictEqual({ ok: false, error })
+  })
+
+  it('una respuesta por persona: la segunda → ya_respondio', async () => {
+    const { token } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: true })
+    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: false, error: 'ya_respondio' })
+  })
+
+  it('sin KAZE_APROBAR_SECRETO lanza (configuración) y no registra nada', async () => {
+    const { token, solicitud } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    vi.stubEnv('KAZE_APROBAR_SECRETO', '')
+    await expect(responderAction(token, 'aprobado', '')).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
+    expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+  })
+})
