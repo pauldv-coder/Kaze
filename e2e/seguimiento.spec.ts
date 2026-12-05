@@ -261,6 +261,27 @@ test('sin red al registrar: no sabemos si llegó; el error queda en el formulari
   expect((await personasE2E(sol))[0]).toMatchObject({ decision: 'aprobado', via: 'manual' })
 })
 
+test('sin red al retirar: no sabemos si se retiró; el error queda bajo «Retirar de revisión», que se queda con el foco, y «Actualizar» lo resuelve', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento retirar sin red')
+  const sol = await enviarConVoboE2E(id)
+  await abrirAprobacion(page, id)
+  const retirar = page.getByRole('button', { name: 'Retirar de revisión' })
+  await retirar.click()
+  const corte = await cortarAccion(page, 'retirarAction')
+  corte.cortar(1)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
+  const dudoso = 'Sin conexión: no sabemos si As-Is v1 se retiró de revisión. Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.'
+  const error = page.locator('.aprobacion > .kz-field__error[role="alert"]')
+  await expect(error).toHaveText(dudoso)
+  // La recarga de después trajo que sigue en revisión: la vista no cambia y el foco vuelve al enlace.
+  await expect(retirar).toBeFocused()
+  expect(corte.cortadas()).toBe(1)
+  expect(await estadoSolicitudE2E(sol)).toBe('revision')
+  await page.getByRole('button', { name: 'Actualizar' }).click()
+  await expect(error).toHaveCount(0)
+  await expect(estadoCabecera(page)).toHaveText('En revisión')
+})
+
 test('el avance sale de lo que trajo la recarga: si otra persona respondió entretanto, cuenta la que de verdad falta', async ({ page }) => {
   id = await crearProcesoE2E('E2E · Seguimiento avance')
   const sol = await enviarPersonasE2E(id, true, [
