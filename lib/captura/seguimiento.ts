@@ -7,8 +7,13 @@
    - Con cambios pedidos, el prototipo decía que el comentario «quedó como pregunta en el Resumen»: ya no es una
      pregunta, sino la sección «Cambios pedidos en la aprobación» del Resumen (§6.9, Task 7.4).
    - La ventana de fechas es la de aprobacion_registrar, por DÍA de Bogotá: desde el día del envío (en la aprobación
-     final, desde el del último visto bueno) hasta hoy. */
-import { ETAPAS, type Etapa } from './aprobacion'
+     final, desde el del último visto bueno) hasta hoy.
+   - Fix round 1 de la 7.2–7.4: lo que el editor hacía en `seguir` es `seguirAccion`, con sus guardias probadas (A-M6).
+     El genérico de la acción (la capa lanzó, quizá DESPUÉS de que el RPC entrara) y una excepción que no es un corte ni
+     la navegación de Next no son un «no»: no sabemos si entró (A-M1, A-M2). «Ves el estado actual» solo se dice si la
+     recarga trajo Y aplicó lo vigente (A-M5a, A-M3). */
+import { ETAPAS, MAX_COMENTARIO, type Etapa } from './aprobacion'
+import { conPunto, DIA } from './formato'
 import { lista } from './lengua'
 import { fechaCorta } from './modelo'
 import { diaDelNegocio } from '@/lib/data/metrics'
@@ -21,47 +26,145 @@ export const RETIRANDO = 'Retirando de revisión…'
 
 /** Lo que devuelven `registrarManualAction` y `retirarAction`: `error` es un código de la capa o un mensaje. */
 export type RespuestaSeguimiento = { ok: true } | { ok: false; error: string }
-/** Lo que ve el usuario. `recargar`: el servidor pudo cambiar (traer lo vigente); `dudoso`: no se sabe si llegó. */
-export type SeguimientoLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true }
+/** Lo que pasó con la acción, visto desde el cliente: su respuesta; 'sin_red', no respondió (un corte: pudo correr);
+ *  'excepcion', lanzó algo que no es un corte ni la navegación de Next (un 5xx, una acción que el servidor ya no
+ *  reconoce tras un despliegue: pudo correr). */
+export type VueltaSeguimiento = RespuestaSeguimiento | 'sin_red' | 'excepcion'
+/** Lo que ve el usuario. `recargar`: el servidor pudo cambiar (traer lo vigente); `dudoso`: no se sabe si llegó;
+ *  `conEstado`: tras la recarga, el texto dice si se ve el estado actual (`textoTrasRecarga`). */
+export type SeguimientoLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true; conEstado?: true }
 
-const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
+/** Los mensajes genéricos de las acciones cuando la capa de datos lanza (app/(app)/procesos/actions.ts). Pudo lanzar
+ *  después de que el RPC entrara (fetch failed, un 5xx de PostgREST): no son un «no» (A-M1). */
+export const NO_SE_PUDO_REGISTRAR = 'No se pudo registrar la respuesta'
+export const NO_SE_PUDO_RETIRAR = 'No se pudo retirar de revisión'
+
 const noSeRegistro = (n: string) => 'No se registró la respuesta de ' + n
 /** Para «Actualizar» tras un corte (el mismo cierre que el del envío, lib/captura/envio.ts). */
 const PULSA_ACTUALIZAR = ' Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.'
+/** Tras una excepción: como la cola de guardado (TEXTO_MOTIVO.excepcion, lib/captura/editor.ts). */
+const RECARGA_LA_PAGINA = ': recarga la página para ver su estado.'
+
+type Texto = { error: string; recargar: boolean; conEstado?: true }
+/** Un código que dice que el servidor cambió: recarga, y el texto lo remata la recarga. */
+const conRecarga = (error: string): Texto => ({ error, recargar: true, conEstado: true })
 
 /** Cada código de `registrarManual` (lib/data/aprobaciones.ts). Un Record: si la capa suma uno, esto no compila hasta
  *  darle su texto. `n`: el nombre de la persona. */
-const ERROR_REGISTRO: Record<Exclude<ResultadoRegistro, 'ok'>, (n: string) => { error: string; recargar: boolean }> = {
-  no_existe: n => ({ error: noSeRegistro(n) + ': la solicitud ya no existe. Ves el estado actual.', recargar: true }),
-  cerrada: n => ({ error: noSeRegistro(n) + ': esta ronda ya se cerró. Ves el estado actual.', recargar: true }),
-  persona: n => ({ error: noSeRegistro(n) + ': ya no está en esta solicitud. Ves el estado actual.', recargar: true }),
-  ya_respondio: n => ({ error: n + ' ya había respondido: ves su respuesta.', recargar: true }),
-  etapa: n => ({ error: noSeRegistro(n) + ': la aprobación final se abre cuando lleguen todos los vistos buenos. Ves el estado actual.', recargar: true }),
+const ERROR_REGISTRO: Record<Exclude<ResultadoRegistro, 'ok'>, (n: string) => Texto> = {
+  no_existe: n => conRecarga(noSeRegistro(n) + ': la solicitud ya no existe.'),
+  cerrada: n => conRecarga(noSeRegistro(n) + ': esta ronda ya se cerró.'),
+  persona: n => conRecarga(noSeRegistro(n) + ': ya no está en esta solicitud.'),
+  ya_respondio: n => conRecarga(n + ' ya había respondido.'),
+  etapa: n => conRecarga(noSeRegistro(n) + ': la aprobación final se abre cuando lleguen todos los vistos buenos.'),
   // La ventana no cambia con una recarga (el último visto bueno ya llegó): el reloj o el día cambiaron.
   fecha: n => ({ error: noSeRegistro(n) + ': la fecha no puede ser anterior al envío (ni, en la aprobación final, al último visto bueno) ni posterior a hoy.', recargar: false }),
   comentario: () => ({ error: 'Escribe qué pidió cambiar.', recargar: false }),
-  comentario_largo: () => ({ error: 'El comentario pasa de 4000 caracteres: acórtalo.', recargar: false }),
+  comentario_largo: () => ({ error: 'El comentario pasa de ' + MAX_COMENTARIO + ' caracteres: acórtalo.', recargar: false }),
   invalido: n => ({ error: noSeRegistro(n) + ': el servidor no la aceptó.', recargar: false }),
 }
-const ERROR_RETIRO: Record<Exclude<ResultadoRetiro, 'ok'>, (e: string) => { error: string; recargar: boolean }> = {
-  no_existe: e => ({ error: 'No se retiró ' + e + ' de revisión: la solicitud ya no existe. Ves el estado actual.', recargar: true }),
-  no_abierta: e => ({ error: e + ' ya no estaba en revisión: ves su estado actual.', recargar: true }),
+const ERROR_RETIRO: Record<Exclude<ResultadoRetiro, 'ok'>, (e: string) => Texto> = {
+  no_existe: e => conRecarga('No se retiró ' + e + ' de revisión: la solicitud ya no existe.'),
+  // Lo que se sabe es que ESA ronda ya no está abierta: otra persona pudo retirarla y volver a enviar la versión, que
+  // sigue en revisión en otra ronda (A-M5b).
+  no_abierta: e => conRecarga('No se retiró ' + e + ' de revisión: esa ronda ya se había cerrado.'),
 }
 
-/** Lo que se dice de `registrarManualAction`; 'sin_red': la acción no respondió (pudo correr). `nombre`: de la persona. */
-export function leerRegistro(r: RespuestaSeguimiento | 'sin_red', nombre: string): SeguimientoLeido {
-  if (r === 'sin_red') return { ok: false, recargar: true, dudoso: true, error: 'Sin conexión: no sabemos si se registró la respuesta de ' + nombre + '.' + PULSA_ACTUALIZAR }
+/** Lo común de leer una vuelta: el corte, la excepción, los códigos de la capa (`codigos`, con `x`: el nombre o la
+ *  etiqueta), el genérico de la acción y un mensaje cualquiera. `noSabemos`: «… si se registró la respuesta de Marta
+ *  Ríos». */
+function leer(r: VueltaSeguimiento, noSabemos: string, generico: string, codigos: Record<string, (x: string) => Texto>, x: string): SeguimientoLeido {
+  if (r === 'sin_red') return { ok: false, recargar: true, dudoso: true, error: 'Sin conexión: no sabemos' + noSabemos + '.' + PULSA_ACTUALIZAR }
+  if (r === 'excepcion') return { ok: false, recargar: false, dudoso: true, error: 'No pudimos confirmar' + noSabemos + RECARGA_LA_PAGINA }
   if (r.ok) return { ok: true }
-  if (Object.hasOwn(ERROR_REGISTRO, r.error)) return { ok: false, ...ERROR_REGISTRO[r.error as keyof typeof ERROR_REGISTRO](nombre) }
+  const codigo = Object.hasOwn(codigos, r.error) ? codigos[r.error] : undefined
+  if (codigo) return { ok: false, ...codigo(x) }
+  if (r.error === generico) return { ok: false, recargar: true, dudoso: true, conEstado: true, error: 'No pudimos confirmar' + noSabemos + '.' }
   return { ok: false, recargar: false, error: conPunto(r.error) }
 }
 
-/** Lo que se dice de `retirarAction`; 'sin_red': la acción no respondió (pudo correr). `etiqueta`: «As-Is v1». */
-export function leerRetiro(r: RespuestaSeguimiento | 'sin_red', etiqueta: string): SeguimientoLeido {
-  if (r === 'sin_red') return { ok: false, recargar: true, dudoso: true, error: 'Sin conexión: no sabemos si ' + etiqueta + ' se retiró de revisión.' + PULSA_ACTUALIZAR }
-  if (r.ok) return { ok: true }
-  if (Object.hasOwn(ERROR_RETIRO, r.error)) return { ok: false, ...ERROR_RETIRO[r.error as keyof typeof ERROR_RETIRO](etiqueta) }
-  return { ok: false, recargar: false, error: conPunto(r.error) }
+/** Lo que se dice de `registrarManualAction`. `nombre`: de la persona. */
+export function leerRegistro(r: VueltaSeguimiento, nombre: string): SeguimientoLeido {
+  return leer(r, ' si se registró la respuesta de ' + nombre, NO_SE_PUDO_REGISTRAR, ERROR_REGISTRO, nombre)
+}
+
+/** Lo que se dice de `retirarAction`. `etiqueta`: «As-Is v1». */
+export function leerRetiro(r: VueltaSeguimiento, etiqueta: string): SeguimientoLeido {
+  return leer(r, ' si ' + etiqueta + ' se retiró de revisión', NO_SE_PUDO_RETIRAR, ERROR_RETIRO, etiqueta)
+}
+
+/** El texto de un error tras la recarga que pidió: con `conEstado`, «Ves el estado actual» solo si la recarga trajo y
+ *  aplicó lo vigente (`aplicada`); si no, pide «Actualizar» (A-M5a). Sin `conEstado`, tal cual. Copy nuevo. */
+export function textoTrasRecarga(l: { error: string; conEstado?: true }, aplicada: boolean): string {
+  if (!l.conEstado) return l.error
+  return l.error + (aplicada ? ' Ves el estado actual.' : ' Pulsa «Actualizar» para ver el estado actual.')
+}
+
+/** Cómo terminó un registro o un retiro. Entró: `solicitudes`, las que trajo la recarga de después (null si no trajo o
+ *  no se aplicó). Si no: su error (ya avisado), y si no se sabe si llegó (`dudoso`). `error` null: no hay nada que decir
+ *  (otro trabajo en curso, el editor se fue o la navegación de Next). */
+export type SeguimientoHecho = { ok: true; solicitudes: SolicitudVista[] | null } | { ok: false; error: string | null; dudoso: boolean }
+
+/** Lo que `seguirAccion` necesita del editor. */
+export interface DepsSeguir {
+  /** Otra acción en curso, o sin editor: no se entra. */
+  ocupado(): boolean
+  /** El contenido `inert` y el estado en la región viva; `terminar` lo deshace (siempre, también si calla). */
+  empezar(): void
+  terminar(): void
+  /** El editor sigue en pie (no se fue mientras la acción o la recarga viajaban). */
+  vivo(): boolean
+  accion(): Promise<RespuestaSeguimiento>
+  leer(r: VueltaSeguimiento): SeguimientoLeido
+  esCorteDeRed(e: unknown): boolean
+  esNavegacion(e: unknown): boolean
+  /** Fuera de cualquier promesa, para que Next navegue. */
+  relanzar(e: unknown): void
+  /** Para quien depura (la consola): la excepción no se relanza. */
+  registrarError(e: unknown): void
+  /** Lo vigente del servidor: las solicitudes si la recarga trajo Y aplicó el estado de la copia; si no, null. */
+  recargar(): Promise<SolicitudVista[] | null>
+  avisar(texto: string): void
+  /** Entró y la recarga no trajo (o no aplicó): lo que se sabe del servidor, a mano. */
+  siNoTrae?(): void
+}
+
+/** Registrar a mano o retirar de revisión (Task 7.3; el `seguir` del editor, aquí para probar sus guardias, A-M6). No
+ *  entra con otra acción en curso. Si el editor se fue mientras viajaba, calla. La navegación de Next se relanza; un
+ *  corte y cualquier otra excepción se vuelven valores (A-M2). Con un código que pide recargar, recarga y el texto dice
+ *  si se ve lo vigente (A-M5a). Con el ok, la recarga y, si no trajo, `siNoTrae`. Nunca rechaza. */
+export async function seguirAccion(d: DepsSeguir): Promise<SeguimientoHecho> {
+  const callado: SeguimientoHecho = { ok: false, error: null, dudoso: false }
+  if (d.ocupado()) return callado
+  d.empezar()
+  try {
+    let r: VueltaSeguimiento
+    try {
+      r = await d.accion()
+    } catch (e) {
+      if (!d.vivo()) return callado
+      if (d.esCorteDeRed(e)) r = 'sin_red'
+      else if (d.esNavegacion(e)) { d.relanzar(e); return callado }
+      else { d.registrarError(e); r = 'excepcion' }
+    }
+    if (!d.vivo()) return callado
+    const l = d.leer(r)
+    if (!l.ok) {
+      let aplicada = false
+      if (l.recargar) {
+        aplicada = (await d.recargar()) !== null
+        if (!d.vivo()) return callado
+      }
+      const error = textoTrasRecarga(l, aplicada)
+      d.avisar(error)
+      return { ok: false, error, dudoso: !!l.dudoso }
+    }
+    const solicitudes = await d.recargar()
+    if (!solicitudes && d.vivo()) d.siNoTrae?.()
+    return { ok: true, solicitudes }
+  } finally {
+    d.terminar()
+  }
 }
 
 /** El aviso del retiro que entró. Copy nuevo (el prototipo no avisaba). */
@@ -74,6 +177,8 @@ export const avisoSinRecarga = (nombre: string): string => 'Se registró la resp
 export function avisoRegistro(a: {
   antes: SolicitudVista; despues: SolicitudVista | null; personaId: string; decision: 'aprobado' | 'cambios'; nombre: string; etiqueta: string
 }): string {
+  // La ronda se retiró entre el registro y la recarga (A-M5c): no hay avance que contar.
+  if (a.despues?.estado === 'retirada') return 'Se registró la respuesta de ' + a.nombre + ', pero entretanto ' + a.etiqueta + ' se retiró de revisión.'
   if (a.decision === 'cambios') return a.nombre + ' pide cambios: está en el Resumen, en «Cambios pedidos en la aprobación». Corrige y vuelve a enviar.'
   const s = a.despues ?? { ...a.antes, personas: a.antes.personas.map(x => (x.id === a.personaId ? { ...x, decision: 'aprobado' as const } : x)) }
   if (s.estado === 'aprobada') return a.etiqueta + ' quedó aprobada.'
@@ -106,8 +211,6 @@ export function ventanaRegistro(s: Pick<SolicitudVista, 'enviada_at' | 'personas
   const hoy = diaDelNegocio(ahora)
   return { min, max: hoy < min ? min : hoy }
 }
-
-const DIA = /^\d{4}-\d{2}-\d{2}$/
 
 /** Por qué «Registrar» no se puede pulsar, o null. Copy nuevo: el prototipo solo lo apagaba (sin fecha). */
 export function motivoRegistro(a: { decision: 'aprobado' | 'cambios'; comentario: string; fecha: string; ventana: Ventana }): string | null {

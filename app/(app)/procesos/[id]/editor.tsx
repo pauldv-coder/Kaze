@@ -36,14 +36,17 @@ import { Boton, type VersionSelector } from '@/components/kaze'
 import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
-import type { Seleccion } from '@/lib/captura/aprobacion'
-import { ENVIANDO, enviarCopia, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
-import { leerRegistro, leerRetiro, REGISTRANDO, RETIRANDO, type RespuestaSeguimiento, type SeguimientoLeido } from '@/lib/captura/seguimiento'
+import { etiquetaVersion, type Seleccion } from '@/lib/captura/aprobacion'
+import { ENVIANDO, enviarCopia, excepcionEnvio, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
+import { conPunto } from '@/lib/captura/formato'
+import {
+  leerRegistro, leerRetiro, REGISTRANDO, RETIRANDO, seguirAccion, type RespuestaSeguimiento, type SeguimientoHecho, type SeguimientoLeido, type VueltaSeguimiento,
+} from '@/lib/captura/seguimiento'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import {
   AVISO_CONFLICTO, avisarAlSalir, avisoBloqueada, buscarDeEnlace, enlaceDeBusqueda, campoFueraDeTope, conCambio, curarTobe, debeConciliar, deshacerEnEditor, entraEnBloqueo, ERROR_PREFIJO,
-  esCorteDeRed, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, leerCambioVersion, normalizarPrefijo, propsIndicador,
+  esCorteDeRed, esNavegacionDeNext, fusionarTrasBloqueo, historiaInicial, infoDe, infoDeCargado, infoParaConflicto, leerCambioPrefijo, leerCambioVersion, normalizarPrefijo, propsIndicador,
   prepararCambio, rehacerEnEditor, TEXTO_MOTIVO, volverAEnEditor,
   type CambioPrefijo, type OpcionesPreparar, type Historia, type InfoVersiones, type PasoEditor, type Pestana, type RespuestaPrefijo, type RespuestaVersion, type Subvista,
 } from '@/lib/captura/editor'
@@ -101,10 +104,8 @@ export type EnvioHecho = { ok: true } | { ok: false; error: string | null; dudos
 export interface RegistroPestana { solicitudId: string; personaId: string; decision: 'aprobado' | 'cambios'; comentario: string | null; fecha: string; nombre: string }
 /** Lo que retira de revisión. `etiqueta`: «As-Is v1». */
 export interface RetiroPestana { solicitudId: string; version: VersionId; etiqueta: string }
-/** Cómo terminó un registro o un retiro. Entró: `solicitudes`, las que trajo la recarga de después (null si falló). Si
- *  no: su error (ya avisado), y si no se sabe si llegó (`dudoso`). `error` null: no hay nada que decir (otro trabajo en
- *  curso, o el editor se fue). */
-export type SeguimientoHecho = { ok: true; solicitudes: SolicitudVista[] | null } | { ok: false; error: string | null; dudoso: boolean }
+/** Cómo terminó un registro o un retiro: `SeguimientoHecho` (lib/captura/seguimiento.ts). */
+export type { SeguimientoHecho }
 
 /** Las columnas `client_id` y `project_id` del proceso (§5.5). */
 export interface Vinculos { clientId: string; projectId: string | null }
@@ -178,11 +179,12 @@ const relanzar = (e: unknown): void => { queueMicrotask(() => { throw e }) }
  *  se sigue propagando, así que el `NEXT_REDIRECT` llega a Next (sección 1 del plan). */
 const SIN_RED = 'sin_red' as const
 const redOLanzar = (e: unknown): typeof SIN_RED => { if (esCorteDeRed(e)) return SIN_RED; throw e }
-const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
 
 /** `ajeno`: el servidor cambió fuera de la cola (la acción del prefijo o la de una versión respondió
  *  conflicto o error; la pestaña Aprobación trae las respuestas, Task 7.1); `sinAviso`: quien la pide ya avisó, y su
- *  aviso no se pisa; `pedida`: la pidió el usuario («Actualizar»), y si falla se avisa; `alFallar`: no se pudo traer. `version`: se creó el To-Be
+ *  aviso no se pisa; `pedida`: la pidió el usuario («Actualizar»), y si falla se avisa; `alFallar`: no se pudo traer;
+ *  `alTraer`: trajo Y aplicó el número y el estado de las versiones a la copia (fix round 1 de la 7.2–7.4, A-M3: con algo
+ *  propio pendiente y un rev más nuevo en el servidor, solo se dejan las solicitudes, y eso no es «ya se sabe»). `version`: se creó el To-Be
  *  o la versión siguiente (Task 4.12); `callada`: si falla, no se avisa (lo hace el aviso de reintento).
  *  `estructura`: un guardado se rechazó con `estructura` sin un campo fuera de tope (revisión de la 4.12). */
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
@@ -319,8 +321,6 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     }
     const cola = colaRef.current
     if (!cola) { if (motivo.tipo === 'ajeno') motivo.alFallar?.(); return false }      // desmontado mientras viajaba
-    // Todos los caminos de `ajeno` dejan estas solicitudes (Task 7.3: el aviso tras registrar a mano sale de ellas).
-    if (motivo.tipo === 'ajeno') motivo.alTraer?.(r.solicitudes)
     const p = r.proceso
     // Las columnas no están en el documento ni en la historia: lo del servidor manda siempre.
     setPrefijo(p.prefijo)
@@ -368,19 +368,25 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       // (deshacer no cruza la copia de otra persona, como en un conflicto); si lo hay, su guardado traerá
       // el conflicto de siempre. Con el mismo rev, el documento es el que se ve, pero número y estado pueden
       // no serlo (un retiro no sube el rev, Task 4.12): se completa la info, como tras un conflicto.
-      if (p.rev > cola.rev && !cola.hayPendientes()) { adoptar(); if (!motivo.sinAviso) setAviso(AVISO_CONFLICTO); return true }
+      // `alTraer` solo cuando la copia quedó con el número y el estado del servidor (A-M3): con las solicitudes de
+      // ahora (Task 7.3: el aviso tras registrar a mano sale de ellas).
+      if (p.rev > cola.rev && !cola.hayPendientes()) { adoptar(); if (!motivo.sinAviso) setAviso(AVISO_CONFLICTO); motivo.alTraer?.(r.solicitudes); return true }
       const c = p.rev === cola.rev ? curarTobe(histRef.current.local, p.documento, infoDeCargado(p)) : null
       if (c) {
         // El To-Be existe en el servidor y no aquí (se creó y su recarga falló; o `ya_existe`): sin él ningún
         // guardado entra (`estructura`). Entra el del servidor y se conservan el As-Is y la ficha locales.
         curar(c)
         if (!motivo.sinAviso) setAviso(AVISO_TOBE_CURADO)
+        motivo.alTraer?.(r.solicitudes)
         return true
       }
       // Solo si número o estado cambiaron (Task 7.1): la pestaña Aprobación recarga al montarse, y una copia nueva
       // (otra identidad) sin cambios haría recalcular su revisión y fallar un envío en curso («el proceso cambió»).
       if (p.rev === cola.rev && !mismoJson(infoDe(histRef.current.local), infoDeCargado(p))) fijarHist(conInfo(histRef.current, infoDeCargado(p)))
       setSolicitudes(r.solicitudes)
+      // Con el mismo rev, la info quedó como la del servidor. Con otro (algo propio pendiente, que traerá el conflicto;
+      // o un rev más viejo que el de la cola), no: solo las solicitudes.
+      if (p.rev === cola.rev) motivo.alTraer?.(r.solicitudes)
       return false
     }
     if (motivo.tipo === 'estructura') {
@@ -683,8 +689,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
    *  el estado se completa a mano: lo que hizo el servidor se sabe. Con un error, su aviso y, si el servidor pudo
    *  cambiar, la recarga (sin pisar el aviso); el error vuelve a la pestaña, que lo deja junto al botón. Si el editor se
    *  va a medio envío («Volver»: su cola se destruye), se abandona en silencio: `vigente()` da null, así que la acción
-   *  no corre, y no hay nada que decir (revisión de la 7.1, A-M2). Nunca rechaza: lo que no es de red se relanza
-   *  fuera. */
+   *  no corre, y no hay nada que decir (revisión de la 7.1, A-M2). Nunca rechaza: la navegación de Next se relanza
+   *  fuera; cualquier otra excepción (un 5xx, una acción que el servidor ya no reconoce tras un despliegue) se dice
+   *  junto al botón, como dudosa, con «recarga la página» (fix round 1 de la 7.2–7.4, A-M2). Si la recarga de después
+   *  no trae o no aplica el estado (A-M3), se completa a mano. */
   const enviarARevision = useCallback(async (e: EnvioPestana): Promise<EnvioHecho> => {
     const cola = colaRef.current
     const callado = (): EnvioHecho => ({ ok: false, error: null, dudoso: false, copia: histRef.current.local })
@@ -707,10 +715,15 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           esCorteDeRed,
         })
       } catch (err) {
-        // Sin editor, lo que lanzó es su cola destruida (`exclusivo`): nada que decir. Si no, la sesión caducada: que
-        // Next navegue a /login.
-        if (vivo()) relanzar(err)
-        return callado()
+        // Sin editor, lo que lanzó es su cola destruida (`exclusivo`): nada que decir. La sesión caducada: que Next
+        // navegue a /login. Lo demás pudo llegar a correr: se dice.
+        if (!vivo()) return callado()
+        if (esNavegacionDeNext(err)) { relanzar(err); return callado() }
+        console.error('[procesos] el envío a revisión lanzó', err)
+        const m = histRef.current.local.versiones[e.version]
+        const error = excepcionEnvio(etiquetaVersion(e.version, m?.numero ?? 1))
+        setAviso(error)
+        return { ok: false, error, dudoso: true, copia: histRef.current.local }
       }
       if (!vivo()) return callado()
       if (!res.ok) {
@@ -718,11 +731,11 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         if (res.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
         return { ok: false, error: res.error, dudoso: !!res.dudoso, copia: histRef.current.local }
       }
-      let fallo = false
-      await recargar({ tipo: 'ajeno', sinAviso: true, alFallar: () => { fallo = true } })
+      let aplicada = false
+      await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: () => { aplicada = true } })
       const info = infoDe(histRef.current.local)
       const v = info[e.version]
-      if (fallo && colaRef.current && v) fijarHist(conInfo(histRef.current, { ...info, [e.version]: { ...v, estado: 'revision' } }))
+      if (!aplicada && colaRef.current && v) fijarHist(conInfo(histRef.current, { ...info, [e.version]: { ...v, estado: 'revision' } }))
       return { ok: true }
     } finally {
       creandoRef.current = false
@@ -745,43 +758,33 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   /** Registrar a mano y retirar de revisión (Task 7.3, §6.6). No suben el rev, así que no van por la cola; pero, como el
    *  envío, el contenido queda `inert` mientras viajan (`creando`) y su estado se dice en la región viva de fuera
    *  (`trabajo`): un segundo registro, un retiro, un envío o una edición no se cruzan con este, y la pestaña no recarga
-   *  mientras tanto. Con el ok, la recarga trae el proceso y sus solicitudes (como tras enviar) y la pestaña dice el
-   *  avance con lo que trajo; si falla, `siNoTrae`. Con un código que dice que el servidor cambió, su aviso y la recarga
-   *  (sin pisarlo). Un corte de red se vuelve un valor (`dudoso`: pudo llegar); lo demás (la navegación de la sesión
-   *  caducada) se relanza fuera. Nunca rechaza. */
-  const seguir = useCallback(async (texto: string, accion: () => Promise<RespuestaSeguimiento>,
-    leer: (r: RespuestaSeguimiento | 'sin_red') => SeguimientoLeido, siNoTrae?: () => void): Promise<SeguimientoHecho> => {
+   *  mientras tanto. Lo demás es `seguirAccion` (lib/captura/seguimiento.ts, fix round 1 de la 7.2–7.4): con el ok, la
+   *  recarga trae el proceso y sus solicitudes y la pestaña dice el avance con lo que trajo; si no trajo o no aplicó,
+   *  `siNoTrae`. Con un código que dice que el servidor cambió, la recarga y su aviso, que dice si se ve lo vigente. Un
+   *  corte y cualquier otra excepción se dicen (dudosos); la navegación de la sesión caducada se relanza. Nunca rechaza. */
+  const seguir = useCallback((texto: string, accion: () => Promise<RespuestaSeguimiento>,
+    leer: (r: VueltaSeguimiento) => SeguimientoLeido, siNoTrae?: () => void): Promise<SeguimientoHecho> => {
     const cola = colaRef.current
-    const callado: SeguimientoHecho = { ok: false, error: null, dudoso: false }
-    if (!cola || creandoRef.current) return callado
-    const vivo = () => colaRef.current === cola
-    creandoRef.current = true
-    setCreando(true)
-    setTrabajo(texto)
-    try {
-      let r: RespuestaSeguimiento | 'sin_red'
-      try {
-        r = await accion()
-      } catch (err) {
-        if (!esCorteDeRed(err)) { if (vivo()) relanzar(err); return callado }
-        r = 'sin_red'
-      }
-      if (!vivo()) return callado
-      const l = leer(r)
-      if (!l.ok) {
-        setAviso(l.error)
-        if (l.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
-        return { ok: false, error: l.error, dudoso: !!l.dudoso }
-      }
-      const vuelta: { solicitudes: SolicitudVista[] | null } = { solicitudes: null }
-      await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: s => { vuelta.solicitudes = s } })
-      if (!vuelta.solicitudes && vivo()) siNoTrae?.()
-      return { ok: true, solicitudes: vuelta.solicitudes }
-    } finally {
-      creandoRef.current = false
-      setCreando(false)
-      setTrabajo(null)
-    }
+    return seguirAccion({
+      ocupado: () => !cola || creandoRef.current,
+      empezar: () => { creandoRef.current = true; setCreando(true); setTrabajo(texto) },
+      terminar: () => { creandoRef.current = false; setCreando(false); setTrabajo(null) },
+      // El editor sigue en pie: al desmontarse, su cola se destruye y `colaRef` deja de apuntarla.
+      vivo: () => !!cola && colaRef.current === cola,
+      accion,
+      leer,
+      esCorteDeRed,
+      esNavegacion: esNavegacionDeNext,
+      relanzar,
+      registrarError: e => { console.error('[procesos] el registro a mano o el retiro lanzó', e) },
+      recargar: async () => {
+        const vuelta: { solicitudes: SolicitudVista[] | null } = { solicitudes: null }
+        await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: x => { vuelta.solicitudes = x } })
+        return vuelta.solicitudes
+      },
+      avisar: setAviso,
+      siNoTrae,
+    })
   }, [recargar])
   const registrarRespuesta = useCallback((d: RegistroPestana): Promise<SeguimientoHecho> =>
     seguir(REGISTRANDO, () => registrarManualAction(d.solicitudId, d.personaId, d.decision, d.comentario, d.fecha), r => leerRegistro(r, d.nombre)), [seguir])

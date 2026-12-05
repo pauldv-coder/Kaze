@@ -15,6 +15,8 @@ import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-ar
 import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/captura/archivos'
 import { TOPES } from '@/lib/captura/documento'
 import { MAX_COMENTARIO, type Seleccion } from '@/lib/captura/aprobacion'
+import { DIA } from '@/lib/captura/formato'
+import { NO_SE_PUDO_REGISTRAR, NO_SE_PUDO_RETIRAR } from '@/lib/captura/seguimiento'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 import type { Fotografia } from '@/lib/captura/fotografia'
 
@@ -274,14 +276,14 @@ const NUL = String.fromCharCode(0)
  *  caracteres contados como la base (puntos de código, no unidades UTF-16); o null. */
 const esComentario = (x: unknown): x is string | null =>
   x === null || (typeof x === 'string' && x.isWellFormed() && !x.includes(NUL) && (x.length <= MAX_COMENTARIO || [...x].length <= MAX_COMENTARIO))
-const DIA = /^\d{4}-\d{2}-\d{2}$/
 
 /**
  * Registra a mano la respuesta de una persona pendiente (via 'manual'). No sube el rev (no toca el documento): no va por
  * la cola. `registrarManual` comprueba con la sesión que la solicitud es visible y que la persona es suya, y toma de la
  * sesión quién registra. Sus códigos (`no_existe`, `cerrada`, `persona`, `ya_respondio`, `etapa`, `fecha`,
  * `comentario`, `comentario_largo`, `invalido`) se devuelven en `error`; si la capa lanza (también un bloqueo que no se
- * suelta en 2 s), el genérico. Pedir cambios sin decir cuáles es `comentario` también con blancos que el trim de
+ * suelta en 2 s), el genérico `NO_SE_PUDO_REGISTRAR`: pudo lanzar DESPUÉS de que el RPC entrara, así que el cliente no
+ * lo lee como un «no» (fix round 1 de la 7.2–7.4, A-M1). Pedir cambios sin decir cuáles es `comentario` también con blancos que el trim de
  * Postgres no quita (saltos de línea, tabuladores), como en la página pública.
  */
 export async function registrarManualAction(solicitudId: unknown, personaId: unknown, decision: unknown, comentario: unknown, fecha: unknown): Promise<{ ok: true } | ErrorAccion> {
@@ -296,7 +298,7 @@ export async function registrarManualAction(solicitudId: unknown, personaId: unk
     r = await registrarManual(supabase, createAdminClient(), { solicitudId, personaId, decision, comentario, fecha })
   } catch (e) {
     console.error('[procesos] registrarManual falló', e)
-    return { ok: false, error: 'No se pudo registrar la respuesta' }
+    return { ok: false, error: NO_SE_PUDO_REGISTRAR }
   }
   if (r !== 'ok') return { ok: false, error: r }
   revalidatePath('/procesos')   // la lista muestra el estado de cada versión
@@ -305,7 +307,8 @@ export async function registrarManualAction(solicitudId: unknown, personaId: unk
 
 /**
  * Retira de revisión: la solicitud queda `retirada` y la versión vuelve a borrador (§6.2). No sube el rev. `retirar`
- * comprueba con la sesión que la solicitud es visible. Códigos: `no_existe`, `no_abierta`; si la capa lanza, el genérico.
+ * comprueba con la sesión que la solicitud es visible. Códigos: `no_existe`, `no_abierta`; si la capa lanza (también un
+ * bloqueo que no se suelta en 2 s), el genérico `NO_SE_PUDO_RETIRAR`, que el cliente no lee como un «no» (A-M1).
  */
 export async function retirarAction(solicitudId: unknown): Promise<{ ok: true } | ErrorAccion> {
   const { supabase } = await requireMiembro()
@@ -315,7 +318,7 @@ export async function retirarAction(solicitudId: unknown): Promise<{ ok: true } 
     r = await retirar(supabase, createAdminClient(), solicitudId)
   } catch (e) {
     console.error('[procesos] retirar falló', e)
-    return { ok: false, error: 'No se pudo retirar de revisión' }
+    return { ok: false, error: NO_SE_PUDO_RETIRAR }
   }
   if (r !== 'ok') return { ok: false, error: r }
   revalidatePath('/procesos')

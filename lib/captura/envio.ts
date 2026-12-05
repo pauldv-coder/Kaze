@@ -15,6 +15,7 @@ import type { Contacto, ProcesoDoc, ProcesoVista, Version, VersionId } from './t
 import type { BloqueoEnvio, CampoPersona, ErrorEnvio, ResultadoEnvio } from '@/lib/data/aprobaciones'
 import { MAX_PERSONAS, reglasEnvio, type Seleccion } from './aprobacion'
 import { TEXTO_MOTIVO } from './editor'
+import { conPunto } from './formato'
 import { MAX_SVG } from './svg'
 import { bytesUtf8, soloElDibujo } from './svg-dibujo'
 
@@ -105,8 +106,12 @@ export const ENVIANDO = 'Enviando a revisión…'
  *  acción pudo correr y su respuesta no llegó): el aviso pide «Actualizar», y la pestaña lo ofrece junto al error. */
 export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true }
 
-const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
 const noSeEnvio = (e: string) => 'No se envió ' + e + ' a revisión'
+
+/** Tras una excepción del envío que no es un corte ni la navegación de Next (un 5xx, una acción que el servidor ya no
+ *  reconoce tras un despliegue): pudo entrar, y como en la cola de guardado, «recarga la página» (fix round 1 de la
+ *  7.2–7.4, A-M2). Copy nuevo. `e`: «As-Is v1». */
+export const excepcionEnvio = (e: string): string => 'No pudimos confirmar si ' + e + ' se envió a revisión: recarga la página para ver su estado.'
 
 /** Cada código de `enviarARevision` (lib/data/aprobaciones.ts, `ErrorEnvio`). Un Record: si la capa de datos suma
  *  uno, esto no compila hasta darle su texto. `e`: «As-Is v1»… */

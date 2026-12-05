@@ -22,6 +22,16 @@ export function esCorteDeRed(e: unknown): boolean {
   return e instanceof TypeError && MENSAJES_DE_RED.some(r => r.test(e.message))
 }
 
+/** La navegación de Next que llega como excepción: `redirect()` (la sesión caducada lleva a /login) y `notFound()`,
+ *  por su `digest` (`NEXT_REDIRECT;…`, `NEXT_HTTP_ERROR_FALLBACK;…`). Se relanza para que Next navegue. Lo demás que no
+ *  es un corte de red (un 5xx, una acción que el servidor ya no reconoce tras un despliegue) no se relanza: se dice
+ *  (fix round 1 de la 7.2–7.4, A-M2). */
+export function esNavegacionDeNext(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null || !('digest' in e)) return false
+  const d = e.digest
+  return typeof d === 'string' && (d.startsWith('NEXT_REDIRECT;') || d.startsWith('NEXT_HTTP_ERROR_FALLBACK;'))
+}
+
 /* ---------- indicador de guardado ---------- */
 
 /** Lo que va tras «No se pudo guardar · ». Ninguno se reintenta solo (lib/captura/guardado.ts), así que
