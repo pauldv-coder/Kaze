@@ -15,6 +15,8 @@ import type { Contacto, ProcesoDoc, ProcesoVista, Version, VersionId } from './t
 import type { BloqueoEnvio, CampoPersona, ErrorEnvio, ResultadoEnvio } from '@/lib/data/aprobaciones'
 import { MAX_PERSONAS, reglasEnvio, type Seleccion } from './aprobacion'
 import { TEXTO_MOTIVO } from './editor'
+import { MAX_SVG } from './svg'
+import { bytesUtf8, soloElDibujo } from './svg-dibujo'
 
 /* ---------- la puerta del botón ---------- */
 
@@ -95,8 +97,9 @@ export function estadoEnvio(doc: Pick<ProcesoDoc, 'participantes'>, m: Pick<Vers
 /** La respuesta de `enviarARevisionAction`: el `ResultadoEnvio` de lib/data/aprobaciones.ts (su `error` es un código)
  *  o el `ErrorAccion` de la acción (un mensaje: «Datos inválidos», «No se pudo enviar a revisión»). */
 export type RespuestaEnvio = ResultadoEnvio | { ok: false; error: string }
-/** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. */
-export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean }
+/** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. `dudoso`: no se sabe si se envió (la
+ *  acción pudo correr y su respuesta no llegó): el aviso pide «Actualizar», y la pestaña lo ofrece junto al error. */
+export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true }
 
 const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
 const noSeEnvio = (e: string) => 'No se envió ' + e + ' a revisión'
@@ -115,21 +118,26 @@ const ERROR_ENVIO: Record<ErrorEnvio, (e: string) => { error: string; recargar: 
   sin_final: e => ({ error: noSeEnvio(e) + '. ' + TEXTO_BLOQUEO.sin_final, recargar: true }),
   vobo_vacio: e => ({ error: noSeEnvio(e) + '. ' + TEXTO_BLOQUEO.vobo_vacio, recargar: true }),
   repetidos: e => ({ error: noSeEnvio(e) + '. ' + TEXTO_BLOQUEO.repetidos, recargar: true }),
-  diagrama: e => ({ error: noSeEnvio(e) + ': el diagrama no se pudo preparar. Vuelve a intentarlo.', recargar: false }),
+  // El SVG llega dibujado, sin capas y dentro del tope (lo mira el cliente, `enviarCopia`): si el servidor aun así no lo
+  // acepta, reintentar no lo arregla (revisión de la 7.1, I1).
+  diagrama: e => ({ error: noSeEnvio(e) + ': el servidor no aceptó el dibujo de su diagrama.', recargar: false }),
   documento_grande: e => ({ error: noSeEnvio(e) + ': el proceso es demasiado grande para enviarlo. Acorta los textos más largos.', recargar: false }),
 }
 const esErrorEnvio = (e: string): e is ErrorEnvio => Object.hasOwn(ERROR_ENVIO, e)
 const CAMPO: Record<CampoPersona, string> = { nombre: 'el nombre', cargo: 'el cargo', area: 'el área', correo: 'el correo' }
 
 /** Lo que ve el usuario tras `cola.exclusivo(rev => enviarARevisionAction(…, rev, …))`, como `leerCambioVersion`.
- *  `cola`: lo que devolvió `exclusivo`, o 'sin_red' si rechazó por un corte (en el vaciado o en la acción, que pudo
- *  llegar a correr: por eso recarga). `vuelta.r`: la respuesta, si la acción corrió; `vuelta.cambio`: no corrió
- *  porque la copia en pantalla ya no era la que se revisó y se dibujó. `e`: «As-Is v1». */
+ *  `cola`: lo que devolvió `exclusivo`, o 'sin_red' si rechazó por un corte en la acción, que pudo llegar a correr:
+ *  no se sabe si se envió (revisión de la 7.1, A-M3), así que recarga y el aviso lo dice. `vuelta.r`: la respuesta, si
+ *  la acción corrió; `vuelta.cambio`: no corrió porque la copia en pantalla ya no era la que se revisó y se dibujó.
+ *  `e`: «As-Is v1». */
 export function leerEnvio(cola: ResultadoExclusivo | 'sin_red', vuelta: { r?: RespuestaEnvio; cambio?: boolean }, e: string): EnvioLeido {
-  const sinRed = { ok: false, recargar: true, error: 'Sin conexión: no se envió ' + e + ' a revisión. Vuelve a intentarlo cuando vuelva la conexión.' } as const
-  if (cola === 'sin_red') return sinRed
+  if (cola === 'sin_red') return { ok: false, recargar: true, dudoso: true,
+    error: 'Sin conexión: no sabemos si ' + e + ' llegó a enviarse a revisión. Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.' }
   if (!cola.ok) {
-    if (cola.motivo === 'sin_conexion') return sinRed
+    // El vaciado no pudo guardar lo pendiente: la acción no corrió.
+    if (cola.motivo === 'sin_conexion') return { ok: false, recargar: true,
+      error: 'Sin conexión: no se envió ' + e + ' a revisión. Vuelve a intentarlo cuando vuelva la conexión.' }
     // La cola ya trató el conflicto (alConflicto: lo vigente a la vista y su aviso).
     if (cola.motivo === 'conflicto') return { ok: false, recargar: false,
       error: noSeEnvio(e) + ': alguien más actualizó este proceso mientras se guardaban tus cambios. Vuelve a intentarlo.' }
@@ -160,13 +168,13 @@ export interface PasosEnvio {
   version: VersionId
   /** La selección de la pestaña (se poda contra los contactos de `copia`). */
   seleccion: Seleccion
-  /** La copia en pantalla AHORA (`histRef.current.local`). */
-  vigente(): ProcesoVista
+  /** La copia en pantalla AHORA (`histRef.current.local`), o null si ya no hay editor (se fue: su cola se destruyó). */
+  vigente(): ProcesoVista | null
   /** Lo que ya calculó la pestaña: solo vale si es de `copia` y `version`. */
   previo: DiagramaDeCopia | null
   /** El diagrama y su revisión de esa copia (`calcularDiagramaDocumento`, en su worker). */
   calcular(copia: ProcesoVista, version: VersionId): Promise<DiagramaCopia>
-  /** El SVG del XML (`svgDelDiagrama`: un modeler oculto y temporal). */
+  /** El SVG del XML (`svgDelDiagrama`: un modeler oculto y temporal), tal como lo da bpmn-js. */
   dibujar(xml: string): Promise<string>
   /** `cola.exclusivo`. */
   exclusivo(fn: (rev: number) => Promise<number>): Promise<ResultadoExclusivo>
@@ -175,13 +183,25 @@ export interface PasosEnvio {
   esCorteDeRed(e: unknown): boolean
 }
 
+/** «No se puede enviar As-Is v1 a revisión: su diagrama pesa 2,3 MB y el máximo es 2 MB.…» (revisión de la 7.1, I1). El
+ *  peso, con un decimal y redondeado hacia arriba: nunca dice «2,0 MB» de algo que pasa del tope. Sin «Vuelve a
+ *  intentarlo»: el mismo diagrama pesará lo mismo. */
+export function textoDiagramaGrande(e: string, bytes: number): string {
+  const mb = (Math.ceil((bytes / (1024 * 1024)) * 10) / 10).toFixed(1).replace('.', ',')
+  return 'No se puede enviar ' + e + ' a revisión: su diagrama pesa ' + mb + ' MB y el máximo es ' + MAX_SVG / (1024 * 1024) +
+    ' MB. Para enviarlo, divide el proceso en otros más pequeños.'
+}
+
 /** Envía `copia` a revisión (§6.1 paso 2):
  *  1. la revisión y el diagrama de ESA copia (los de la pestaña si son de ella; si no, se calculan);
  *  2. la puerta (`estadoEnvio`) con esa revisión: nada sale con un bloqueo;
- *  3. el SVG de ese diagrama: sin él no se envía (decisión 2026-09-25: un error visible, no un envío sin diagrama);
+ *  3. el SVG de ese diagrama: sin él no se envía (decisión 2026-09-25: un error visible, no un envío sin diagrama). Va
+ *     solo el dibujo (`soloElDibujo`: sin las capas de interacción de bpmn-js) y, si aun así pasa de `MAX_SVG` bytes,
+ *     no sale (spec §6.5; el servidor lo rechazaría, y por encima del límite del cuerpo, la acción ni respondería);
  *  4. `exclusivo`: vacía lo pendiente (la copia, con lo que se editó, queda guardada) y, con el rev vigente, corre la
- *     acción, salvo que la copia en pantalla ya no sea `copia` (un conflicto adoptado al vaciar, una recarga): entonces
- *     no corre y el rev queda igual. Fija el rev nuevo solo si entró: el de un conflicto es de OTRA escritura.
+ *     acción, salvo que la copia en pantalla ya no sea `copia` (un conflicto adoptado al vaciar, una recarga; o null:
+ *     el editor se fue): entonces no corre y el rev queda igual. Fija el rev nuevo solo si entró: el de un conflicto es
+ *     de OTRA escritura.
  *  Un corte de red se vuelve el aviso de sin conexión; cualquier otra excepción (la navegación de la sesión caducada)
  *  se propaga. */
 export async function enviarCopia(p: PasosEnvio): Promise<EnvioLeido> {
@@ -204,10 +224,12 @@ export async function enviarCopia(p: PasosEnvio): Promise<EnvioLeido> {
   if (calc.diagrama.xml == null) return sinDibujo
   let svg: string
   try {
-    svg = await p.dibujar(calc.diagrama.xml)
+    svg = soloElDibujo(await p.dibujar(calc.diagrama.xml))
   } catch {
     return sinDibujo
   }
+  const peso = bytesUtf8(svg)
+  if (peso > MAX_SVG) return { ok: false, recargar: false, error: textoDiagramaGrande(e, peso) }
   const cambio = { ok: false, recargar: false, error: noSeEnvio(e) + ': el proceso cambió mientras se preparaba el envío. Vuelve a intentarlo.' } as const
   if (p.vigente() !== p.copia) return cambio
   const vuelta: { r?: RespuestaEnvio; cambio?: boolean } = {}

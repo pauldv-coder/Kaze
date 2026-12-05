@@ -245,7 +245,7 @@ function seleccionDe(x: unknown): Seleccion | null {
 /**
  * «Enviar As-Is vN a revisión»: crea la solicitud y sube el rev en una transacción. Sube el rev: SIEMPRE dentro de
  * `cola.exclusivo` (lib/captura/envio.ts, `enviarCopia`). `svg`: el diagrama dibujado en el navegador (se sanea en
- * la capa de datos) o null. Los bloqueos y los códigos de `enviarARevision` se devuelven tal cual; si la capa de
+ * la capa de datos; null o vacío es `diagrama`: no se envía sin él). Los bloqueos y los códigos de `enviarARevision` se devuelven tal cual; si la capa de
  * datos lanza, el genérico de siempre.
  */
 export async function enviarARevisionAction(id: unknown, version: unknown, revEsperada: unknown, seleccion: unknown, svg: unknown): Promise<ResultadoEnvio | ErrorAccion> {

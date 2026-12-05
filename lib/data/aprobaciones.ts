@@ -97,8 +97,8 @@ const ERRORES_ENVIO_SQL = ['invalido', 'no_existe', 'sin_version', 'rev', 'abier
  *    están aprobados (hay que crear la siguiente, §5.7).
  *  - `sin_final`, `vobo_vacio`, `repetidos`: la función los vuelve a comprobar bajo bloqueo; aquí
  *    normalmente llegan antes como `bloqueos`.
- *  - `diagrama`: el SVG del cliente no se pudo sanear (decisión 2026-09-25: error visible, no un envío
- *    silencioso sin diagrama).
+ *  - `diagrama`: el SVG del cliente falta (null o vacío) o no se pudo sanear (decisión 2026-09-25: error
+ *    visible, no un envío silencioso sin diagrama; spec §6.5, revisión de la 7.1: sin SVG no se envía).
  *  - `documento_grande`: la fotografía pasa de MAX_FOTOGRAFIA_JSON.
  *  - `invalido`: entrada mal formada que el analista no provoca: una persona de la selección que no
  *    está en el documento, un remitente sin nombre o sin correo (o que pasa de 200/320)… */
@@ -119,7 +119,8 @@ export type DatosEnvio = {
   /** El rev que tiene el editor tras terminar su guardado pendiente. */
   rev: number
   seleccion: Seleccion
-  /** Lo que renderizó bpmn.io en el navegador (no confiable: se sanea aquí). null = sin diagrama. */
+  /** Lo que renderizó bpmn.io en el navegador (no confiable: se sanea aquí). null o vacío: `diagrama` (no se envía
+   *  sin diagrama). */
   svg: string | null
 }
 
@@ -178,8 +179,9 @@ export async function enviarARevision(db: DB, admin: DB, a: DatosEnvio): Promise
   }
   const fotografia = armarFotografia(p.documento, a.version, numero)
   if (bytesJson(fotografia) > MAX_FOTOGRAFIA_JSON) return { ok: false, error: 'documento_grande' }
-  let svg: string | null = null
-  try { svg = a.svg ? sanearSvg(a.svg) : null } catch { return { ok: false, error: 'diagrama' } }
+  if (!a.svg) return { ok: false, error: 'diagrama' }
+  let svg: string
+  try { svg = sanearSvg(a.svg) } catch { return { ok: false, error: 'diagrama' } }
 
   const { data, error } = await admin.rpc('aprobacion_enviar', {
     p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev, p_con_vobo: a.seleccion.conVobo, p_token: nuevoToken(),
