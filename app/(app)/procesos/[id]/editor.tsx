@@ -37,7 +37,8 @@ import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import type { Seleccion } from '@/lib/captura/aprobacion'
-import { enviarCopia, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
+import { ENVIANDO, enviarCopia, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
+import { leerRegistro, leerRetiro, REGISTRANDO, RETIRANDO, type RespuestaSeguimiento, type SeguimientoLeido } from '@/lib/captura/seguimiento'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import {
@@ -51,7 +52,7 @@ import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
 import {
   cambiarPrefijoAction, cambiarVinculosAction, crearTobeAction, crearVersionSiguienteAction, enviarARevisionAction, guardarProcesoAction, recargarProcesoAction,
-  revisionProcesoAction,
+  registrarManualAction, retirarAction, revisionProcesoAction,
 } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
@@ -92,8 +93,15 @@ export interface EnvioPestana { version: VersionId; seleccion: Seleccion; previo
  *  sabe si llegó (`dudoso`: la pestaña ofrece «Actualizar»). `error` null: no hay nada que decir (otro trabajo en
  *  curso, o el editor se fue a medio envío). */
 export type EnvioHecho = { ok: true } | { ok: false; error: string | null; dudoso: boolean; copia: ProcesoVista }
-/** El trabajo en curso que dice la región viva de fuera del contenido y que apaga la cabecera. */
-const ENVIANDO = 'Enviando a revisión…'
+
+/** Lo que la pestaña Aprobación registra a mano (Task 7.3, §6.6). `nombre`: de la persona, para lo que se le dice. */
+export interface RegistroPestana { solicitudId: string; personaId: string; decision: 'aprobado' | 'cambios'; comentario: string | null; fecha: string; nombre: string }
+/** Lo que retira de revisión. `etiqueta`: «As-Is v1». */
+export interface RetiroPestana { solicitudId: string; version: VersionId; etiqueta: string }
+/** Cómo terminó un registro o un retiro. Entró: `solicitudes`, las que trajo la recarga de después (null si falló). Si
+ *  no: su error (ya avisado), y si no se sabe si llegó (`dudoso`). `error` null: no hay nada que decir (otro trabajo en
+ *  curso, o el editor se fue). */
+export type SeguimientoHecho = { ok: true; solicitudes: SolicitudVista[] | null } | { ok: false; error: string | null; dudoso: boolean }
 
 /** Las columnas `client_id` y `project_id` del proceso (§5.5). */
 export interface Vinculos { clientId: string; projectId: string | null }
@@ -124,9 +132,13 @@ export interface ComunPestana {
    *  Con ok, la versión ya está en revisión (y la lista trae su solicitud, si la recarga pudo). No rechaza nunca. */
   enviarARevision: (e: EnvioPestana) => Promise<EnvioHecho>
   /** Trae el proceso y sus solicitudes (la pestaña Aprobación al montarse y con «Actualizar»). `pedida`: la pidió el
-   *  usuario, y si falla se le avisa. Sin pedirla, no en la carga del editor: lo trajo la página. */
-  actualizarAprobacion: (pedida: boolean) => Promise<void>
-  /** Una acción que sube el rev está en vuelo (crear una versión, enviar a revisión): el contenido está `inert`. */
+   *  usuario, y si falla se le avisa. Sin pedirla, no en la carga del editor: lo trajo la página. true si los trajo. */
+  actualizarAprobacion: (pedida: boolean) => Promise<boolean>
+  /** Registrar a mano y retirar de revisión (Task 7.3): no suben el rev, pero como el envío dejan el contenido `inert`
+   *  mientras viajan (`ocupado`) y luego traen el proceso y sus solicitudes. No rechazan nunca. */
+  registrarRespuesta: (r: RegistroPestana) => Promise<SeguimientoHecho>
+  retirarSolicitud: (r: RetiroPestana) => Promise<SeguimientoHecho>
+  /** Una acción está en vuelo (crear una versión, enviar a revisión, registrar a mano, retirar): el contenido está `inert`. */
   ocupado: boolean
   /** Restaurado de la caché del router y aún sin conciliar (4.7b): lo del servidor llega con la conciliación. */
   conciliando: boolean
@@ -169,7 +181,8 @@ const conPunto = (t: string): string => (/[.!?]$/.test(t) ? t : t + '.')
  *  o la versión siguiente (Task 4.12); `callada`: si falla, no se avisa (lo hace el aviso de reintento).
  *  `estructura`: un guardado se rechazó con `estructura` sin un campo fuera de tope (revisión de la 4.12). */
 type Recarga = { tipo: 'conflicto'; rev: number } | { tipo: 'bloqueada'; version: VersionId } | { tipo: 'conciliar' }
-  | { tipo: 'ajeno'; sinAviso?: boolean; pedida?: boolean; alFallar?: () => void } | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
+  | { tipo: 'ajeno'; sinAviso?: boolean; pedida?: boolean; alFallar?: () => void; alTraer?: (s: SolicitudVista[]) => void }
+  | { tipo: 'version'; callada?: boolean; alFallar?: (f: FalloRecarga) => void } | { tipo: 'estructura' }
 /** Por qué no se pudo traer el proceso: un corte de red, otra excepción (un 500 de la acción, un 502/504 del proxy:
  *  reintentar puede servir en los dos) o la respuesta del servidor (`{ ok: false, error }`: no). */
 type FalloRecarga = 'red' | 'excepcion' | { error: string }
@@ -301,6 +314,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
     }
     const cola = colaRef.current
     if (!cola) { if (motivo.tipo === 'ajeno') motivo.alFallar?.(); return false }      // desmontado mientras viajaba
+    // Todos los caminos de `ajeno` dejan estas solicitudes (Task 7.3: el aviso tras registrar a mano sale de ellas).
+    if (motivo.tipo === 'ajeno') motivo.alTraer?.(r.solicitudes)
     const p = r.proceso
     // Las columnas no están en el documento ni en la historia: lo del servidor manda siempre.
     setPrefijo(p.prefijo)
@@ -715,10 +730,63 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
    *  terminar, y una recarga cruzada podría tomar por ajeno el rev que ella misma subió. Sin pedirla, tampoco en la carga
    *  del editor (la pestaña se monta con él y sus efectos corren antes que los suyos: `montado` aún es false): lo acaba
    *  de traer la página (revisión de la 7.1, A-M1). Restaurado de la caché, la pestaña espera a la conciliación. */
-  const actualizarAprobacion = useCallback(async (pedida: boolean): Promise<void> => {
-    if (creandoRef.current || (!pedida && !montado.current)) return
-    await recargar({ tipo: 'ajeno', pedida })
+  const actualizarAprobacion = useCallback(async (pedida: boolean): Promise<boolean> => {
+    if (creandoRef.current || (!pedida && !montado.current)) return false
+    const vuelta = { trajo: false }
+    await recargar({ tipo: 'ajeno', pedida, alTraer: () => { vuelta.trajo = true } })
+    return vuelta.trajo
   }, [recargar])
+
+  /** Registrar a mano y retirar de revisión (Task 7.3, §6.6). No suben el rev, así que no van por la cola; pero, como el
+   *  envío, el contenido queda `inert` mientras viajan (`creando`) y su estado se dice en la región viva de fuera
+   *  (`trabajo`): un segundo registro, un retiro, un envío o una edición no se cruzan con este, y la pestaña no recarga
+   *  mientras tanto. Con el ok, la recarga trae el proceso y sus solicitudes (como tras enviar) y la pestaña dice el
+   *  avance con lo que trajo; si falla, `siNoTrae`. Con un código que dice que el servidor cambió, su aviso y la recarga
+   *  (sin pisarlo). Un corte de red se vuelve un valor (`dudoso`: pudo llegar); lo demás (la navegación de la sesión
+   *  caducada) se relanza fuera. Nunca rechaza. */
+  const seguir = useCallback(async (texto: string, accion: () => Promise<RespuestaSeguimiento>,
+    leer: (r: RespuestaSeguimiento | 'sin_red') => SeguimientoLeido, siNoTrae?: () => void): Promise<SeguimientoHecho> => {
+    const cola = colaRef.current
+    const callado: SeguimientoHecho = { ok: false, error: null, dudoso: false }
+    if (!cola || creandoRef.current) return callado
+    const vivo = () => colaRef.current === cola
+    creandoRef.current = true
+    setCreando(true)
+    setTrabajo(texto)
+    try {
+      let r: RespuestaSeguimiento | 'sin_red'
+      try {
+        r = await accion()
+      } catch (err) {
+        if (!esCorteDeRed(err)) { if (vivo()) relanzar(err); return callado }
+        r = 'sin_red'
+      }
+      if (!vivo()) return callado
+      const l = leer(r)
+      if (!l.ok) {
+        setAviso(l.error)
+        if (l.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
+        return { ok: false, error: l.error, dudoso: !!l.dudoso }
+      }
+      const vuelta: { solicitudes: SolicitudVista[] | null } = { solicitudes: null }
+      await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: s => { vuelta.solicitudes = s } })
+      if (!vuelta.solicitudes && vivo()) siNoTrae?.()
+      return { ok: true, solicitudes: vuelta.solicitudes }
+    } finally {
+      creandoRef.current = false
+      setCreando(false)
+      setTrabajo(null)
+    }
+  }, [recargar])
+  const registrarRespuesta = useCallback((d: RegistroPestana): Promise<SeguimientoHecho> =>
+    seguir(REGISTRANDO, () => registrarManualAction(d.solicitudId, d.personaId, d.decision, d.comentario, d.fecha), r => leerRegistro(r, d.nombre)), [seguir])
+  const retirarSolicitud = useCallback((d: RetiroPestana): Promise<SeguimientoHecho> =>
+    seguir(RETIRANDO, () => retirarAction(d.solicitudId), r => leerRetiro(r, d.etiqueta), () => {
+      // La recarga falló, pero lo que hizo el servidor se sabe: la versión volvió a borrador (como tras enviar, revisión).
+      const info = infoDe(histRef.current.local)
+      const v = info[d.version]
+      if (v) fijarHist(conInfo(histRef.current, { ...info, [d.version]: { ...v, estado: 'borrador' } }))
+    }), [seguir, fijarHist])
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -799,7 +867,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
     solicitudes, clientes, proyectos, yo, origen,
-    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, ocupado: creando, conciliando }
+    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud,
+    ocupado: creando, conciliando }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
   const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])

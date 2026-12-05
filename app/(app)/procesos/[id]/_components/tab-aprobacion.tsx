@@ -14,9 +14,8 @@
    - «Enviar a revisión» es una server action, por `cola.exclusivo` (`enviarARevision` del editor, con `enviarCopia`): la
      copia en pantalla al pulsar se revisa, se dibuja (el SVG sale de un modeler oculto y temporal, `svgDelDiagrama`,
      esté o no montada la pestaña Diagrama) y se envía.
-   - En revisión, sin «Descargar la fotografía» ni «Registrar una respuesta» pegada (§6.7); el correo de cada persona,
-     el registro a mano y el retiro llegan con las tareas 7.2 y 7.3. La pestaña recarga el proceso y sus solicitudes al
-     montarse (al volver a ella) y con «Actualizar».
+   - En revisión, sin «Descargar la fotografía» ni «Registrar una respuesta» pegada (§6.7). La pestaña recarga el
+     proceso y sus solicitudes al montarse (al volver a ella) y con «Actualizar».
    - Con cambios pedidos, el aviso ya no dice que quedaron como preguntas en el Resumen (§6.9).
    - Los selectores de personas son `fieldset` con su `legend` (un grupo con nombre) y quitar a alguien no suelta el foco.
    - El foco: tras enviar, al título de la etapa; si no entró, al botón (mientras viajaba, el contenido estuvo `inert`).
@@ -28,14 +27,26 @@
      el enlace de la solicitud (`origen` + /aprobar/ + su token), el código y el correo GUARDADOS en la solicitud y la
      firma del usuario de la sesión. Sin correo guardado, el menú sale sin destinatario y una nota lo dice (el
      prototipo mandaba a agregarlo en el Resumen, pero la solicitud ya salió con lo que había). Aprobada, «Avisar a
-     los informados» (en CCO, con el Word adjunto a mano). */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+     los informados» (en CCO, con el Word adjunto a mano).
+   - Task 7.3 (§6.1 paso 5, §6.6): «Registrar a mano» (`RegistroManual`, aprobar.jsx:74-95) para cada persona pendiente
+     de la etapa en curso, con la fecha de la respuesta (nueva: la de aprobacion_registrar, del día del envío, o del
+     último visto bueno en la final, a hoy) y, si pide cambios, qué pidió (obligatorio: el motivo va junto a
+     «Registrar»). «Retirar de revisión» con `Confirmar`. Las dos son server actions que no suben el rev; mientras
+     viajan el contenido queda `inert` (el editor dice el estado fuera; aquí, solo a la vista) y después la pestaña trae
+     el proceso y sus solicitudes. El avance es el del prototipo (aprobar.jsx:128-142), con lo que trajo la recarga. Un
+     error queda en el formulario (o junto a «Retirar de revisión») hasta el siguiente intento o hasta que «Actualizar»
+     traiga lo vigente (n2 de la 7.1: también el del envío). El foco: al abrir el formulario, a la decisión; al cerrarlo,
+     al enlace que lo abrió; tras registrar o retirar, al título de la vista. */
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
 import {
-  ETAPAS, NOMBRE_PAPEL, correoDePersona, correoInformados, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, informadosDe, seleccionInicial,
-  type Seleccion,
+  ETAPAS, MAX_COMENTARIO, NOMBRE_PAPEL, correoDePersona, correoInformados, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, informadosDe,
+  seleccionInicial, type Etapa, type Seleccion,
 } from '@/lib/captura/aprobacion'
-import { estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, textoRepetidos, type DiagramaDeCopia, type RevisionEnvio } from '@/lib/captura/envio'
+import { ENVIANDO, estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, textoRepetidos, type DiagramaDeCopia, type RevisionEnvio } from '@/lib/captura/envio'
+import {
+  avisoRegistro, avisoRetiro, avisoSinRecarga, motivoRegistro, REGISTRANDO, RETIRANDO, ventanaRegistro, type Ventana,
+} from '@/lib/captura/seguimiento'
 import { avisos, fechaCorta, tieneValor } from '@/lib/captura/modelo'
 import { lista } from '@/lib/captura/lengua'
 import { aprobacionesDe } from '@/lib/captura/word'
@@ -45,7 +56,7 @@ import type { Contacto, ProcesoVista, VersionId, VersionVista } from '@/lib/capt
 import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 import type { ComunPestana, Ir } from '../editor'
 import { calcularDiagramaDocumento } from './diagrama-documento'
-import { apagadoPorTope, Aviso, BotonTope } from './ui'
+import { apagadoPorTope, Aviso, BotonTope, Confirmar } from './ui'
 import { MenuCorreo } from './menu-correo'
 
 /** Copy adaptado de aprobar.jsx:209: ya no hay fotografía adjunta ni respuesta que se pegue (§6.1, §6.7). */
@@ -57,6 +68,15 @@ const COPIADO_INFORMADOS = 'Correo copiado: pégalo en un mensaje nuevo y adjunt
 /** Una persona que salió sin correo en el envío. Copy nuevo: el prototipo decía «Agrega su correo en el Resumen.», pero
  *  la solicitud ya salió con lo que había y lo que se agregue después no le llega (§6.8). */
 const SIN_CORREO_ENVIO = 'Sin correo en el envío: escribe su dirección en el mensaje, o registra su respuesta a mano.'
+
+/** Junto al control mientras su acción viaja, solo a la vista (`aria-hidden`): lo anuncia la región viva del editor,
+ *  fuera del contenido `inert` (revisión de la 7.1, n1). */
+function Viajando({ texto }: { texto: string }) {
+  return <span className="pensando" aria-hidden="true"><span className="pensando__punto" />{texto}</span>
+}
+
+/** El título de la vista, a donde va el foco tras enviar, registrar o retirar (lo que se pulsó ya no está). */
+const TITULO = ':titulo'
 
 /** Una persona del panel (`PersonaAprobacion` del DS), como `panel()` de aprobar.jsx:166-188. `acciones`: las suyas
  *  («Enviar correo»…), si está pendiente en la etapa en curso de una versión en revisión. */
@@ -73,11 +93,13 @@ function personaDelPanel(x: PersonaVista, acciones?: ReactNode) {
   }
 }
 
-function PanelDeSolicitud({ ap, modelo, etiqueta, acciones, pie }: {
+function PanelDeSolicitud({ ap, modelo, etiqueta, acciones, pie, refTitulo }: {
   ap: SolicitudVista; modelo: VersionVista; etiqueta: string
   /** Las acciones de una persona pendiente de la etapa en curso (solo en revisión). */
   acciones?: (x: PersonaVista) => ReactNode
   pie?: ReactNode
+  /** Si el título del panel es el de la vista (con cambios, aprobada): enfocable, para el foco tras registrar. */
+  refTitulo?: (el: HTMLElement | null) => void
 }) {
   const nAct = Object.keys(modelo.actividades).length
   const resumen = nAct + (nAct === 1 ? ' actividad' : ' actividades') + ' · ' + modelo.decisiones.length + (modelo.decisiones.length === 1 ? ' decisión' : ' decisiones')
@@ -87,7 +109,7 @@ function PanelDeSolicitud({ ap, modelo, etiqueta, acciones, pie }: {
     aprobadores: et.personas.map(x => personaDelPanel(x, acciones && et.estado === 'activa' && x.decision === 'pendiente' ? acciones(x) : undefined)),
   }))
   return (
-    <PanelAprobacion titulo={'Aprobación de ' + etiqueta} version={'Enviada el ' + fechaCorta(ap.enviada_at) + (ap.remitente_nombre ? ' por ' + ap.remitente_nombre : '')}
+    <PanelAprobacion titulo={<span tabIndex={-1} ref={refTitulo}>{'Aprobación de ' + etiqueta}</span>} version={'Enviada el ' + fechaCorta(ap.enviada_at) + (ap.remitente_nombre ? ' por ' + ap.remitente_nombre : '')}
       resumen={resumen} estado={modelo.estado} etapas={etapas} pie={pie} />
   )
 }
@@ -145,10 +167,12 @@ interface FalloEnvio { error: string; dudoso: boolean }
 /** «Enviar … a revisión» (aprobar.jsx:205-236). `anterior`: las personas de la solicitud con cambios pedidos (se
  *  prellenan las mismas, §6.1); null: las de la RACI. `fallo`: el error del último envío, si es de esta copia;
  *  `actualizar`: su botón «Actualizar» (para el dudoso). */
-function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar, enviar, fallo, actualizar }: {
+function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar, enviar, fallo, actualizar, refTitulo }: {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; etiqueta: string; anterior: PersonaVista[] | null; ir: Ir
   idEnviar: string; enviar: (seleccion: Seleccion, previo: DiagramaDeCopia | null) => Promise<void>
   fallo: FalloEnvio | null; actualizar: ReactNode
+  /** Si su título es el de la vista (en borrador): enfocable, para el foco tras retirar. */
+  refTitulo?: (el: HTMLElement | null) => void
 }) {
   const base = useId()
   const contactos = proc.participantes
@@ -201,7 +225,7 @@ function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar
 
   return (
     <section className="tarjeta aprob-prep" aria-labelledby={base + '-t'}>
-      <h2 className="tarjeta__t" id={base + '-t'}>{(reenvio ? 'Enviar de nuevo ' : 'Enviar ') + etiqueta + ' a revisión'}</h2>
+      <h2 className="tarjeta__t" id={base + '-t'} tabIndex={-1} ref={refTitulo}>{(reenvio ? 'Enviar de nuevo ' : 'Enviar ') + etiqueta + ' a revisión'}</h2>
       <p className="texto">{TEXTO_ENVIO}</p>
       {contactos.length === 0 ? (
         <Aviso tono="info" acciones={<Boton tamano="sm" onClick={() => ir('resumen')}>Ir al Resumen</Boton>}><span id={ids.contactos}>{SIN_CONTACTOS}</span></Aviso>
@@ -233,11 +257,53 @@ function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar
           {reenvio ? 'Enviar de nuevo a revisión' : 'Enviar ' + etiqueta + ' a revisión'}
         </Boton>
         {lugar === 'nota' && <span className="nota" id={ids.nota}>{motivo}</span>}
+        {enviando && <Viajando texto={ENVIANDO} />}
       </div>
       {/* Junto al botón y hasta el siguiente intento (el brindis se va a los 4 s): revisión de la 7.1, C-m2. */}
       {fallo && <p className="kz-field__error" role="alert">{fallo.error}</p>}
       {fallo?.dudoso && <div className="kz-row">{actualizar}</div>}
     </section>
+  )
+}
+
+/** «Registrar a mano» (aprobar.jsx:74-95): la respuesta que llegó sin el enlace (en persona, por teléfono, un correo
+ *  suelto). Con la fecha de la respuesta (nueva, §6.6: la ventana de aprobacion_registrar) y el comentario medido como la
+ *  base (`maxLength` cuenta unidades UTF-16: nunca deja pasar más de MAX_COMENTARIO caracteres). «Registrar» apagado con
+ *  su motivo a la vista y ligado (`apagadoPorTope`). Al abrirse, el enlace que lo abrió desaparece: el foco pasa a la
+ *  decisión. `error`: el del último intento, hasta el siguiente. */
+function RegistroManual({ etapa, persona, ventana, error, viajando, idRegistrar, onRegistrar, onCancelar }: {
+  etapa: Etapa; persona: PersonaVista; ventana: Ventana; error: string | null; viajando: boolean; idRegistrar: string
+  onRegistrar: (decision: 'aprobado' | 'cambios', comentario: string, fecha: string) => void
+  onCancelar: () => void
+}) {
+  const base = useId()
+  const [decision, setDecision] = useState<'aprobado' | 'cambios'>('aprobado')
+  const [coment, setComent] = useState('')
+  const [fecha, setFecha] = useState(ventana.max)
+  const primero = useRef<HTMLButtonElement>(null)
+  useEffect(() => { primero.current?.focus() }, [])
+  const si = etapa === 'vobo' ? 'Dio su visto bueno' : 'Aprobó'
+  const motivo = motivoRegistro({ decision, comentario: coment, fecha, ventana })
+  const ids = { coment: base + '-c', fecha: base + '-f', motivo: base + '-m' }
+  return (
+    <div className="rmanual">
+      <div className="segmento" role="group" aria-label={'Respuesta de ' + persona.nombre}>
+        <button type="button" ref={primero} aria-pressed={decision === 'aprobado'} onClick={() => setDecision('aprobado')}>{si}</button>
+        <button type="button" aria-pressed={decision === 'cambios'} onClick={() => setDecision('cambios')}>Pidió cambios</button>
+      </div>
+      <label className="campo__rot" htmlFor={ids.coment}>{decision === 'cambios' ? 'Qué pidió cambiar (obligatorio)' : 'Comentario (opcional)'}</label>
+      <textarea id={ids.coment} className="kz-input kz-input--area" rows={2} maxLength={MAX_COMENTARIO} value={coment} onChange={e => setComent(e.target.value)} />
+      <label className="campo__rot" htmlFor={ids.fecha}>Fecha de la respuesta</label>
+      <input id={ids.fecha} type="date" className="kz-input" min={ventana.min} max={ventana.max} value={fecha} onChange={e => setFecha(e.target.value)} />
+      <div className="kz-row">
+        <Boton id={idRegistrar} tamano="sm" variante="primario" {...apagadoPorTope(motivo, ids.motivo)}
+          onClick={() => { if (!motivo && !viajando) onRegistrar(decision, coment, fecha) }}>Registrar</Boton>
+        <Boton tamano="sm" onClick={() => { if (!viajando) onCancelar() }}>Cancelar</Boton>
+        {motivo && <span className="nota" id={ids.motivo}>{motivo}</span>}
+        {viajando && <Viajando texto={REGISTRANDO} />}
+      </div>
+      {error && <p className="kz-field__error" role="alert">{error}</p>}
+    </div>
   )
 }
 
@@ -256,45 +322,68 @@ function Historial({ solicitudes, version, numero }: { solicitudes: SolicitudVis
   )
 }
 
-export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, ocupado, conciliando, yo, origen, avisar }: ComunPestana) {
+export function TabAprobacion({
+  proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud, ocupado, conciliando, yo, origen, avisar,
+}: ComunPestana) {
   const etiqueta = etiquetaVersion(version, modelo.numero)
   const idEnviar = useId()
   const idActualizar = useId()
-  const titulo = useRef<HTMLHeadingElement>(null)
-  // A dónde va el foco cuando el contenido deja de estar `inert` (tras enviar) o tras «Actualizar».
-  const foco = useRef<'titulo' | 'enviar' | 'actualizar' | null>(null)
+  const idBase = useId()
+  const idRegistrar = idBase + '-registrar'
+  const idRetirar = idBase + '-retirar'
+  const idAMano = (x: PersonaVista) => idBase + '-amano-' + x.id
+  // El título de la vista que se ve (uno solo a la vez: ver cada vista). Un ref de función: unas vistas lo ponen en un
+  // h2 y otras en el título del panel.
+  const titulo = useRef<HTMLElement | null>(null)
+  const refTitulo = useCallback((el: HTMLElement | null) => { titulo.current = el }, [])
+  // A dónde va el foco cuando el contenido deja de estar `inert` (tras enviar, registrar o retirar), tras «Actualizar»
+  // o al cerrar un formulario: el primero que exista de estos ids (TITULO: el título de la vista); si ninguno, la pestaña.
+  const foco = useRef<string[] | null>(null)
   const [, repintar] = useState(0)
   const [actualizando, setActualizando] = useState(false)
   // El error del último envío y la copia que quedó en pantalla con él: se ve mientras se vea esa copia.
   const [fallo, setFallo] = useState<(FalloEnvio & { de: ProcesoVista }) | null>(null)
+  // Seguimiento (Task 7.3): la persona con el formulario abierto; la solicitud con la confirmación del retiro abierta;
+  // el error del último registro o retiro (de esa solicitud y persona); y cuál viaja (para su indicador).
+  const [manual, setManual] = useState<string | null>(null)
+  const [confRetiro, setConfRetiro] = useState<string | null>(null)
+  const [errRegistro, setErrRegistro] = useState<{ solicitud: string; persona: string; error: string } | null>(null)
+  const [errRetiro, setErrRetiro] = useState<{ solicitud: string; error: string } | null>(null)
+  const [viaje, setViaje] = useState<'registro' | 'retiro' | null>(null)
 
   // Al volver a la pestaña (se monta cada vez), lo del servidor: las respuestas que llegaron y el estado de la versión.
   // Restaurado de la caché, después de conciliar: antes, el rev propio más nuevo se tomaría por ajeno (A-M1).
   useEffect(() => { if (!conciliando) void actualizarAprobacion(false) }, [conciliando, actualizarAprobacion])
   useEffect(() => {
     if (ocupado || !foco.current) return
-    const que = foco.current
+    const candidatos = foco.current
     foco.current = null
-    const destino = que === 'titulo' ? titulo.current : document.getElementById(que === 'enviar' ? idEnviar : idActualizar)
-    // Si lo que se buscaba ya no está (la vista cambió), a la pestaña: el foco no cae al body.
-    ;(destino ?? titulo.current ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus()
+    for (const c of candidatos) {
+      const el = c === TITULO ? titulo.current : document.getElementById(c)
+      if (el) { el.focus(); return }
+    }
+    // Si nada de eso está (la vista cambió), a la pestaña: el foco no cae al body.
+    document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
   })
 
   const enviar = async (seleccion: Seleccion, previo: DiagramaDeCopia | null) => {
     setFallo(null)
     const r = await enviarARevision({ version, seleccion, previo })
     if (!r.ok && r.error) setFallo({ error: r.error, dudoso: r.dudoso, de: r.copia })
-    foco.current = r.ok ? 'titulo' : 'enviar'
+    foco.current = r.ok ? [TITULO] : [idEnviar, TITULO]
     repintar(x => x + 1)
   }
   const actualizar = async () => {
     if (actualizando) return
     setActualizando(true)
     try {
-      await actualizarAprobacion(true)
+      // Si trajo lo vigente, ya se sabe lo que pasó: los errores de antes sobran, también el «no sabemos si llegó…»
+      // con su «Actualizar» (revisión de la 7.1, n2). Si falló, quedan.
+      if (await actualizarAprobacion(true)) { setFallo(null); setErrRegistro(null); setErrRetiro(null) }
     } finally {
       setActualizando(false)
-      foco.current = 'actualizar'
+      // Sin el error, su «Actualizar» se va: el foco, a «Enviar».
+      foco.current = [idActualizar, idEnviar, TITULO]
     }
   }
   const botonActualizar = <BotonTope id={idActualizar} tamano="sm" tope={actualizando ? 'Actualizando…' : null} onClick={() => { void actualizar() }}>Actualizar</BotonTope>
@@ -305,8 +394,48 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
   const historial = <Historial solicitudes={solicitudes} version={version} numero={modelo.numero} />
   const preparar = (anterior: SolicitudVista | null) => (
     <PrepararEnvio key={anterior?.id ?? 'raci'} proc={proc} modelo={modelo} version={version} etiqueta={etiqueta} anterior={anterior?.personas ?? null}
-      ir={ir} idEnviar={idEnviar} enviar={enviar} fallo={fallo && fallo.de === proc ? fallo : null} actualizar={botonActualizar} />
+      ir={ir} idEnviar={idEnviar} enviar={enviar} fallo={fallo && fallo.de === proc ? fallo : null} actualizar={botonActualizar}
+      refTitulo={anterior ? undefined : refTitulo} />
   )
+
+  /** Registra a mano (Task 7.3). Con el ok, el avance (con lo que trajo la recarga) y el foco al título de la vista; si
+   *  no, el error queda en el formulario y el foco vuelve a «Registrar» (o al título, si el formulario ya no está). */
+  const registrar = async (s: SolicitudVista, x: PersonaVista, decision: 'aprobado' | 'cambios', comentario: string, fecha: string) => {
+    if (viaje) return
+    setErrRegistro(null)
+    setViaje('registro')
+    const r = await registrarRespuesta({ solicitudId: s.id, personaId: x.id, decision, comentario: comentario.trim() ? comentario : null, fecha, nombre: x.nombre })
+    setViaje(null)
+    if (r.ok) {
+      setManual(null)
+      avisar(r.solicitudes
+        ? avisoRegistro({ antes: s, despues: r.solicitudes.find(y => y.id === s.id) ?? null, personaId: x.id, decision, nombre: x.nombre, etiqueta })
+        : avisoSinRecarga(x.nombre))
+      foco.current = [TITULO]
+    } else {
+      if (r.error) setErrRegistro({ solicitud: s.id, persona: x.id, error: r.error })
+      foco.current = [idRegistrar, TITULO]
+    }
+    repintar(n => n + 1)
+  }
+  /** Retira de revisión (Task 7.3). Con el ok, su aviso y el foco al título de la vista (la de borrador); si no, el error
+   *  queda junto a «Retirar de revisión» y el foco vuelve a él (o al título, si la vista cambió). */
+  const retirar = async (s: SolicitudVista) => {
+    if (viaje) return
+    setErrRetiro(null)
+    setViaje('retiro')
+    const r = await retirarSolicitud({ solicitudId: s.id, version, etiqueta })
+    setViaje(null)
+    setConfRetiro(null)
+    if (r.ok) {
+      avisar(avisoRetiro(etiqueta))
+      foco.current = [TITULO]
+    } else {
+      if (r.error) setErrRetiro({ solicitud: s.id, error: r.error })
+      foco.current = [idRetirar, TITULO]
+    }
+    repintar(n => n + 1)
+  }
 
   if (modelo.estado === 'borrador') return <div className="aprobacion">{preparar(null)}{historial}</div>
 
@@ -315,7 +444,7 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
     return (
       <div className="aprobacion">
         {pidieron.length > 0 && <Aviso tono="alerta">{lista(pidieron)} {pidieron.length === 1 ? 'pidió' : 'pidieron'} cambios: edita esta versión y vuelve a enviarla.</Aviso>}
-        {ap && <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} />}
+        {ap && <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} refTitulo={refTitulo} />}
         {preparar(ap)}
         {historial}
       </div>
@@ -327,7 +456,7 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
     return (
       <div className="aprobacion">
         <section className="tarjeta" aria-labelledby={idEnviar + '-sin'}>
-          <h2 className="tarjeta__t" id={idEnviar + '-sin'} tabIndex={-1} ref={titulo}>{modelo.estado === 'revision' ? 'En revisión' : 'Aprobada'}</h2>
+          <h2 className="tarjeta__t" id={idEnviar + '-sin'} tabIndex={-1} ref={refTitulo}>{modelo.estado === 'revision' ? 'En revisión' : 'Aprobada'}</h2>
           <p className="texto">No pudimos traer la solicitud de {etiqueta}. Actualiza para verla.</p>
           <div className="kz-row">{botonActualizar}</div>
         </section>
@@ -343,17 +472,36 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
     return (
       <div className="aprobacion">
         <section className="tarjeta aprob-pasos" aria-labelledby={idEnviar + '-pasos'}>
-          <h2 className="tarjeta__t" id={idEnviar + '-pasos'} tabIndex={-1} ref={titulo}>{enCurso}</h2>
+          <h2 className="tarjeta__t" id={idEnviar + '-pasos'} tabIndex={-1} ref={refTitulo}>{enCurso}</h2>
           <p className="texto">Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.</p>
           <div className="kz-row">{botonActualizar}</div>
         </section>
-        <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} acciones={x => (
+        <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} acciones={x => (manual === x.id ? (
+          <RegistroManual etapa={x.etapa} persona={x} ventana={ventanaRegistro(ap, x.etapa, new Date())} idRegistrar={idRegistrar}
+            error={errRegistro && errRegistro.solicitud === ap.id && errRegistro.persona === x.id ? errRegistro.error : null}
+            viajando={viaje === 'registro'} onRegistrar={(d, c, f) => { void registrar(ap, x, d, c, f) }}
+            onCancelar={() => { setManual(null); setErrRegistro(null); foco.current = [idAMano(x), TITULO] }} />
+        ) : (
           <>
             <MenuCorreo avisar={avisar} copiado={COPIADO_INVITACION}
               correo={correoDePersona({ proceso: proc.nombre, codigoDoc: proc.codigoDoc, solicitud: ap, persona: x, origen, remitente: yo.nombre })} />
             {!x.correo && <span className="nota">{SIN_CORREO_ENVIO}</span>}
+            <button type="button" id={idAMano(x)} className="kz-link" aria-label={'Registrar a mano la respuesta de ' + x.nombre}
+              onClick={() => { setErrRegistro(null); setManual(x.id) }}>Registrar a mano</button>
           </>
-        )} />
+        ))} />
+        <div className="kz-row aprob-retirar">
+          {confRetiro === ap.id ? (
+            <>
+              <Confirmar texto={'¿Retirar ' + etiqueta + ' de revisión? Vuelve a borrador; las respuestas que ya llegaron se pierden.'} accion="Retirar de revisión"
+                onSi={() => { void retirar(ap) }} onNo={() => { if (!viaje) { setConfRetiro(null); foco.current = [idRetirar, TITULO] } }} />
+              {viaje === 'retiro' && <Viajando texto={RETIRANDO} />}
+            </>
+          ) : (
+            <button type="button" id={idRetirar} className="kz-link" onClick={() => { setErrRetiro(null); setConfRetiro(ap.id) }}>Retirar de revisión</button>
+          )}
+        </div>
+        {errRetiro && errRetiro.solicitud === ap.id && <p className="kz-field__error" role="alert">{errRetiro.error}</p>}
         {historial}
       </div>
     )
@@ -368,7 +516,7 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
   )
   return (
     <div className="aprobacion">
-      <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} pie={pie || undefined} />
+      <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} pie={pie || undefined} refTitulo={refTitulo} />
       {historial}
     </div>
   )

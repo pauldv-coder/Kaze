@@ -7,14 +7,14 @@ import {
   type ProcesoCargado, type ResultadoGuardado, type ResultadoPrefijo,
 } from '@/lib/data/procesos'
 import {
-  crearTobe, crearVersionSiguiente, enviarARevision, leerAprobaciones, leerFotografiaSolicitud,
+  crearTobe, crearVersionSiguiente, enviarARevision, leerAprobaciones, leerFotografiaSolicitud, registrarManual, retirar,
   type ResultadoEnvio, type ResultadoVersion, type SolicitudVista,
 } from '@/lib/data/aprobaciones'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-archivos'
 import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/captura/archivos'
 import { TOPES } from '@/lib/captura/documento'
-import type { Seleccion } from '@/lib/captura/aprobacion'
+import { MAX_COMENTARIO, type Seleccion } from '@/lib/captura/aprobacion'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 import type { Fotografia } from '@/lib/captura/fotografia'
 
@@ -264,6 +264,62 @@ export async function enviarARevisionAction(id: unknown, version: unknown, revEs
   }
   if (r.ok) revalidatePath('/procesos')   // la lista muestra el estado de cada versión
   return r
+}
+
+/* ---------- seguimiento: registro a mano y retiro (Task 7.3, §6.6) ---------- */
+
+/** U+0000, que un `text` de Postgres no guarda (la RPC lanzaría en vez de responder). */
+const NUL = String.fromCharCode(0)
+/** Un comentario que la base admite: texto bien formado (sin medio par sustituto), sin U+0000 y de hasta MAX_COMENTARIO
+ *  caracteres contados como la base (puntos de código, no unidades UTF-16); o null. */
+const esComentario = (x: unknown): x is string | null =>
+  x === null || (typeof x === 'string' && x.isWellFormed() && !x.includes(NUL) && (x.length <= MAX_COMENTARIO || [...x].length <= MAX_COMENTARIO))
+const DIA = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Registra a mano la respuesta de una persona pendiente (via 'manual'). No sube el rev (no toca el documento): no va por
+ * la cola. `registrarManual` comprueba con la sesión que la solicitud es visible y que la persona es suya, y toma de la
+ * sesión quién registra. Sus códigos (`no_existe`, `cerrada`, `persona`, `ya_respondio`, `etapa`, `fecha`,
+ * `comentario`, `comentario_largo`, `invalido`) se devuelven en `error`; si la capa lanza (también un bloqueo que no se
+ * suelta en 2 s), el genérico. Pedir cambios sin decir cuáles es `comentario` también con blancos que el trim de
+ * Postgres no quita (saltos de línea, tabuladores), como en la página pública.
+ */
+export async function registrarManualAction(solicitudId: unknown, personaId: unknown, decision: unknown, comentario: unknown, fecha: unknown): Promise<{ ok: true } | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof solicitudId !== 'string' || !UUID.test(solicitudId) || typeof personaId !== 'string' || !UUID.test(personaId)
+      || (decision !== 'aprobado' && decision !== 'cambios') || !esComentario(comentario) || typeof fecha !== 'string' || !DIA.test(fecha)) {
+    return { ok: false, error: 'Datos inválidos' }
+  }
+  if (decision === 'cambios' && !comentario?.trim()) return { ok: false, error: 'comentario' }
+  let r: Awaited<ReturnType<typeof registrarManual>>
+  try {
+    r = await registrarManual(supabase, createAdminClient(), { solicitudId, personaId, decision, comentario, fecha })
+  } catch (e) {
+    console.error('[procesos] registrarManual falló', e)
+    return { ok: false, error: 'No se pudo registrar la respuesta' }
+  }
+  if (r !== 'ok') return { ok: false, error: r }
+  revalidatePath('/procesos')   // la lista muestra el estado de cada versión
+  return { ok: true }
+}
+
+/**
+ * Retira de revisión: la solicitud queda `retirada` y la versión vuelve a borrador (§6.2). No sube el rev. `retirar`
+ * comprueba con la sesión que la solicitud es visible. Códigos: `no_existe`, `no_abierta`; si la capa lanza, el genérico.
+ */
+export async function retirarAction(solicitudId: unknown): Promise<{ ok: true } | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof solicitudId !== 'string' || !UUID.test(solicitudId)) return { ok: false, error: 'Datos inválidos' }
+  let r: Awaited<ReturnType<typeof retirar>>
+  try {
+    r = await retirar(supabase, createAdminClient(), solicitudId)
+  } catch (e) {
+    console.error('[procesos] retirar falló', e)
+    return { ok: false, error: 'No se pudo retirar de revisión' }
+  }
+  if (r !== 'ok') return { ok: false, error: r }
+  revalidatePath('/procesos')
+  return { ok: true }
 }
 
 /* ---------- formatos con archivo (Task 6.2, §4.4) ---------- */

@@ -97,6 +97,10 @@ export function estadoEnvio(doc: Pick<ProcesoDoc, 'participantes'>, m: Pick<Vers
 /** La respuesta de `enviarARevisionAction`: el `ResultadoEnvio` de lib/data/aprobaciones.ts (su `error` es un código)
  *  o el `ErrorAccion` de la acción (un mensaje: «Datos inválidos», «No se pudo enviar a revisión»). */
 export type RespuestaEnvio = ResultadoEnvio | { ok: false; error: string }
+/** El trabajo en curso que dice la región viva de fuera del contenido (y que apaga la cabecera) mientras el envío viaja;
+ *  junto al botón, el mismo texto solo a la vista (revisión de la 7.1, n1). */
+export const ENVIANDO = 'Enviando a revisión…'
+
 /** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. `dudoso`: no se sabe si se envió (la
  *  acción pudo correr y su respuesta no llegó): el aviso pide «Actualizar», y la pestaña lo ofrece junto al error. */
 export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true }
