@@ -43,9 +43,10 @@ describe('avisoRegistro: los mensajes de avance del prototipo, con lo que trajo 
     expect(S.avisoRegistro({ ...base, personaId: 'r', antes: despues, despues })).toBe('As-Is v1 quedó aprobada.')
   })
 
-  it('pidió cambios: lo dice con su nombre (sin «quedó como pregunta»: §6.9)', () => {
+  it('pidió cambios: lo dice con su nombre y dónde verlo (la sección del Resumen, no una pregunta: §6.9)', () => {
     const despues = solicitud([marta({ decision: 'cambios', comentario: 'Falta un paso' }), rosa()], { estado: 'cambios' })
-    expect(S.avisoRegistro({ ...base, decision: 'cambios', antes: despues, despues })).toBe('Marta Ríos pide cambios. Corrige y vuelve a enviar.')
+    expect(S.avisoRegistro({ ...base, decision: 'cambios', antes: despues, despues }))
+      .toBe('Marta Ríos pide cambios: está en el Resumen, en «Cambios pedidos en la aprobación». Corrige y vuelve a enviar.')
   })
 
   it('lo de la recarga manda: si otra persona pidió cambios entretanto, lo dice y no cuenta respuestas', () => {

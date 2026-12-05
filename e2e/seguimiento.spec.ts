@@ -106,7 +106,7 @@ test('pidió cambios exige decir cuáles (con su motivo); «Cancelar» devuelve 
   await expect(registrarBtn(page, 'Marta Ríos')).not.toHaveAttribute('aria-disabled')
   await registrarBtn(page, 'Marta Ríos').click()
 
-  await expect(brindis(page)).toHaveText('Marta Ríos pide cambios. Corrige y vuelve a enviar.')
+  await expect(brindis(page)).toHaveText('Marta Ríos pide cambios: está en el Resumen, en «Cambios pedidos en la aprobación». Corrige y vuelve a enviar.')
   await expect(estadoCabecera(page)).toHaveText('Cambios solicitados')
   await expect(page.getByText('Marta Ríos pidió cambios: edita esta versión y vuelve a enviarla.')).toBeVisible()
   await expect(tituloPanel(page)).toBeFocused()
