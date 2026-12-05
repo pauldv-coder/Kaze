@@ -81,8 +81,11 @@ export interface OpcionesCambio extends OpcionesPreparar {
 /** Toda edición pasa por aquí: copia, cambia, apila para deshacer y programa el guardado. false si no entró (versión
  *  bloqueada o `rechazar`). */
 export type Cambiar = (etiqueta: string, fn: (p: ProcesoVista, m: VersionVista) => void, op?: OpcionesCambio) => boolean
-/** ir('actividades', 'caracterizar', { clave }) · ir('fases', null, { fase }). La subvista se recuerda. */
-export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fase?: string }) => void
+/** Una sección de una pestaña a la que se llega con el foco (Task 7.4): la de los cambios pedidos, en el Resumen. */
+export type Ancla = 'cambios-pedidos'
+/** ir('actividades', 'caracterizar', { clave }) · ir('fases', null, { fase }) · ir('resumen', null, { ancla }). La
+ *  subvista se recuerda. */
+export type Ir = (tab: Pestana, sub?: Subvista | null, op?: { clave?: string; fase?: string; ancla?: Ancla }) => void
 
 /** Los modales que abren las pestañas (app.jsx:31, `setModal`). Sin la IA, solo «Pegar lista». */
 export type ModalPestana = { tipo: 'pegar'; destino: string }
@@ -111,6 +114,8 @@ export interface ComunPestana {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; bloq: boolean
   cambiar: Cambiar; seleccion: string | null; setSeleccion: (clave: string | null) => void; ir: Ir
   extRev: number; sub: Subvista | null; focoFase: string | null; avisar: (texto: string) => void
+  /** La sección a la que se llegó con `ir(…, { ancla })`: la pestaña le lleva el foco al montarse. */
+  focoAncla: Ancla | null
   abrirModal: (m: ModalPestana) => void
   /** La revisión del diagrama: calculándose (también en el servidor, que no la calcula), lista o fallida. */
   revision: EstadoRevision; deshacer: () => void; rehacer: () => void
@@ -230,9 +235,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Lo leen los manejadores sin esperar al render. Solo se escribe en `fijarHist`, nunca en el render.
   const histRef = useRef(hist)
   const [solicitudes, setSolicitudes] = useState(solicitudesIniciales)
-  const [vista, setVista] = useState<{ tab: Pestana; sub: Subvista | null; version: VersionId; fase: string | null }>(() => {
+  const [vista, setVista] = useState<{ tab: Pestana; sub: Subvista | null; version: VersionId; fase: string | null; ancla: Ancla | null }>(() => {
     const e = enlaceDeBusqueda(busqueda, inicial.documento.versiones.tobe !== null && inicial.numeros.tobe !== null)
-    return { tab: e.tab, sub: e.sub, version: e.v, fase: null }
+    return { tab: e.tab, sub: e.sub, version: e.v, fase: null, ancla: null }
   })
   const [guardado, setGuardado] = useState<EstadoCola>({ estado: 'guardado', en: inicial.updatedAt, pendientes: 0 })
   const [seleccion, setSeleccion] = useState<string | null>(null)
@@ -645,7 +650,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         }
         if (adoptado) {
           exito = true
-          if (que.tipo === 'tobe') { setSeleccion(null); setVista(v => ({ ...v, version: 'tobe' })) }
+          if (que.tipo === 'tobe') { setSeleccion(null); setVista(v => ({ ...v, version: 'tobe', ancla: null })) }
         } else if (que.tipo === 'siguiente' && vuelta.r?.ok && colaRef.current) {
           exito = true
           // La recarga falló (ya avisó), pero lo que hizo el servidor se sabe entero: el número nuevo, en
@@ -851,7 +856,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const bloq = bloqueada(modelo.estado)
   const ir: Ir = useCallback((t, sub, op = {}) => {
     if (op.clave) setSeleccion(op.clave)
-    setVista(v => ({ ...v, tab: t, fase: op.fase ?? null, ...(sub ? { sub } : {}) }))
+    setVista(v => ({ ...v, tab: t, fase: op.fase ?? null, ancla: op.ancla ?? null, ...(sub ? { sub } : {}) }))
   }, [])
   const seq = secuencia(modelo)
   const nRev = modelo.decisiones.filter(d => revisarDecision(d, seq).length || !d.origen || !modelo.actividades[d.origen]).length
@@ -865,7 +870,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Task 5.2: con la pestaña Diagrama montada, el mismo worker trae el BPMN de su lienzo (`opLienzo`, sus casillas).
   const { revision, diagrama } = useRevisionDiagrama(local, version, opLienzo)
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
-    sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
+    sub: vista.sub, focoFase: vista.fase, focoAncla: vista.ancla, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
     solicitudes, clientes, proyectos, yo, origen,
     prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud,
     ocupado: creando, conciliando }
@@ -889,7 +894,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           onHistorial={() => setHistorial(!historial)}
           historial={historial && <PanelHistorial pila={hist.pila} onVolverA={volverA} onCerrar={() => setHistorial(false)} />}
           versiones={versiones} version={version}
-          onCambiarVersion={v => { setSeleccion(null); setVista(x => ({ ...x, version: v })) }}
+          onCambiarVersion={v => { setSeleccion(null); setVista(x => ({ ...x, version: v, ancla: null })) }}
           onCrearTobe={local.versiones.tobe ? undefined : () => setConfTobe(true)}
           tab={vista.tab} onCambiarTab={t => { setModal(null); setDocumento(false); ir(t) }}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}

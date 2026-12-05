@@ -36,7 +36,9 @@
      el proceso y sus solicitudes. El avance es el del prototipo (aprobar.jsx:128-142), con lo que trajo la recarga. Un
      error queda en el formulario (o junto a «Retirar de revisión») hasta el siguiente intento o hasta que «Actualizar»
      traiga lo vigente (n2 de la 7.1: también el del envío). El foco: al abrir el formulario, a la decisión; al cerrarlo,
-     al enlace que lo abrió; tras registrar o retirar, al título de la vista. */
+     al enlace que lo abrió; tras registrar o retirar, al título de la vista.
+   - Task 7.4 (§6.9): el aviso de cambios pedidos lleva, con «Ver en el Resumen», a la sección «Cambios pedidos en la
+     aprobación» del Resumen (con el foco en su título): allí se pasan a las preguntas. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
 import {
@@ -443,7 +445,12 @@ export function TabAprobacion({
     const pidieron = ap ? ap.personas.filter(x => x.decision === 'cambios').map(x => x.nombre) : []
     return (
       <div className="aprobacion">
-        {pidieron.length > 0 && <Aviso tono="alerta">{lista(pidieron)} {pidieron.length === 1 ? 'pidió' : 'pidieron'} cambios: edita esta versión y vuelve a enviarla.</Aviso>}
+        {/* Task 7.4: lleva a «Cambios pedidos en la aprobación» del Resumen (§6.9), con el foco en su título. */}
+        {pidieron.length > 0 && (
+          <Aviso tono="alerta" acciones={<Boton tamano="sm" onClick={() => ir('resumen', null, { ancla: 'cambios-pedidos' })}>Ver en el Resumen</Boton>}>
+            {lista(pidieron)} {pidieron.length === 1 ? 'pidió' : 'pidieron'} cambios: edita esta versión y vuelve a enviarla.
+          </Aviso>
+        )}
         {ap && <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} refTitulo={refTitulo} />}
         {preparar(ap)}
         {historial}

@@ -18,10 +18,16 @@
    - La fecha de una sesión nueva es la de hoy en Bogotá, no en UTC.
    - Vínculos y Prefijo no sueltan el foco mientras viaja la acción (aria-disabled/readOnly, no `disabled`),
      su error queda ligado al control (aria-invalid + aria-describedby) y, con el teclado, el selector se
-     confirma con Enter o al salir (las flechas no escriben valores intermedios). */
-import { useRef, useState, type KeyboardEvent } from 'react'
+     confirma con Enter o al salir (las flechas no escriben valores intermedios).
+   Task 7.4 (spec §6.9): con la versión en cambios, la sección «Cambios pedidos en la aprobación» enseña los
+   comentarios de la última solicitud (quién, cuándo y qué; solo lectura). «Copiar a preguntas» los pasa a `preguntas`
+   con el texto del prototipo (aprobacion.js:85), en un `cambiar` normal (se guarda y se deshace), sin repetir los que
+   ya estén; ya copiados, o sin sitio para todos, se apaga con su motivo (aria-disabled, sin soltar el foco). Se llega
+   a ella desde el aviso de la pestaña Aprobación (`ir('resumen', null, { ancla })`), con el foco en su título. */
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Boton } from '@/components/kaze'
-import { ahora, avisos, nuevoContacto, porPreguntar, tieneValor, uid, TIPOS_INICIO, TIPOS_REFERENCIA } from '@/lib/captura/modelo'
+import { ahora, avisos, fechaCorta, nuevoContacto, porPreguntar, tieneValor, uid, TIPOS_INICIO, TIPOS_REFERENCIA } from '@/lib/captura/modelo'
+import { cambiosPedidos, motivoCopiar, porCopiar } from '@/lib/captura/cambios-pedidos'
 import { PAPELES, codigoContacto, correoValido } from '@/lib/captura/aprobacion'
 import { TOPES } from '@/lib/captura/documento'
 import { listaDeTexto, topesResumen } from '@/lib/captura/editor'
@@ -38,9 +44,10 @@ const texto = (v: unknown): string => (v == null ? '' : String(v))
 const textoONulo = (v: unknown): string | null => (v == null ? null : String(v))
 const TOPE_LISTA = 'Hasta ' + TOPES.lista
 const TOPE_PARTICIPANTES = 'Hasta ' + TOPES.listaInterna + ' participantes por sesión'
+const ID_MOTIVO_COPIAR = 'f-cambios-motivo'
 
 export function TabResumen({
-  proc, modelo, cambiar, ir, revision, avisar, clientes, proyectos,
+  proc, modelo, version, cambiar, ir, revision, avisar, clientes, proyectos, solicitudes, focoAncla,
   prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo,
 }: ComunPestana) {
   const set = (campo: TextoFicha, etiqueta: string) => (v: unknown) => cambiar('Editó ' + etiqueta, p => { p[campo] = texto(v) }, { ficha: true })
@@ -55,6 +62,28 @@ export function TabResumen({
   const abiertas = (proc.preguntas || []).filter(q => !q.resuelta)
   const lleno = topesResumen(proc)
   const errores = revision.tipo === 'lista' ? revision.resultado.errores : []
+
+  // Cambios pedidos en la aprobación (Task 7.4).
+  const cambios = cambiosPedidos(solicitudes, version, modelo.numero, modelo.estado)
+  const faltanCopiar = porCopiar(cambios, proc.preguntas || [])
+  const motivoC = motivoCopiar(faltanCopiar, (proc.preguntas || []).length)
+  const tituloCambios = useRef<HTMLHeadingElement>(null)
+  // Se llegó con `ir(…, { ancla })`: el foco, a su título; si la sección no está (la lista aún no la trae), a la pestaña.
+  useEffect(() => {
+    if (focoAncla !== 'cambios-pedidos') return
+    ;(tituloCambios.current ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus()
+  }, [focoAncla])
+  const copiarCambios = () => {
+    if (motivoC) return
+    // Contra el documento de ahora (no el del render): ni repite ni pasa del tope.
+    const entro = cambiar('Copió los cambios pedidos a las preguntas', p => {
+      for (const t of porCopiar(cambios, p.preguntas)) {
+        if (p.preguntas.length >= TOPES.lista) break
+        p.preguntas.push({ id: uid('q'), texto: t, origen: 'aprobacion', resuelta: false, fecha: ahora() })
+      }
+    }, { ficha: true })
+    if (entro) avisar('Los cambios pedidos pasaron a las preguntas.')
+  }
 
   const contacto = (p: ProcesoVista, id: string): Contacto | undefined => p.participantes.find(x => x.id === id)
   const referencia = (p: ProcesoVista, id: string): Referencia | undefined => p.referencias.find(x => x.id === id)
@@ -185,6 +214,23 @@ export function TabResumen({
       </div>
 
       <aside className="col-lado">
+        {cambios.length > 0 && (
+          <section className="tarjeta" aria-labelledby="t-cambios">
+            <h2 className="tarjeta__t" id="t-cambios" tabIndex={-1} ref={tituloCambios}>Cambios pedidos en la aprobación</h2>
+            <ul className="cambios-ped">
+              {cambios.map(c => (
+                <li key={c.id}>
+                  <b>{c.nombre}</b>{c.cargo ? ' (' + c.cargo + ')' : ''}{c.dia && <span className="preguntas__o"> · {fechaCorta(c.dia)}</span>}
+                  <p className="cambios-ped__c">{c.comentario?.trim() ? c.comentario : 'Cambios sin detallar.'}</p>
+                </li>
+              ))}
+            </ul>
+            <div className="kz-row">
+              <Boton tamano="sm" {...apagadoPorTope(motivoC, ID_MOTIVO_COPIAR)} onClick={copiarCambios}>Copiar a preguntas</Boton>
+              {motivoC && <span className="nota" id={ID_MOTIVO_COPIAR}>{motivoC}</span>}
+            </div>
+          </section>
+        )}
         <section className="tarjeta">
           <h2 className="tarjeta__t">Revisión</h2>
           {errores.length > 0 && (

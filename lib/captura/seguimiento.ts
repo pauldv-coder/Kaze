@@ -4,7 +4,8 @@
    registro y por qué «Registrar» no se puede pulsar.
    - Los mensajes de avance salen de la solicitud que trajo la recarga tras registrar (otra persona pudo responder
      entretanto); si la recarga falló, de la de antes con esta respuesta, como el prototipo.
-   - Con cambios pedidos, el prototipo decía que el comentario «quedó como pregunta en el Resumen»: ya no (§6.9).
+   - Con cambios pedidos, el prototipo decía que el comentario «quedó como pregunta en el Resumen»: ya no es una
+     pregunta, sino la sección «Cambios pedidos en la aprobación» del Resumen (§6.9, Task 7.4).
    - La ventana de fechas es la de aprobacion_registrar, por DÍA de Bogotá: desde el día del envío (en la aprobación
      final, desde el del último visto bueno) hasta hoy. */
 import { ETAPAS, type Etapa } from './aprobacion'
@@ -73,7 +74,7 @@ export const avisoSinRecarga = (nombre: string): string => 'Se registró la resp
 export function avisoRegistro(a: {
   antes: SolicitudVista; despues: SolicitudVista | null; personaId: string; decision: 'aprobado' | 'cambios'; nombre: string; etiqueta: string
 }): string {
-  if (a.decision === 'cambios') return a.nombre + ' pide cambios. Corrige y vuelve a enviar.'
+  if (a.decision === 'cambios') return a.nombre + ' pide cambios: está en el Resumen, en «Cambios pedidos en la aprobación». Corrige y vuelve a enviar.'
   const s = a.despues ?? { ...a.antes, personas: a.antes.personas.map(x => (x.id === a.personaId ? { ...x, decision: 'aprobado' as const } : x)) }
   if (s.estado === 'aprobada') return a.etiqueta + ' quedó aprobada.'
   if (s.estado === 'cambios') {
