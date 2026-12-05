@@ -101,7 +101,8 @@ describe('motivoRegistro: por qué «Registrar» no se puede pulsar', () => {
 
   it('una fecha vacía, mal formada o fuera de la ventana; los bordes entran', () => {
     const fuera = 'Elige una fecha entre el 1 dic 2026 y hoy.'
-    for (const fecha of ['', '2026-11-30', '2026-12-05', '3/12/2026', '2026-12-3']) expect(S.motivoRegistro({ ...ok, fecha }), fecha).toBe(fuera)
+    // Las dos últimas caen entre los bordes al compararlas como texto: solo la forma del día las para.
+    for (const fecha of ['', '2026-11-30', '2026-12-05', '3/12/2026', '2026-12-3', '2026-12-02T10:00', '2026-12-02 ']) expect(S.motivoRegistro({ ...ok, fecha }), fecha).toBe(fuera)
     for (const fecha of ['2026-12-01', '2026-12-04']) expect(S.motivoRegistro({ ...ok, fecha })).toBeNull()
   })
 })

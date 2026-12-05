@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import {
-  aprobarTodosE2E, atrasarEnvioE2E, borrarProcesoE2E, crearProcesoE2E, enviarARevisionE2E, enviarConVoboE2E, estadoSolicitudE2E, personasE2E,
-  responderE2E, retirarE2E,
+  aprobarTodosE2E, atrasarEnvioE2E, borrarProcesoE2E, crearProcesoE2E, enviarARevisionE2E, enviarConVoboE2E, enviarPersonasE2E, estadoSolicitudE2E,
+  personasE2E, responderE2E, retirarE2E,
 } from './_datos'
 import { cortarAccion, registrarAcciones, retenerAccion } from './_acciones'
 import { diaDelNegocio } from '@/lib/data/metrics'
@@ -259,4 +259,50 @@ test('sin red al registrar: no sabemos si llegó; el error queda en el formulari
   await registrarBtn(page, 'Marta Ríos').click()
   await expect(brindis(page)).toHaveText('Ya están todos los vistos buenos: envía la aprobación final.')
   expect((await personasE2E(sol))[0]).toMatchObject({ decision: 'aprobado', via: 'manual' })
+})
+
+test('el avance sale de lo que trajo la recarga: si otra persona respondió entretanto, cuenta la que de verdad falta', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento avance')
+  const sol = await enviarPersonasE2E(id, true, [
+    { etapa: 'vobo', contacto: 1, nombre: 'Marta Ríos', cargo: 'Analista contable', correo: 'e2e@ejemplo.co', codigo: 'CBM-01-P3GM' },
+    { etapa: 'vobo', contacto: 4, nombre: 'Carlos Méndez', cargo: 'Jefe de tesorería', correo: 'e2e@ejemplo.co', codigo: 'CBM-04-C8WQ' },
+    { etapa: 'final', contacto: 3, nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', correo: 'e2e@ejemplo.co', codigo: 'CBM-03-R4TN' },
+  ])
+  await abrirAprobacion(page, id)
+  await aMano(page, 'Marta Ríos').click()
+  // Con lo de antes faltaría Carlos; pero Carlos responde por el enlace mientras el formulario está abierto.
+  await responderE2E(sol, 'Carlos Méndez', 'aprobado')
+  await registrarBtn(page, 'Marta Ríos').click()
+  await expect(brindis(page)).toHaveText('Ya están todos los vistos buenos: envía la aprobación final.')
+  await expect(fila(page, 'Carlos Méndez')).toContainText('Dio su visto bueno')
+  await expect(page.getByRole('heading', { name: 'Etapa 2: Aprobación final' })).toBeFocused()
+})
+
+test('si la recarga tras registrar falla: lo dice y pide «Actualizar»; tras retirar, la versión se ve en borrador igual', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento sin recarga')
+  const sol = await enviarConVoboE2E(id)
+  await abrirAprobacion(page, id)
+  const recarga = await cortarAccion(page, 'recargarProcesoAction')
+  await aMano(page, 'Marta Ríos').click()
+  recarga.cortar(1)
+  await registrarBtn(page, 'Marta Ríos').click()
+  await expect(brindis(page)).toHaveText('Se registró la respuesta de Marta Ríos, pero no pudimos traer el estado nuevo: pulsa «Actualizar».')
+  expect(recarga.cortadas()).toBe(1)
+  expect((await personasE2E(sol))[0]).toMatchObject({ decision: 'aprobado', via: 'manual' })
+  // El formulario se cierra y el foco no cae; «Actualizar» trae la respuesta.
+  await expect(grupo(page, 'Marta Ríos')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeFocused()
+  await page.getByRole('button', { name: 'Actualizar' }).click()
+  await expect(fila(page, 'Marta Ríos')).toContainText('registrado a mano')
+
+  // Retirar con la recarga cortada: lo que hizo el servidor se sabe, y la versión pasa a borrador.
+  await page.getByRole('button', { name: 'Retirar de revisión' }).click()
+  recarga.cortar(1)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
+  const titulo = page.getByRole('heading', { name: 'Enviar As-Is v1 a revisión' })
+  await expect(titulo).toBeVisible()
+  await expect(titulo).toBeFocused()
+  await expect(estadoCabecera(page)).toHaveText('Borrador')
+  expect(recarga.cortadas()).toBe(2)
+  expect(await estadoSolicitudE2E(sol)).toBe('retirada')
 })
