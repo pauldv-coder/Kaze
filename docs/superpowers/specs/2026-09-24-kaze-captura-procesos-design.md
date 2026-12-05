@@ -797,7 +797,12 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
   - Se muestra **solo como `<img src="data:image/svg+xml;base64,…">`**. Nunca una ruta de Kaze que lo
     sirva como `image/svg+xml` (abierto directo, ejecutaría scripts en el dominio de las cookies de
     sesión, que no son `httpOnly` y cubren `.ventosolutions.ca`) ni `dangerouslySetInnerHTML`.
-  - Límite de 2 MB.
+  - Límite de 2 MB. El SVG que se envía lleva **solo el dibujo**: el cliente le quita las capas de interacción de
+    bpmn-js (`djs-hit`, `djs-outline`, `data-element-id`…), que no se ven y en un proceso grande pesan casi la mitad.
+    Si aun así pasa de 2 MB, «Enviar a revisión» se bloquea **en el cliente, antes de llamar al servidor**, con un
+    mensaje propio que no invita a reintentar (revisión adversarial de la 7.1: con los topes de §5.3, ~300
+    actividades ya daban un SVG de más de 2 MB y, por encima de 4 MB, la acción fallaba sin decir nada). El servidor
+    rechaza también un envío **sin** SVG (`diagrama`): no se envía sin diagrama.
 - **Cabeceras de `/aprobar`:** `noindex, nofollow`, `Referrer-Policy: no-referrer` (el token no se filtra
   a enlaces externos) y `frame-ancestors 'none'` (no se puede enmarcar).
 - **Funciones SQL:** solo `service_role` las ejecuta (§4.2), con un test que prueba que un usuario

@@ -3302,6 +3302,11 @@ export async function urlDescarga(db: SupabaseClient, path: string, nombre: stri
 
 ### Task 7.1: Enviar a revisión
 
+> **De la revisión de la 7.1 (2026-12-05):** el SVG que se envía va sin las capas de interacción de bpmn-js y, si aun
+> así pasa de `MAX_SVG`, el envío se bloquea en el cliente con un mensaje propio (spec §6.5); el servidor rechaza un
+> envío sin SVG. La puerta y el SVG salen de la revisión y el diagrama de la **copia exacta** que se envía (lección de
+> la I1 de la 6.3), no de la revisión del editor.
+
 > **De F4 (2026-11-30):** (1) La puerta de «Enviar a revisión» (y la de exportar, 6.3) usa `revisionBloquea` de
 > `lib/captura/bpmn/revision.ts`: una revisión del diagrama `calculando` o `fallo` bloquea igual que una con errores (4.7b).
 > (2) El envío va por `cola.exclusivo` y no reinicia la historia: la guardia de deshacer (4.12, `respetarBloqueo`) ya impide
