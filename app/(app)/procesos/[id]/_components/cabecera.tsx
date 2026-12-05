@@ -1,12 +1,15 @@
 'use client'
 
 /* La cabecera de VistaProceso (reference/captura/prototipo/src/app.jsx:331-354): migas, estado arriba a
-   la derecha, guardado, Deshacer e Historial, selector de versión, el CTA y las pestañas. */
-import type { ReactNode } from 'react'
-import { BotonIcono, Boton, CabeceraPagina, EstadoProceso, IndicadorGuardado, SelectorVersion, type VersionSelector } from '@/components/kaze'
+   la derecha, guardado, Deshacer e Historial, selector de versión, el CTA y las pestañas.
+   Va fuera del contenido `inert`: mientras el envío a revisión viaja (`ocupado`), lo que no puede hacerse entonces
+   (exportar, deshacer, el historial, que vuelve a otra copia) queda apagado con su motivo (revisión de la 7.1, A-M2).
+   Volver, las pestañas y la versión siguen vivos: no tocan la copia ni la cola. */
+import { useId, type ReactNode } from 'react'
+import { BotonIcono, CabeceraPagina, EstadoProceso, IndicadorGuardado, SelectorVersion, type VersionSelector } from '@/components/kaze'
 import type { EstadoVersion, VersionId } from '@/lib/captura/tipos'
 import type { PropsIndicador, Pestana } from '@/lib/captura/editor'
-import { Pestanas } from './ui'
+import { apagadoPorTope, BotonTope, NotaTope, Pestanas } from './ui'
 
 export interface CabeceraProps {
   nombre: string
@@ -31,9 +34,13 @@ export interface CabeceraProps {
   alertaDiagrama: boolean
   /** Abre «Exportar documento» (Task 6.3). */
   onExportar: () => void
+  /** El trabajo en curso que no deja exportar, deshacer ni abrir el historial (enviar a revisión), o null. */
+  ocupado?: string | null
 }
 
 export function Cabecera(p: CabeceraProps) {
+  const idOcupado = useId()
+  const ocupado = p.ocupado || null
   return (
     <CabeceraPagina
       migas={<><button type="button" className="miga" onClick={p.onVolver}>Captura de procesos</button><span>/</span><b className="miga-act">{p.nombre}</b></>}
@@ -44,13 +51,16 @@ export function Cabecera(p: CabeceraProps) {
           <IndicadorGuardado {...p.guardado} />
           {/* Sin nada que deshacer se apaga con `aria-disabled` (fix round 1): al deshacer lo último, el botón con el foco no
               lo suelta. El clic no hace nada. (No hay «Rehacer» en la cabecera: va por Ctrl+Y.) */}
-          <BotonIcono icono="deshacer" etiqueta="Deshacer" atajo="Ctrl+Z" aria-disabled={!p.onDeshacer || undefined} onClick={() => p.onDeshacer?.()} />
-          <div className="guardado-wrap"><BotonIcono icono="historial" etiqueta="Historial" aria-expanded={!!p.historial} onClick={p.onHistorial} />{p.historial}</div>
+          <BotonIcono icono="deshacer" etiqueta="Deshacer" atajo="Ctrl+Z" aria-disabled={!p.onDeshacer || !!ocupado || undefined}
+            aria-describedby={ocupado ? idOcupado : undefined} onClick={() => { if (!ocupado) p.onDeshacer?.() }} />
+          <div className="guardado-wrap"><BotonIcono icono="historial" etiqueta="Historial" aria-expanded={!!p.historial} {...apagadoPorTope(ocupado, idOcupado)}
+            onClick={() => { if (!ocupado) p.onHistorial() }} />{p.historial}</div>
+          <NotaTope id={idOcupado} motivo={ocupado} />
         </div>
         <SelectorVersion versiones={p.versiones} actual={p.version}
           onCambiar={v => { if (v === 'asis' || v === 'tobe') p.onCambiarVersion(v) }}
           onCrear={p.onCrearTobe} />
-        <Boton variante="acento" className="cab-cta" onClick={p.onExportar}>Exportar documento</Boton>
+        <BotonTope variante="acento" className="cab-cta" tope={ocupado} onClick={p.onExportar}>Exportar documento</BotonTope>
       </>}>
       <Pestanas activa={p.tab} onCambiar={t => p.onCambiarTab(t as Pestana)} items={[
         { id: 'resumen', label: 'Resumen' },

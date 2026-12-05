@@ -26,7 +26,10 @@
      conciliar.
    - Task 7.1: la pestaña Aprobación es la de verdad (`TabAprobacion`). «Enviar a revisión» sube el rev: va por
      `cola.exclusivo` (`enviarARevision`, con `enviarCopia` de lib/captura/envio.ts) con el contenido `inert`, y no
-     reinicia la historia: la versión enviada queda en revisión en todas sus copias y deshacer la respeta (4.12). */
+     reinicia la historia: la versión enviada queda en revisión en todas sus copias y deshacer la respeta (4.12).
+     Mientras viaja, la cabecera (fuera del contenido) no exporta ni deshace, y «Enviando a revisión…» se anuncia en una
+     región viva fuera del contenido `inert`; si el editor se va a medio envío (su cola se destruye), el envío se
+     abandona en silencio (fix round 1 de la 7.1). */
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Boton, type VersionSelector } from '@/components/kaze'
@@ -85,6 +88,12 @@ export type ModalPestana = { tipo: 'pegar'; destino: string }
 
 /** Lo que la pestaña Aprobación envía (Task 7.1): la versión, la selección y lo que ya calculó de la copia que ve. */
 export interface EnvioPestana { version: VersionId; seleccion: Seleccion; previo: DiagramaDeCopia | null }
+/** Cómo terminó: entró, o su error con la copia que quedó en pantalla (el error vale mientras se vea esa) y si no se
+ *  sabe si llegó (`dudoso`: la pestaña ofrece «Actualizar»). `error` null: no hay nada que decir (otro trabajo en
+ *  curso, o el editor se fue a medio envío). */
+export type EnvioHecho = { ok: true } | { ok: false; error: string | null; dudoso: boolean; copia: ProcesoVista }
+/** El trabajo en curso que dice la región viva de fuera del contenido y que apaga la cabecera. */
+const ENVIANDO = 'Enviando a revisión…'
 
 /** Las columnas `client_id` y `project_id` del proceso (§5.5). */
 export interface Vinculos { clientId: string; projectId: string | null }
@@ -110,13 +119,15 @@ export interface ComunPestana {
    *  viaja sale después, con el rev nuevo. */
   cambiarPrefijo: (prefijo: string) => Promise<CambioPrefijo>
   /** «Enviar … a revisión» (Task 7.1): por `cola.exclusivo`, con el contenido `inert` mientras tanto (`ocupado`).
-   *  true si entró (la versión ya está en revisión y la lista trae su solicitud). No rechaza nunca. */
-  enviarARevision: (e: EnvioPestana) => Promise<boolean>
+   *  Con ok, la versión ya está en revisión (y la lista trae su solicitud, si la recarga pudo). No rechaza nunca. */
+  enviarARevision: (e: EnvioPestana) => Promise<EnvioHecho>
   /** Trae el proceso y sus solicitudes (la pestaña Aprobación al montarse y con «Actualizar»). `pedida`: la pidió el
-   *  usuario, y si falla se le avisa. */
+   *  usuario, y si falla se le avisa. Sin pedirla, no en la carga del editor: lo trajo la página. */
   actualizarAprobacion: (pedida: boolean) => Promise<void>
   /** Una acción que sube el rev está en vuelo (crear una versión, enviar a revisión): el contenido está `inert`. */
   ocupado: boolean
+  /** Restaurado de la caché del router y aún sin conciliar (4.7b): lo del servidor llega con la conciliación. */
+  conciliando: boolean
 }
 
 export interface EditorProps {
@@ -227,6 +238,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // esperar al render; el estado pinta el contenido `inert` y los botones deshabilitados.
   const [creando, setCreando] = useState(false)
   const creandoRef = useRef(false)
+  // Lo que dice la región viva de fuera del contenido mientras el envío viaja (y apaga la cabecera), o null.
+  const [trabajo, setTrabajo] = useState<string | null>(null)
   // El To-Be se creó pero su recarga falló: se reintenta (`hastaAdoptar`) y el aviso fijo ofrece «Reintentar»; si el
   // servidor respondió con un error, el aviso pide recargar la página.
   const [recargaTobe, setRecargaTobe] = useState<RecargaTobe | null>(null)
@@ -644,18 +657,25 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
    *  cola ya no es esa, no envía. Con el ok NO se reinicia la historia (nota de F4): la recarga trae la solicitud y el
    *  estado nuevo para todas las copias (`conInfo`), y deshacer respeta la versión enviada (4.12). Si la recarga falla,
    *  el estado se completa a mano: lo que hizo el servidor se sabe. Con un error, su aviso y, si el servidor pudo
-   *  cambiar, la recarga (sin pisar el aviso). Nunca rechaza: lo que no es de red se relanza fuera. */
-  const enviarARevision = useCallback(async (e: EnvioPestana): Promise<boolean> => {
+   *  cambiar, la recarga (sin pisar el aviso); el error vuelve a la pestaña, que lo deja junto al botón. Si el editor se
+   *  va a medio envío («Volver»: su cola se destruye), se abandona en silencio: `vigente()` da null, así que la acción
+   *  no corre, y no hay nada que decir (revisión de la 7.1, A-M2). Nunca rechaza: lo que no es de red se relanza
+   *  fuera. */
+  const enviarARevision = useCallback(async (e: EnvioPestana): Promise<EnvioHecho> => {
     const cola = colaRef.current
-    if (!cola || creandoRef.current) return false
+    const callado = (): EnvioHecho => ({ ok: false, error: null, dudoso: false, copia: histRef.current.local })
+    if (!cola || creandoRef.current) return callado()
+    // El editor sigue en pie: al desmontarse, su cola se destruye y `colaRef` deja de apuntarla.
+    const vivo = () => colaRef.current === cola
     creandoRef.current = true
     setCreando(true)
+    setTrabajo(ENVIANDO)
     try {
       let res: EnvioLeido
       try {
         res = await enviarCopia({
           copia: histRef.current.local, version: e.version, seleccion: e.seleccion, previo: e.previo,
-          vigente: () => histRef.current.local,
+          vigente: () => (vivo() ? histRef.current.local : null),
           calcular: (c, v) => calcularDiagramaDocumento(c, v).promesa,
           dibujar: svgDelDiagrama,
           exclusivo: fn => cola.exclusivo(fn),
@@ -663,30 +683,36 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           esCorteDeRed,
         })
       } catch (err) {
-        relanzar(err)         // la sesión caducada: que Next navegue a /login
-        return false
+        // Sin editor, lo que lanzó es su cola destruida (`exclusivo`): nada que decir. Si no, la sesión caducada: que
+        // Next navegue a /login.
+        if (vivo()) relanzar(err)
+        return callado()
       }
+      if (!vivo()) return callado()
       if (!res.ok) {
         setAviso(res.error)
         if (res.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
-        return false
+        return { ok: false, error: res.error, dudoso: !!res.dudoso, copia: histRef.current.local }
       }
       let fallo = false
       await recargar({ tipo: 'ajeno', sinAviso: true, alFallar: () => { fallo = true } })
       const info = infoDe(histRef.current.local)
       const v = info[e.version]
       if (fallo && colaRef.current && v) fijarHist(conInfo(histRef.current, { ...info, [e.version]: { ...v, estado: 'revision' } }))
-      return true
+      return { ok: true }
     } finally {
       creandoRef.current = false
       setCreando(false)
+      setTrabajo(null)
     }
   }, [id, fijarHist, recargar])
 
   /** La pestaña Aprobación, al montarse y con «Actualizar». Mientras una acción que sube el rev viaja, no: ella recarga al
-   *  terminar, y una recarga cruzada podría tomar por ajeno el rev que ella misma subió. */
+   *  terminar, y una recarga cruzada podría tomar por ajeno el rev que ella misma subió. Sin pedirla, tampoco en la carga
+   *  del editor (la pestaña se monta con él y sus efectos corren antes que los suyos: `montado` aún es false): lo acaba
+   *  de traer la página (revisión de la 7.1, A-M1). Restaurado de la caché, la pestaña espera a la conciliación. */
   const actualizarAprobacion = useCallback(async (pedida: boolean): Promise<void> => {
-    if (creandoRef.current) return
+    if (creandoRef.current || (!pedida && !montado.current)) return
     await recargar({ tipo: 'ajeno', pedida })
   }, [recargar])
 
@@ -769,7 +795,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
     solicitudes, clientes, proyectos, yo,
-    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, ocupado: creando }
+    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, ocupado: creando, conciliando }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
   const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])
@@ -795,7 +821,12 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
           tab={vista.tab} onCambiarTab={t => { setModal(null); setDocumento(false); ir(t) }}
           nFases={modelo.fases.length} nActividades={Object.keys(modelo.actividades).length}
           alertaActividades={nRev > 0} alertaDiagrama={alertaDiagrama(revision)}
-          onExportar={() => { setModal(null); setDocumento(true) }} />
+          onExportar={() => { setModal(null); setDocumento(true) }} ocupado={trabajo} />
+        {/* El trabajo en curso, en una región viva FUERA de `.contenido`: dentro, `inert`, no se anunciaría (revisión de
+            la 7.1, C-m3). Siempre en el DOM y vacía sin nada: una región que aparece ya con su texto no siempre se lee. */}
+        <div className="trabajo" role="status" aria-live="polite">
+          {trabajo && <div className="pensando"><span className="pensando__punto" aria-hidden="true" />{trabajo}</div>}
+        </div>
         {/* Fuera de `.contenido`, que sigue `inert` mientras tanto: su botón tiene que poder pulsarse. Con una recarga
             en vuelo «Reintentar» no hace nada nuevo (`aria-disabled`, sin soltar el foco), pero lo dice. */}
         {recargaTobe && (

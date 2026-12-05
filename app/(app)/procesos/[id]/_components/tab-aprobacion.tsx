@@ -19,8 +19,12 @@
      montarse (al volver a ella) y con «Actualizar».
    - Con cambios pedidos, el aviso ya no dice que quedaron como preguntas en el Resumen (§6.9).
    - Los selectores de personas son `fieldset` con su `legend` (un grupo con nombre) y quitar a alguien no suelta el foco.
-   - El foco: tras enviar, al título de la etapa; si no entró, al botón (mientras viajaba, el contenido estuvo `inert`). */
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+   - El foco: tras enviar, al título de la etapa; si no entró, al botón (mientras viajaba, el contenido estuvo `inert`).
+   - Fix round 1: el error del último envío queda junto al botón (no solo en el brindis, que se va), hasta el siguiente
+     intento o hasta que cambie la copia; si no se sabe si llegó (sin red en la acción), con «Actualizar». «Enviando a
+     revisión…» lo anuncia el editor fuera del contenido `inert`. La recarga al montarse no va en la carga del editor
+     (lo trajo la página) y, restaurado de la caché, espera a la conciliación. */
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
 import { ETAPAS, NOMBRE_PAPEL, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, seleccionInicial, type Seleccion } from '@/lib/captura/aprobacion'
 import { estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, textoRepetidos, type DiagramaDeCopia, type RevisionEnvio } from '@/lib/captura/envio'
@@ -33,7 +37,7 @@ import type { Contacto, ProcesoVista, VersionId, VersionVista } from '@/lib/capt
 import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 import type { ComunPestana, Ir } from '../editor'
 import { calcularDiagramaDocumento } from './diagrama-documento'
-import { apagadoPorTope, Aviso, BotonTope, Pensando } from './ui'
+import { apagadoPorTope, Aviso, BotonTope } from './ui'
 
 /** Copy adaptado de aprobar.jsx:209: ya no hay fotografía adjunta ni respuesta que se pegue (§6.1, §6.7). */
 const TEXTO_ENVIO = 'Cada persona recibe un correo con un enlace y su código. Abre el enlace, escribe su código y aprueba o escribe los cambios que pide; su respuesta llega sola a esta pestaña. Mientras está en revisión, nadie edita esta versión.'
@@ -112,11 +116,16 @@ function SelectorPersonas({ etiqueta, ayuda, contactos, ids, onCambiar }: {
  *  salieron: como `Calculo` de modal-documento.tsx. */
 type Calculo = { de: ProcesoVista; version: VersionId; intento: number } & ({ tipo: 'lista'; revision: ResultadoRevision; diagrama: DiagramaLienzo } | { tipo: 'fallo' })
 
+/** El error del último envío, que queda junto al botón; `dudoso`: no se sabe si llegó (con «Actualizar»). */
+interface FalloEnvio { error: string; dudoso: boolean }
+
 /** «Enviar … a revisión» (aprobar.jsx:205-236). `anterior`: las personas de la solicitud con cambios pedidos (se
- *  prellenan las mismas, §6.1); null: las de la RACI. */
-function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar, enviar }: {
+ *  prellenan las mismas, §6.1); null: las de la RACI. `fallo`: el error del último envío, si es de esta copia;
+ *  `actualizar`: su botón «Actualizar» (para el dudoso). */
+function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar, enviar, fallo, actualizar }: {
   proc: ProcesoVista; modelo: VersionVista; version: VersionId; etiqueta: string; anterior: PersonaVista[] | null; ir: Ir
   idEnviar: string; enviar: (seleccion: Seleccion, previo: DiagramaDeCopia | null) => Promise<void>
+  fallo: FalloEnvio | null; actualizar: ReactNode
 }) {
   const base = useId()
   const contactos = proc.participantes
@@ -202,7 +211,9 @@ function PrepararEnvio({ proc, modelo, version, etiqueta, anterior, ir, idEnviar
         </Boton>
         {lugar === 'nota' && <span className="nota" id={ids.nota}>{motivo}</span>}
       </div>
-      {enviando && <Pensando texto="Enviando a revisión…" />}
+      {/* Junto al botón y hasta el siguiente intento (el brindis se va a los 4 s): revisión de la 7.1, C-m2. */}
+      {fallo && <p className="kz-field__error" role="alert">{fallo.error}</p>}
+      {fallo?.dudoso && <div className="kz-row">{actualizar}</div>}
     </section>
   )
 }
@@ -222,7 +233,7 @@ function Historial({ solicitudes, version, numero }: { solicitudes: SolicitudVis
   )
 }
 
-export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, ocupado }: ComunPestana) {
+export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, ocupado, conciliando }: ComunPestana) {
   const etiqueta = etiquetaVersion(version, modelo.numero)
   const idEnviar = useId()
   const idActualizar = useId()
@@ -231,9 +242,12 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
   const foco = useRef<'titulo' | 'enviar' | 'actualizar' | null>(null)
   const [, repintar] = useState(0)
   const [actualizando, setActualizando] = useState(false)
+  // El error del último envío y la copia que quedó en pantalla con él: se ve mientras se vea esa copia.
+  const [fallo, setFallo] = useState<(FalloEnvio & { de: ProcesoVista }) | null>(null)
 
   // Al volver a la pestaña (se monta cada vez), lo del servidor: las respuestas que llegaron y el estado de la versión.
-  useEffect(() => { void actualizarAprobacion(false) }, [actualizarAprobacion])
+  // Restaurado de la caché, después de conciliar: antes, el rev propio más nuevo se tomaría por ajeno (A-M1).
+  useEffect(() => { if (!conciliando) void actualizarAprobacion(false) }, [conciliando, actualizarAprobacion])
   useEffect(() => {
     if (ocupado || !foco.current) return
     const que = foco.current
@@ -244,8 +258,10 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
   })
 
   const enviar = async (seleccion: Seleccion, previo: DiagramaDeCopia | null) => {
-    const ok = await enviarARevision({ version, seleccion, previo })
-    foco.current = ok ? 'titulo' : 'enviar'
+    setFallo(null)
+    const r = await enviarARevision({ version, seleccion, previo })
+    if (!r.ok && r.error) setFallo({ error: r.error, dudoso: r.dudoso, de: r.copia })
+    foco.current = r.ok ? 'titulo' : 'enviar'
     repintar(x => x + 1)
   }
   const actualizar = async () => {
@@ -266,7 +282,7 @@ export function TabAprobacion({ proc, modelo, version, ir, solicitudes, enviarAR
   const historial = <Historial solicitudes={solicitudes} version={version} numero={modelo.numero} />
   const preparar = (anterior: SolicitudVista | null) => (
     <PrepararEnvio key={anterior?.id ?? 'raci'} proc={proc} modelo={modelo} version={version} etiqueta={etiqueta} anterior={anterior?.personas ?? null}
-      ir={ir} idEnviar={idEnviar} enviar={enviar} />
+      ir={ir} idEnviar={idEnviar} enviar={enviar} fallo={fallo && fallo.de === proc ? fallo : null} actualizar={botonActualizar} />
   )
 
   if (modelo.estado === 'borrador') return <div className="aprobacion">{preparar(null)}{historial}</div>
