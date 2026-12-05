@@ -475,3 +475,31 @@ test('Atrás a la pestaña Aprobación con una escritura propia más nueva: se c
   expect(await vistos()).not.toContain(AVISO_CONFLICTO)
   await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
 })
+
+test('Atrás y, mientras se concilia, a la pestaña Aprobación: su recarga espera a la conciliación, sin «Alguien más actualizó…»', async ({ page }) => {
+  const nombre = 'E2E · Enviar al conciliar'
+  id = await crearProcesoE2E(nombre)
+  await page.goto('/procesos')
+  await page.getByRole('link', { name: nombre, exact: true }).click()
+  const objetivo = page.getByLabel('Objetivo', { exact: true })
+  await expect(objetivo).toBeVisible()
+  await objetivo.fill('Objetivo antes de salir')
+  await objetivo.press('Tab')
+  await expect(page.locator('.kz-head .kz-save__txt')).toHaveText('Guardado · ahora', { timeout: 10_000 })
+  await page.locator('.kz-head__crumbs').getByRole('button', { name: 'Captura de procesos' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Captura de procesos' })).toBeVisible()
+  // La conciliación del editor restaurado se queda en vuelo; mientras, la pestaña Aprobación se abre desde la cabecera
+  // (fuera del contenido `inert`).
+  const conciliacion = await retenerAccion(page, 'revisionProcesoAction')
+  const vistos = await registrarBrindis(page)
+  await page.goBack()
+  await expect.poll(() => conciliacion.retenidas).toBe(1)
+  await expect(contenido(page)).toHaveAttribute('inert', '')
+  await pestana(page, 'Aprobación').click()
+  await expect(page.getByRole('heading', { name: 'Enviar As-Is v1 a revisión' })).toBeVisible()
+  conciliacion.soltar()
+  await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  await expect(page.locator('.kz-head__sub')).toHaveText('Objetivo antes de salir')
+  await page.waitForTimeout(1500)
+  expect(await vistos()).not.toContain(AVISO_CONFLICTO)
+})
