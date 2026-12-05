@@ -96,10 +96,10 @@ test('pidió cambios exige decir cuáles (con su motivo); «Cancelar» devuelve 
   await expect(registrarBtn(page, 'Marta Ríos')).toHaveAttribute('aria-disabled', 'true')
   await expect(registrarBtn(page, 'Marta Ríos')).toHaveAccessibleDescription('Escribe qué pidió cambiar.')
   await expect(fila(page, 'Marta Ríos').getByText('Escribe qué pidió cambiar.')).toBeVisible()
-  // Apagado no hace nada: ni con blancos.
-  await registrarBtn(page, 'Marta Ríos').click()
+  // Apagado no hace nada: ni con blancos (`force`: Playwright no pulsa un aria-disabled, una persona sí puede).
+  await registrarBtn(page, 'Marta Ríos').click({ force: true })
   await que.fill('  ')
-  await registrarBtn(page, 'Marta Ríos').click()
+  await registrarBtn(page, 'Marta Ríos').click({ force: true })
   await page.waitForTimeout(400)
   expect(orden).toEqual([])
   await que.fill('Falta el paso de firmas')
