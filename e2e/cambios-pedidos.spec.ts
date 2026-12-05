@@ -43,6 +43,7 @@ test('el Resumen enseña quién pidió cambios, cuándo y qué; «Copiar a pregu
   const pregunta = preguntas(page).filter({ hasText: texto })
   await expect(pregunta).toHaveCount(1)
   await expect(pregunta).toContainText('Aprobación')
+  await expect(page.locator('.brindis')).toHaveText('Los cambios pedidos pasaron a las preguntas.')
   // Ya copiadas: el botón se apaga con su motivo sin soltar el foco, y pulsarlo no agrega otra
   // (`force`: Playwright no pulsa un aria-disabled, una persona sí puede).
   await expect(copiar).toBeFocused()
