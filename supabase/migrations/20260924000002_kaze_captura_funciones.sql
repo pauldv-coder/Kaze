@@ -289,12 +289,14 @@ begin
   return jsonb_build_object('numero', v_tobe, 'rev', v_rev);
 end $$;
 
--- La página pública y el registro no esperan un bloqueo más de 2 s: mejor un error (55P03) que una
--- petición colgada (el authenticator de PostgREST trae lock_timeout = 8s). identificar no bloquea la
+-- La página pública, el registro y el retiro no esperan un bloqueo más de 2 s: mejor un error (55P03) que
+-- una petición colgada (el authenticator de PostgREST trae lock_timeout = 8s). identificar no bloquea la
 -- solicitud, pero puede esperar el advisory lock de su proceso y, al grabar un fallido, la FK si alguien
--- tiene la solicitud con un bloqueo de clave.
+-- tiene la solicitud con un bloqueo de clave. retirar bloquea la solicitud como registrar (fix round 1 de
+-- la 7.2–7.4, A-M8).
 alter function kaze.aprobacion_identificar(text, text, text) set lock_timeout = '2s';
 alter function kaze.aprobacion_registrar(uuid, uuid, text, text, text, uuid, timestamptz) set lock_timeout = '2s';
+alter function kaze.aprobacion_retirar(uuid) set lock_timeout = '2s';
 
 revoke execute on function
   kaze.aprobacion_enviar(uuid, text, integer, boolean, text, jsonb, text, text, text, uuid, jsonb),
