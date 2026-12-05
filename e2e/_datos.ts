@@ -228,8 +228,9 @@ export async function subirArchivoE2E(procesoId: string, nombre: string, datos: 
 /* ---------- versión aprobada con visto bueno (Task 6.3) ---------- */
 
 /** Pone el As-Is v1 en revisión como el servidor, con visto bueno de Marta Ríos y aprobación final de Rosa Álvarez
- *  (los dos con su cargo), enviado por Carmen Vidal. Devuelve la solicitud. Se usa antes de abrir el editor. */
-export async function enviarConVoboE2E(id: string): Promise<string> {
+ *  (los dos con su cargo), enviado por Carmen Vidal. Devuelve la solicitud. Se usa antes de abrir el editor, y antes
+ *  de abrir /aprobar/<token> (con `tokenE2E`): `svg` es el diagrama que guarda la solicitud (por defecto, ninguno). */
+export async function enviarConVoboE2E(id: string, svg: string | null = null): Promise<string> {
   const db = adminDb()
   const { data: p, error } = await db.from('procesos').select('rev, documento').eq('id', id).single()
   if (error) throw error
@@ -237,7 +238,7 @@ export async function enviarConVoboE2E(id: string): Promise<string> {
     ({ etapa, orden: 1, contacto_num: contacto, nombre, cargo, area: 'Contabilidad', correo: 'e2e@ejemplo.co', codigo, codigo_hash: hashCodigo(codigo) })
   const r = await db.rpc('aprobacion_enviar', {
     p_proceso: id, p_version: 'asis', p_rev: p.rev, p_con_vobo: true, p_token: nuevoToken(),
-    p_fotografia: armarFotografia(p.documento as unknown as ProcesoDoc, 'asis', 1) as never, p_svg: null as never,
+    p_fotografia: armarFotografia(p.documento as unknown as ProcesoDoc, 'asis', 1) as never, p_svg: svg as never,
     p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
     p_personas: [persona('vobo', 1, 'Marta Ríos', 'Analista contable', 'CBM-01-P3GM'), persona('final', 3, 'Rosa Álvarez', 'Jefe de contabilidad', 'CBM-03-R4TN')] as never,
   })
@@ -355,4 +356,18 @@ export async function estadoSolicitudE2E(solicitud: string): Promise<string> {
   const { data, error } = await adminDb().from('aprobacion_solicitudes').select('estado').eq('id', solicitud).single()
   if (error) throw error
   return data.estado
+}
+
+/* ---------- la página pública /aprobar/[token] (Task 7.6) ---------- */
+
+/** Lo que nunca debe llegar al navegador de quien aprueba: el id de la solicitud, los ids, códigos (con y sin
+ *  guiones), hashes y correos de sus personas, y el correo de quien envió. */
+export async function secretosDeSolicitudE2E(solicitud: string): Promise<string[]> {
+  const db = adminDb()
+  const s = await db.from('aprobacion_solicitudes').select('remitente_correo').eq('id', solicitud).single()
+  if (s.error) throw s.error
+  const { data, error } = await db.from('aprobacion_personas').select('id, codigo, codigo_hash, correo').eq('solicitud_id', solicitud)
+  if (error) throw error
+  return [solicitud, s.data.remitente_correo, ...data.flatMap(p => [p.id, p.codigo, p.codigo.replace(/-/g, ''), p.codigo_hash, ...(p.correo ? [p.correo] : [])])]
+    .filter((x): x is string => !!x)
 }
