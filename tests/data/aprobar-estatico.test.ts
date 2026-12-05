@@ -97,6 +97,9 @@ function alcanzados(inicio: string): string[] {
   return malos
 }
 
+/** El código de `rel` sin comentarios (los comentarios pueden nombrar lo que el código no debe usar). */
+const sinComentarios = (rel: string) => ts.createPrinter({ removeComments: true }).printFile(parsear(rel))
+
 const TODOS = archivos(DIR)
 const CODIGO = TODOS.filter(f => /\.(ts|tsx)$/.test(f))
 const CLIENTE = CODIGO.filter(f => directiva(parsear(f)) === 'use client')
@@ -128,11 +131,13 @@ describe('/aprobar en el código', () => {
   })
 
   it('nunca dangerouslySetInnerHTML (el SVG va solo como <img src="data:…">)', () => {
-    for (const f of CODIGO) expect(leer(f), f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML/)
+    for (const f of CODIGO) expect(sinComentarios(f), f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML/)
+    // Y la comprobación ve lo que busca: sin quitar los comentarios, contenido.tsx sí lo nombra (para decir que no lo usa).
+    expect(leer(`${DIR}/[token]/_components/contenido.tsx`)).toMatch(/dangerouslySetInnerHTML/)
   })
 
   it('ninguna ruta (route.ts) bajo /aprobar: nada sirve el SVG como image/svg+xml', () => {
     expect(TODOS.filter(f => /\/route\.[a-z]+$/.test(f))).toEqual([])
-    for (const f of CODIGO) expect(leer(f), f).not.toMatch(/new Response\(|NextResponse|content-type/i)
+    for (const f of CODIGO) expect(sinComentarios(f), f).not.toMatch(/new Response\(|NextResponse|content-type/i)
   })
 })

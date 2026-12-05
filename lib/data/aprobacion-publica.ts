@@ -121,14 +121,84 @@ async function personaPublica(admin: DB, solicitud: string, persona: string): Pr
 
 const PREFIJO_SVG = 'data:image/svg+xml;base64,'
 
-/** Lo que se pinta de la solicitud `solicitud` (ya leída por su token, con el acceso comprobado): las
- *  columnas pesadas, con la fotografía leída por lista blanca y convertida aquí en contenido. */
+/* ---------- el contenido, calculado una vez por solicitud (Task 7.6, nota de la 4.6c) ----------
+   contenidoPublico narra el proceso entero: con un documento hostil tarda ~1,2 s, y la página lo pedía en
+   CADA vista. La fotografía de una solicitud es inmutable (solo la escribe aprobacion_enviar, y solo
+   service_role escribe la tabla), así que su contenido se calcula una vez y se guarda aquí, en memoria del
+   proceso del servidor, por id de solicitud (un uuid: no se reutiliza).
+   - Solo guarda lo CALCULADO. No decide nada: se consulta después de leer la solicitud por su token y de
+     verificar la cookie, y el estado, la persona y el SVG se siguen leyendo en cada vista.
+   - Lo guardado se congela (Object.freeze en profundidad): lo comparten las vistas de todos, y una que lo
+     cambiara cambiaría las de los demás.
+   - Dos primeras vistas a la vez esperan el mismo cálculo (una sola lectura de la fotografía).
+   - Acotado: 64 solicitudes y ~64 M caracteres en total (el tamaño se estima al congelar). Se descarta la
+     usada hace más tiempo; un contenido más grande que todo el tope no se guarda (se recalcula).
+   En un despliegue con varias instancias (Vercel), cada una tiene la suya y la primera vista de cada una lo
+   calcula: es una caché, no un almacén. */
+const CONTENIDOS_MAX = 64
+const CONTENIDOS_MAX_CARACTERES = 64_000_000
+const contenidos = new Map<string, { contenido: ContenidoPublico; tamano: number }>()
+let contenidosTamano = 0
+const calculando = new Map<string, Promise<ContenidoPublico>>()
+
+/** Congela `x` en profundidad y devuelve su tamaño aproximado (caracteres de sus textos y claves, más 8 por
+ *  valor). El contenido es JSON puro (objetos, arrays, textos, números, booleanos y null): sin ciclos. */
+function congelar(x: unknown): number {
+  if (typeof x === 'string') return x.length + 8
+  if (x === null || typeof x !== 'object') return 8
+  let n = 8
+  for (const [k, v] of Object.entries(x)) n += k.length + congelar(v)
+  Object.freeze(x)
+  return n
+}
+
+function guardarContenido(solicitud: string, contenido: ContenidoPublico) {
+  const tamano = congelar(contenido)
+  if (tamano > CONTENIDOS_MAX_CARACTERES || contenidos.has(solicitud)) return
+  contenidos.set(solicitud, { contenido, tamano })
+  contenidosTamano += tamano
+  // Un Map recorre en orden de inserción: el primero es el usado hace más tiempo.
+  for (const [k, v] of contenidos) {
+    if (contenidos.size <= CONTENIDOS_MAX && contenidosTamano <= CONTENIDOS_MAX_CARACTERES) break
+    contenidos.delete(k)
+    contenidosTamano -= v.tamano
+  }
+}
+
+/** El contenido de la solicitud `solicitud` (con el acceso ya comprobado): el guardado o, la primera vez,
+ *  calculado desde su fotografía (leída por lista blanca). */
+function contenidoDe(admin: DB, solicitud: string): Promise<ContenidoPublico> {
+  const guardado = contenidos.get(solicitud)
+  if (guardado) {
+    contenidos.delete(solicitud)          // al final: es el usado más recientemente
+    contenidos.set(solicitud, guardado)
+    return Promise.resolve(guardado.contenido)
+  }
+  const enCurso = calculando.get(solicitud)
+  if (enCurso) return enCurso
+  const p = (async () => {
+    const { data, error } = await admin.from('aprobacion_solicitudes').select('fotografia').eq('id', solicitud).single()
+    if (error) throw error
+    const contenido = contenidoPublico(leerFotografia(data.fotografia))
+    guardarContenido(solicitud, contenido)
+    return contenido
+  })()
+  calculando.set(solicitud, p)
+  // Se quita al terminar, bien o mal (un error no se guarda: la siguiente vista lo vuelve a intentar).
+  p.then(() => calculando.delete(solicitud), () => calculando.delete(solicitud))
+  return p
+}
+
+/** Lo que se pinta de la solicitud `solicitud` (ya leída por su token, con el acceso comprobado): el
+ *  contenido calculado de su fotografía y, leídos en cada vista, el SVG, el remitente y la fecha. */
 async function contenidoDeSolicitud(admin: DB, solicitud: string) {
-  const { data, error } = await admin.from('aprobacion_solicitudes')
-    .select('fotografia, diagrama_svg, remitente_nombre, enviada_at').eq('id', solicitud).single()
+  const [contenido, { data, error }] = await Promise.all([
+    contenidoDe(admin, solicitud),
+    admin.from('aprobacion_solicitudes').select('diagrama_svg, remitente_nombre, enviada_at').eq('id', solicitud).single(),
+  ])
   if (error) throw error
   return {
-    contenido: contenidoPublico(leerFotografia(data.fotografia)),
+    contenido,
     // El SVG saneado, para un <img> (§6.5: nunca servido como image/svg+xml ni insertado en el DOM).
     svgDataUrl: data.diagrama_svg ? PREFIJO_SVG + Buffer.from(data.diagrama_svg, 'utf8').toString('base64') : null,
     // Nombre de quien envió (nunca su correo).

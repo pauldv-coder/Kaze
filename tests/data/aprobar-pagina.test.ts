@@ -127,7 +127,7 @@ describe('sin una cookie de acceso que valga: solo el formulario del código', (
       expect(h, caso).toContain('Tu respuesta')
       expect(h, caso).toContain('Escribe el código que llegó en tu correo.')
       expect(h, caso).toMatch(/<label[^>]*for="codigo"[^>]*>Tu código<\/label>/)
-      expect(h, caso).toMatch(new RegExp(`<input[^>]*id="codigo"[^>]*maxLength="${MAX_CODIGO}"`))
+      expect(h, caso).toMatch(new RegExp(`<input[^>]*id="codigo"[^>]*maxlength="${MAX_CODIGO}"`, 'i'))
       expect(h, caso).toContain('placeholder="Ej.: ABC-01-XXXX"')
       expect(h, caso).toContain('>Continuar</button>')
       for (const x of [...DEL_CONTENIDO, 'Hola,', 'Marta', 'Rosa', 'Enviar mi respuesta']) expect(h, `${caso} · ${x}`).not.toContain(x)
@@ -192,8 +192,9 @@ describe('con acceso: «Tu respuesta» y el contenido', () => {
     const h = await html(r.token, await galleta(r.solicitud, 'CBM-01-P3GM'))
     const img = h.match(/<img[^>]*>/g) ?? []
     expect(img).toHaveLength(1)
-    expect(img[0]).toContain('alt="Diagrama del proceso"')
-    const src = img[0].match(/src="([^"]*)"/)?.[1] ?? ''
+    const etiqueta = img[0] ?? ''
+    expect(etiqueta).toContain('alt="Diagrama del proceso"')
+    const src = etiqueta.match(/src="([^"]*)"/)?.[1] ?? ''
     expect(src.startsWith('data:image/svg+xml;base64,')).toBe(true)
     expect(Buffer.from(src.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8')).toBe(SVG)
     expect(h).not.toContain(MARCA_SVG)
@@ -215,7 +216,7 @@ describe('con acceso: «Tu respuesta» y el contenido', () => {
     if (error) throw error
     expect(h).not.toContain(r.solicitud)
     expect(h).not.toContain('@')
-    for (const p of pers) for (const x of [p.id, p.codigo, p.codigo_hash, p.correo, p.codigo.replace(/-/g, '')]) expect(h, x).not.toContain(x)
+    for (const p of pers) for (const x of [p.id, p.codigo, p.codigo_hash, p.correo ?? p.id, p.codigo.replace(/-/g, '')]) expect(h, x).not.toContain(x)
   })
 
   it('lo que escribió el analista se pinta como texto: un <script> o un atributo en el nombre no se vuelven marcado', async () => {

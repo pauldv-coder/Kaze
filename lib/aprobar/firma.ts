@@ -7,6 +7,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export const DURACION_ACCESO_MS = 8 * 3600_000
+/** Nombre de la cookie de acceso (Task 7.6). Vive aquí y no en app/aprobar/[token]/actions.ts porque la
+ *  comparten la página y las acciones, y un archivo 'use server' solo puede exportar funciones async. */
+export const COOKIE_ACCESO = 'kz_aprobar'
 /** Un uuid canónico en minúsculas (8-4-4-4-12), como los escribe Postgres y los valida la capa de
  *  datos. Una forma laxa ([0-9a-f-]{36}) dejaba pasar ids que no son un uuid: unos hacen fallar el
  *  cast de Postgres y otros (aaaa-aaaa-…) los acepta como OTRO uuid distinto del firmado. */
