@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, leerProcesoE2E, responderE2E } from './_datos'
+import { borrarProcesoE2E, crearProcesoE2E, crearTobeE2E, enviarConVoboE2E, leerProcesoE2E, responderE2E } from './_datos'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import { fechaCorta } from '@/lib/captura/modelo'
 
@@ -14,6 +14,8 @@ test.afterEach(async () => { if (id) await borrarProcesoE2E(id); id = null })
 const seccion = (page: Page) => page.getByRole('region', { name: 'Cambios pedidos en la aprobación' })
 const preguntas = (page: Page) => page.locator('.preguntas > li')
 const pestana = (page: Page, t: string) => page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: new RegExp('^' + t) })
+const selector = (page: Page) => page.locator('.kz-versel__btn')
+const opcion = (page: Page, nombre: RegExp | string) => page.getByRole('listbox', { name: 'Versión del proceso' }).getByRole('option', { name: nombre })
 const preguntasGuardadas = async (procesoId: string) =>
   ((await leerProcesoE2E(procesoId)).documento.preguntas as { texto: string; origen: string }[]).map(q => q.texto + ' · ' + q.origen)
 
@@ -72,4 +74,26 @@ test('en la pestaña Aprobación, el aviso de cambios pedidos lleva a la secció
   await expect(pestana(page, 'Resumen')).toHaveAttribute('aria-selected', 'true')
   await expect(seccion(page).getByRole('heading', { name: 'Cambios pedidos en la aprobación' })).toBeFocused()
   await expect(seccion(page)).toContainText('Falta un paso')
+})
+
+// Fix round 1 de la 7.2–7.4 (C-m7): el ancla es de la llegada desde el aviso. Cambiar de versión la olvida: si no, la
+// pestaña de la otra versión (otro montaje) volvería a llevarse el foco, a la sección o a la pestaña.
+test('el ancla es de la llegada: al cambiar de versión y volver, el foco se queda en el selector', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Cambios pedidos ancla')
+  const sol = await enviarConVoboE2E(id)
+  await responderE2E(sol, 'Marta Ríos', 'cambios', 'Falta un paso')
+  await crearTobeE2E(id)
+  await page.goto(`/procesos/${id}?tab=aprobacion`)
+  await page.getByRole('button', { name: 'Ver en el Resumen' }).click()
+  await expect(seccion(page).getByRole('heading', { name: 'Cambios pedidos en la aprobación' })).toBeFocused()
+  await selector(page).click()
+  await opcion(page, /To-Be v1/).click()
+  await expect(selector(page)).toHaveAccessibleName(/To-Be v1/)
+  await expect(selector(page)).toBeFocused()
+  await selector(page).click()
+  await opcion(page, /As-Is v1/).click()
+  await expect(selector(page)).toHaveAccessibleName(/As-Is v1/)
+  await expect(seccion(page)).toBeVisible()
+  await page.waitForTimeout(300)
+  await expect(selector(page)).toBeFocused()
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  esCorteDeRed, propsIndicador, TEXTO_MOTIVO, avisarAlSalir, entraEnBloqueo,
+  esCorteDeRed, esNavegacionDeNext, propsIndicador, TEXTO_MOTIVO, avisarAlSalir, entraEnBloqueo,
   historiaInicial, conCambio, deshacerUno, rehacerUno, volverA, MAX_PILA,
   infoDe, infoDeCargado, infoParaConflicto, leerEnlace, buscarDeEnlace, avisoBloqueada,
   debeConciliar, fusionarTrasBloqueo, prepararCambio,
@@ -27,6 +27,24 @@ describe('esCorteDeRed', () => {
     expect(esCorteDeRed(redirect)).toBe(false)
     expect(esCorteDeRed({ name: 'TypeError', message: 'Failed to fetch' })).toBe(false)
     expect(esCorteDeRed(undefined)).toBe(false)
+  })
+})
+
+/* Fix round 1 de la 7.2–7.4 (A-M2): lo que no es un corte de red se separa en la navegación de Next (se relanza: la
+   sesión caducada navega a /login) y lo demás (un 5xx, una acción que el servidor ya no reconoce), que se dice. */
+describe('esNavegacionDeNext', () => {
+  it('redirect() y notFound() de Next (por su digest)', () => {
+    expect(esNavegacionDeNext(Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' }))).toBe(true)
+    expect(esNavegacionDeNext(Object.assign(new Error('x'), { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' }))).toBe(true)
+  })
+  it('lo demás no: un error de red, un 5xx, un error sin digest o con otro, y lo que no es un objeto', () => {
+    expect(esNavegacionDeNext(new TypeError('Failed to fetch'))).toBe(false)
+    expect(esNavegacionDeNext(new Error('An unexpected response was received from the server.'))).toBe(false)
+    expect(esNavegacionDeNext(Object.assign(new Error('x'), { digest: '3428291' }))).toBe(false)
+    expect(esNavegacionDeNext(Object.assign(new Error('x'), { digest: 42 }))).toBe(false)
+    expect(esNavegacionDeNext({ digest: 'NEXT_REDIRECT;x' })).toBe(true)
+    expect(esNavegacionDeNext('NEXT_REDIRECT')).toBe(false)
+    expect(esNavegacionDeNext(null)).toBe(false)
   })
 })
 

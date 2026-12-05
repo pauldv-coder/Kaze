@@ -67,6 +67,27 @@ describe('selección y reglas de envío', () => {
   it('prellena por papel de la RACI', () => {
     expect(A.seleccionInicial(doc().participantes, null)).toEqual({ conVobo: true, vobo: ['u_marta', 'u_carlos'], final: ['u_rosa', 'u_laura'] })
   })
+  // Fix round 1 de la 7.2–7.4 (I1): el reenvío prellena las personas de la solicitud anterior por su número de contacto.
+  // Si el contacto ya no existe (se borró y se volvió a agregar: otro número), su lugar queda vacío y BLOQUEA; la etapa
+  // de visto bueno no desaparece en silencio (aprobar.jsx:107-112: `conVobo: !!v`).
+  it('reenvío: con la solicitud anterior, sus personas por número de contacto; la etapa de visto bueno es la de la solicitud', () => {
+    const d = doc()
+    const num = (id: string) => d.participantes.find(c => c.id === id)!.num
+    const anterior = [{ etapa: 'vobo' as const, contacto_num: num('u_marta') }, { etapa: 'final' as const, contacto_num: num('u_rosa') }]
+    expect(A.seleccionInicial(d.participantes, anterior)).toEqual({ conVobo: true, vobo: ['u_marta'], final: ['u_rosa'] })
+    expect(A.seleccionInicial(d.participantes, anterior.filter(p => p.etapa === 'final'))).toEqual({ conVobo: false, vobo: [], final: ['u_rosa'] })
+  })
+  it('reenvío: si un contacto de la solicitud anterior ya no existe, su etapa queda vacía y bloquea (vobo_vacio, sin_final)', () => {
+    const d = doc(); const m = d.versiones.asis
+    const num = (id: string) => d.participantes.find(c => c.id === id)!.num
+    const otro = Math.max(...d.participantes.map(c => c.num)) + 1
+    const sinVobo = A.seleccionInicial(d.participantes, [{ etapa: 'vobo', contacto_num: otro }, { etapa: 'final', contacto_num: num('u_rosa') }])
+    expect(sinVobo).toEqual({ conVobo: true, vobo: [], final: ['u_rosa'] })
+    expect(A.reglasEnvio(d, m, sinVobo, 0).bloqueos).toEqual(['vobo_vacio'])
+    const sinFinal = A.seleccionInicial(d.participantes, [{ etapa: 'vobo', contacto_num: num('u_marta') }, { etapa: 'final', contacto_num: otro }])
+    expect(sinFinal).toEqual({ conVobo: true, vobo: ['u_marta'], final: [] })
+    expect(A.reglasEnvio(d, m, sinFinal, 0).bloqueos).toEqual(['sin_final'])
+  })
   it('bloqueos y avisos', () => {
     const d = doc(); const m = d.versiones.asis
     const sel = A.seleccionInicial(d.participantes, null)

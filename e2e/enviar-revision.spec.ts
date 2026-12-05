@@ -4,7 +4,7 @@ import {
   leerProcesoE2E, numerosE2E, retirarE2E, solicitudesE2E,
 } from './_datos'
 import { controlarWorkers } from './_workers'
-import { cortarAccion, esAccion, registrarAcciones, retenerAccion } from './_acciones'
+import { cortarAccion, esAccion, fallarAccion, registrarAcciones, retenerAccion } from './_acciones'
 import { idDeAccion } from './_datos'
 import type { Version } from '@/lib/captura/tipos'
 
@@ -432,6 +432,24 @@ test('sin red al enviar: no sabemos si llegó; «Actualizar» con el mismo estad
   await expect(errorEnvio(page)).toHaveCount(0)
   await expect(actualizar).toHaveCount(0)
   await expect(enviar(page)).toBeFocused()
+  expect(await solicitudesE2E(id)).toEqual([])
+})
+
+// Fix round 1 de la 7.2–7.4 (A-M2): una excepción que no es un corte de red ni la navegación de Next (un 5xx, una acción
+// que el servidor ya no reconoce tras un despliegue) ya no deja el contenido inerte y de vuelta sin decir nada.
+test('una excepción del envío (un 500): no sabemos si llegó; lo dice junto al botón y pide recargar la página', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar excepción')
+  await abrirAprobacion(page, id)
+  const falla = await fallarAccion(page, 'enviarARevisionAction')
+  falla.fallar(1)
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  const texto = 'No pudimos confirmar si As-Is v1 se envió a revisión: recarga la página para ver su estado.'
+  await expect(errorEnvio(page)).toHaveText(texto)
+  await expect(brindis(page)).toHaveText(texto)
+  await expect(enviar(page)).toBeFocused()
+  await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  expect(falla.falladas()).toBe(1)
   expect(await solicitudesE2E(id)).toEqual([])
 })
 

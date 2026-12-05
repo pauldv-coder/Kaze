@@ -37,6 +37,21 @@ export async function cortarAccion(page: Page, nombre: string) {
   return { cortar: (n = 1) => { estado.porCortar += n }, cortadas: () => estado.cortadas }
 }
 
+/** Las próximas `n` llamadas a la acción `nombre` desde `fallar(n)` vuelven con un 500 sin llegar al servidor (no
+ *  corren): en el cliente, una excepción que no es un corte de red ni la navegación de Next (como un 5xx, o una acción
+ *  que el servidor ya no reconoce tras un despliegue). Fix round 1 de la 7.2–7.4, A-M2. */
+export async function fallarAccion(page: Page, nombre: string) {
+  const accion = idDeAccion(nombre)
+  const estado = { porFallar: 0, falladas: 0 }
+  await page.route(u => u.pathname.startsWith('/procesos/'), async route => {
+    if (!esAccion(route.request(), accion) || estado.porFallar === 0) return route.fallback()
+    estado.porFallar--
+    estado.falladas++
+    await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Server Error' })
+  })
+  return { fallar: (n = 1) => { estado.porFallar += n }, falladas: () => estado.falladas }
+}
+
 /** Las llamadas a esas acciones, en orden: `nombre>` cuando sale y `<nombre` cuando llega su respuesta (la acción ya
  *  corrió en el servidor; el cuerpo, el árbol RSC, puede seguir llegando y Next cortarlo), o `x nombre` si falló sin
  *  respuesta. */

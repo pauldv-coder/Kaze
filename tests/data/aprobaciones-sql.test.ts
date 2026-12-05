@@ -492,6 +492,22 @@ describe('bloqueos: identificar no espera a quien cambia la solicitud; lock_time
     expect(await decisiones(s)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
   }, 15_000)
 
+  // Fix round 1 de la 7.2–7.4 (A-M8): retirar también bloquea la solicitud (for no key update) y tampoco espera más
+  // de 2 s; sin su `set lock_timeout`, le tocaban los 8 s del authenticator (aquí, hasta que la retenida termina).
+  it('retirar con registrar a medio correr en otra transacción: 55P03 en ~2 s, y la solicitud sigue en revisión', async () => {
+    const p = await crearProcesoPrueba(); const { r } = await enviar(p.id, p.rev)
+    const s = r.solicitud as string
+    const carlos = await personaPorCodigo(s, 'CBM-04-C8WQ')
+    const retenida = retener(A_MEDIAS.aprobacion_registrar({ sol: s, carlos, proceso: p.id, rev: r.rev as number }), 5)
+    await retenida.listo
+    const ret = await cronometrar(adminDb().rpc('aprobacion_retirar', { p_solicitud: s }))
+    await retenida.fin
+    expect(ret.r.error?.code).toBe('55P03')
+    expect(ret.ms).toBeGreaterThanOrEqual(1900)
+    expect(ret.ms).toBeLessThan(4000)
+    expect(await estado(s)).toBe('revision')
+  }, 15_000)
+
   it('caso residual, un bloqueo de CLAVE (for update directo; también lo toma un delete): el código bueno entra enseguida, pero el intento fallido espera su FK → 55P03 en ~2 s y no queda grabado', async () => {
     const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
     const s = r.solicitud as string, marta = await personaPorCodigo(s, 'CBM-01-P3GM')

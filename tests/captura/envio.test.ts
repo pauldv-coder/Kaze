@@ -4,7 +4,7 @@ import { conInfoDeVersiones } from '@/lib/captura/modelo'
 import { etapasDeSolicitud, MAX_PERSONAS, seleccionInicial, type Seleccion } from '@/lib/captura/aprobacion'
 import { TEXTO_MOTIVO } from '@/lib/captura/editor'
 import {
-  enviarCopia, estadoEnvio, leerEnvio, SIN_CONTACTOS, type DiagramaCopia, type PasosEnvio, type RespuestaEnvio,
+  enviarCopia, estadoEnvio, excepcionEnvio, leerEnvio, SIN_CONTACTOS, type DiagramaCopia, type PasosEnvio, type RespuestaEnvio,
 } from '@/lib/captura/envio'
 import type { ResultadoExclusivo } from '@/lib/captura/guardado'
 import { MAX_SVG } from '@/lib/captura/svg'
@@ -103,6 +103,14 @@ describe('estadoEnvio: la puerta del botón, con los mensajes del prototipo', ()
     // Sin nadie en la final tras podar, bloquea.
     p.participantes = p.participantes.filter(c => c.id !== 'u_rosa')
     expect(estadoEnvio(p, p.versiones.asis, sel, LISTA0).motivo).toBe('Elige quién aprueba al final.')
+  })
+})
+
+// Fix round 1 de la 7.2–7.4 (A-M2): una excepción que no es un corte ni la navegación de Next (un 5xx, una acción que
+// el servidor ya no reconoce tras un despliegue): como la cola de guardado, «recarga la página».
+describe('excepcionEnvio', () => {
+  it('no sabemos si llegó; pide recargar la página', () => {
+    expect(excepcionEnvio('As-Is v1')).toBe('No pudimos confirmar si As-Is v1 se envió a revisión: recarga la página para ver su estado.')
   })
 })
 

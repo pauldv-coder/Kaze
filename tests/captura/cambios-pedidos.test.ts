@@ -93,3 +93,38 @@ describe('porCopiar y motivoCopiar: lo que falta pasar a preguntas y por qué no
     expect(C.motivoCopiar(['a'], TOPES.lista)).toBe('Hasta ' + TOPES.lista + ' preguntas')
   })
 })
+
+/* Fix round 1 (C-m3): lo que hace «Copiar a preguntas» DENTRO de `cambiar`, contra el documento del momento (no el del
+   render): todas o ninguna, como dice `motivoCopiar`. Si no copia, devuelve el motivo (el `rechazar` del cambio: ni paso
+   en el deshacer, ni guardado, ni el aviso de que pasaron). */
+describe('copiarAPreguntas: todas o ninguna, contra las preguntas que recibe', () => {
+  const cambios = [
+    { id: 'm', nombre: 'Marta Ríos', cargo: 'Analista contable', dia: '2026-12-02', comentario: 'Falta un paso' },
+    { id: 'r', nombre: 'Rosa Álvarez', cargo: null, dia: '2026-12-02', comentario: 'Revisar el plazo' },
+  ]
+  const nueva = (texto: string) => ({ texto, n: 0 })
+
+  it('agrega las que faltan, en orden, con `nueva`; devuelve null', () => {
+    const preguntas = [{ texto: 'Otra', n: 1 }]
+    expect(C.copiarAPreguntas(preguntas, cambios, nueva)).toBeNull()
+    expect(preguntas.map(q => q.texto)).toEqual(['Otra', 'Marta Ríos (Analista contable) pide: Falta un paso', 'Rosa Álvarez pide: Revisar el plazo'])
+  })
+
+  it('las que ya están (en ESTA lista) no se repiten', () => {
+    const preguntas = [{ texto: 'Rosa Álvarez pide: Revisar el plazo', n: 1 }]
+    expect(C.copiarAPreguntas(preguntas, cambios, nueva)).toBeNull()
+    expect(preguntas.map(q => q.texto)).toEqual(['Rosa Álvarez pide: Revisar el plazo', 'Marta Ríos (Analista contable) pide: Falta un paso'])
+  })
+
+  it('nada que copiar: el motivo y la lista intacta', () => {
+    const preguntas = cambios.map(c => ({ texto: C.preguntaDeCambio(c), n: 1 }))
+    expect(C.copiarAPreguntas(preguntas, cambios, nueva)).toBe('Ya están en las preguntas.')
+    expect(preguntas).toHaveLength(2)
+  })
+
+  it('sin sitio para todas: el motivo y NINGUNA (no copia una parte)', () => {
+    const preguntas = Array.from({ length: TOPES.lista - 1 }, (_, i) => ({ texto: 'q' + i, n: 1 }))
+    expect(C.copiarAPreguntas(preguntas, cambios, nueva)).toBe('Hasta ' + TOPES.lista + ' preguntas')
+    expect(preguntas).toHaveLength(TOPES.lista - 1)
+  })
+})

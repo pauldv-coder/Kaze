@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import {
-  aprobarTodosE2E, atrasarEnvioE2E, borrarProcesoE2E, crearProcesoE2E, enviarARevisionE2E, enviarConVoboE2E, enviarPersonasE2E, estadoSolicitudE2E,
-  personasE2E, responderE2E, retirarE2E,
+  aprobarTodosE2E, atrasarEnvioE2E, borrarProcesoE2E, crearProcesoE2E, enviarARevisionE2E, enviarConVoboE2E, enviarPersonasE2E, escribirDocumentoE2E,
+  estadoSolicitudE2E, guardarComoOtroE2E, leerProcesoE2E, personasE2E, responderE2E, retirarE2E,
 } from './_datos'
-import { cortarAccion, registrarAcciones, retenerAccion } from './_acciones'
+import { cortarAccion, fallarAccion, registrarAcciones, retenerAccion } from './_acciones'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import { fechaCorta } from '@/lib/captura/modelo'
 
@@ -27,6 +27,8 @@ const brindis = (page: Page) => page.locator('.brindis')
 const estadoCabecera = (page: Page) => page.locator('.kz-head__estado .kz-chip')
 const contenido = (page: Page) => page.locator('.captura .contenido')
 const tituloPanel = (page: Page) => panel(page).getByRole('heading', { name: 'Aprobación de As-Is v1' }).locator('[tabindex="-1"]')
+const pestana = (page: Page, t: string) => page.getByRole('tablist', { name: 'Vistas del proceso' }).getByRole('tab', { name: new RegExp('^' + t) })
+const errorRetiro = (page: Page) => page.locator('.aprobacion > .kz-field__error[role="alert"]')
 const chips = (page: Page, etapa: string) => page.getByRole('group', { name: etapa, exact: true }).locator('.selper__chip')
 /** Día de Bogotá desplazado `n` días desde hoy. */
 const dia = (n: number) => diaDelNegocio(new Date(Date.now() + n * 86_400_000))
@@ -157,7 +159,8 @@ test('si el servidor cambió con el formulario abierto (respondió por el enlace
   await aMano(page, 'Marta Ríos').click()
   await responderE2E(sol, 'Marta Ríos', 'aprobado')
   await registrarBtn(page, 'Marta Ríos').click()
-  await expect(brindis(page)).toHaveText('Marta Ríos ya había respondido: ves su respuesta.')
+  // Fix round 1 (A-M5a): «Ves el estado actual» porque la recarga lo trajo y lo aplicó.
+  await expect(brindis(page)).toHaveText('Marta Ríos ya había respondido. Ves el estado actual.')
   await expect(fila(page, 'Marta Ríos')).toContainText('Dio su visto bueno')
   await expect(fila(page, 'Marta Ríos')).not.toContainText('registrado a mano')
   await expect(grupo(page, 'Marta Ríos')).toHaveCount(0)
@@ -215,7 +218,8 @@ test('retirar cuando ya no estaba en revisión (la aprobaron por el enlace): lo 
   await page.getByRole('button', { name: 'Retirar de revisión' }).click()
   await aprobarTodosE2E(sol)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
-  await expect(brindis(page)).toHaveText('As-Is v1 ya no estaba en revisión: ves su estado actual.')
+  // Fix round 1 (A-M5b): lo que se sabe es que esa ronda se cerró (otra persona pudo retirarla y reenviar la versión).
+  await expect(brindis(page)).toHaveText('No se retiró As-Is v1 de revisión: esa ronda ya se había cerrado. Ves el estado actual.')
   await expect(estadoCabecera(page)).toHaveText('Aprobado')
   await expect(fila(page, 'Rosa Álvarez')).toContainText('Aprobó')
   await expect(tituloPanel(page)).toBeFocused()
@@ -326,4 +330,120 @@ test('si la recarga tras registrar falla: lo dice y pide «Actualizar»; tras re
   await expect(estadoCabecera(page)).toHaveText('Borrador')
   expect(recarga.cortadas()).toBe(2)
   expect(await estadoSolicitudE2E(sol)).toBe('retirada')
+})
+
+/* ---------- fix round 1 de la 7.2–7.4 ---------- */
+
+// I1: el reenvío prellena las personas de la solicitud anterior por su número de contacto. Si el contacto del visto
+// bueno ya no existe (se borró y se volvió a agregar: otro número), la etapa no desaparece en silencio: queda, vacía, y
+// no deja enviar (aprobar.jsx:107-112).
+test('reenvío: si la persona del visto bueno ya no está entre los contactos, la etapa sigue, vacía, y no deja enviar', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento reenvío sin contacto')
+  const sol = await enviarConVoboE2E(id)
+  await responderE2E(sol, 'Marta Ríos', 'cambios', 'Falta un paso')
+  const doc = (await leerProcesoE2E(id)).documento as { participantes: { id: string; num: number }[] }
+  doc.participantes.find(c => c.id === 'u_marta')!.num = Math.max(...doc.participantes.map(c => c.num)) + 1
+  await escribirDocumentoE2E(id, doc)
+  await abrirAprobacion(page, id)
+  await expect(page.getByRole('heading', { name: 'Enviar de nuevo As-Is v1 a revisión' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Pedir primero el visto bueno de las áreas que intervienen' })).toBeChecked()
+  await expect(page.getByRole('group', { name: '1 · Visto bueno de las áreas', exact: true })).toBeVisible()
+  await expect(chips(page, '1 · Visto bueno de las áreas')).toHaveCount(0)
+  await expect(chips(page, '2 · Aprobación final')).toHaveText(['Rosa Álvarez'])
+  const enviar = page.getByRole('button', { name: 'Enviar de nuevo a revisión' })
+  await expect(enviar).toHaveAttribute('aria-disabled', 'true')
+  await expect(enviar).toHaveAccessibleDescription('Elige quién da el visto bueno de las áreas.')
+})
+
+// A-M2: una excepción que no es un corte de red ni la navegación de Next (un 5xx, una acción que el servidor ya no
+// reconoce tras un despliegue): se dice, junto al control, como la cola de guardado («recarga la página»).
+test('una excepción al registrar o al retirar (un 500): no sabemos si entró; lo dice junto al control y pide recargar la página', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento excepción')
+  const sol = await enviarConVoboE2E(id)
+  await abrirAprobacion(page, id)
+  const reg = await fallarAccion(page, 'registrarManualAction')
+  await aMano(page, 'Marta Ríos').click()
+  reg.fallar(1)
+  await registrarBtn(page, 'Marta Ríos').click()
+  const texto = 'No pudimos confirmar si se registró la respuesta de Marta Ríos: recarga la página para ver su estado.'
+  await expect(fila(page, 'Marta Ríos').getByRole('alert')).toHaveText(texto)
+  await expect(brindis(page)).toHaveText(texto)
+  await expect(registrarBtn(page, 'Marta Ríos')).toBeFocused()
+  await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  expect(reg.falladas()).toBe(1)
+  expect((await personasE2E(sol))[0]).toMatchObject({ nombre: 'Marta Ríos', decision: 'pendiente' })
+
+  await fila(page, 'Marta Ríos').getByRole('button', { name: 'Cancelar' }).click()
+  const ret = await fallarAccion(page, 'retirarAction')
+  const retirar = page.getByRole('button', { name: 'Retirar de revisión' })
+  await retirar.click()
+  ret.fallar(1)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
+  await expect(errorRetiro(page)).toHaveText('No pudimos confirmar si As-Is v1 se retiró de revisión: recarga la página para ver su estado.')
+  await expect(retirar).toBeFocused()
+  expect(ret.falladas()).toBe(1)
+  expect(await estadoSolicitudE2E(sol)).toBe('revision')
+})
+
+// A-M3: con algo propio sin guardar y un rev más nuevo en el servidor, la recarga trae las solicitudes pero NO aplica
+// el estado de la versión (el guardado pendiente traerá el conflicto de siempre). Eso no es «ya se sabe»: «Actualizar»
+// no da el error por resuelto, y tras un retiro que entró la versión se ve en borrador (lo que hizo el servidor se sabe),
+// no «No pudimos traer la solicitud».
+test('con un guardado sin confirmar y otra escritura en el servidor, la recarga no aplica el estado: «Actualizar» no borra el error y, tras retirar, la versión se ve en borrador', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento sin aplicar')
+  const sol = await enviarConVoboE2E(id)
+  await page.goto(`/procesos/${id}?tab=resumen`)
+  // Un guardado que no entra (cortes de red: la cola espera para reintentar, con lo pendiente: 1 s, 2 s, 4 s…) y,
+  // entretanto, otra persona guarda.
+  const guardado = await cortarAccion(page, 'guardarProcesoAction')
+  guardado.cortar(5)
+  await page.locator('#f-obj').fill('Lo cambié yo')
+  await page.locator('#f-obj').press('Tab')
+  await expect.poll(() => guardado.cortadas()).toBe(1)
+  await guardarComoOtroE2E(id, { objetivo: 'Lo cambió otra persona' })
+  const orden = registrarAcciones(page, ['recargarProcesoAction'])
+  const recargas = () => orden.filter(x => x === '<recargarProcesoAction').length
+  await pestana(page, 'Aprobación').click()
+  await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeVisible()
+  await expect.poll(recargas).toBe(1)                     // la de montarse la pestaña
+
+  const corte = await cortarAccion(page, 'retirarAction')
+  const retirar = page.getByRole('button', { name: 'Retirar de revisión' })
+  await retirar.click()
+  corte.cortar(1)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
+  await expect(errorRetiro(page)).toHaveText(/^Sin conexión: no sabemos si As-Is v1 se retiró de revisión\./)
+  await expect.poll(recargas).toBe(2)
+  await page.getByRole('button', { name: 'Actualizar' }).click()
+  await expect.poll(recargas).toBe(3)
+  await page.waitForTimeout(500)
+  await expect(errorRetiro(page)).toHaveCount(1)
+
+  await retirar.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retirar de revisión' }).click()
+  await expect(brindis(page)).toHaveText('As-Is v1 se retiró de revisión: vuelve a estar en borrador.')
+  const titulo = page.getByRole('heading', { name: 'Enviar As-Is v1 a revisión' })
+  await expect(titulo).toBeVisible()
+  await expect(titulo).toBeFocused()
+  await expect(estadoCabecera(page)).toHaveText('Borrador')
+  expect(await estadoSolicitudE2E(sol)).toBe('retirada')
+  expect(guardado.cortadas()).toBeLessThan(5)
+})
+
+// A-M6: la confirmación del retiro es de su ronda (`confRetiro === ap.id`). Es no modal: «Actualizar» sigue a mano, y
+// si trae otra ronda (otra persona retiró y volvió a enviar), la confirmación no pasa a retirar la nueva.
+test('la confirmación del retiro es de su ronda: si otra persona la retiró y volvió a enviar, «Actualizar» la cierra', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Seguimiento retirar otra ronda')
+  const sol = await enviarConVoboE2E(id)
+  await abrirAprobacion(page, id)
+  await page.getByRole('button', { name: 'Retirar de revisión' }).click()
+  const confirmar = page.getByRole('alertdialog')
+  await expect(confirmar).toBeVisible()
+  await retirarE2E(sol)
+  const nueva = await enviarConVoboE2E(id)
+  await page.getByRole('button', { name: 'Actualizar' }).click()
+  await expect(confirmar).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retirar de revisión' })).toBeVisible()
+  await expect(estadoCabecera(page)).toHaveText('En revisión')
+  expect(await estadoSolicitudE2E(nueva)).toBe('revision')
 })
