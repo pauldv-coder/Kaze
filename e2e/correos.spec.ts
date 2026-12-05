@@ -26,6 +26,9 @@ function leerMailto(href: string | null): { para: string; q: URLSearchParams } {
   return { para: decodeURIComponent(para), q: new URLSearchParams(consulta) }
 }
 
+/** Lo que quedó en el portapapeles. Windows lo devuelve con saltos CRLF aunque se haya escrito con LF: se normaliza. */
+const portapapeles = async (page: Page) => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')
+
 async function abrirAprobacion(page: Page, procesoId: string) {
   await page.goto(`/procesos/${procesoId}?tab=aprobacion`)
   await expect(panel(page)).toBeVisible()
@@ -93,7 +96,7 @@ test('«Copiar el correo» deja el correo entero en el portapapeles, lo dice y c
   await m.getByRole('button', { name: 'Copiar el correo' }).click()
   await expect(brindis(page)).toHaveText('Correo copiado: pégalo en un mensaje nuevo.')
   await expect(m).not.toHaveAttribute('open', /.*/)
-  const copiado = await page.evaluate(() => navigator.clipboard.readText())
+  const copiado = await portapapeles(page)
   expect(copiado.startsWith('Para: e2e@ejemplo.co\nAsunto: Visto bueno: E2E · Correos copiar (As-Is v1)\n\nHola Marta:\n')).toBe(true)
   expect(copiado).toContain('1. Abre este enlace: ' + enlace + '\n')
   expect(copiado.endsWith('Gracias,\nCarmen Vidal')).toBe(true)
@@ -144,7 +147,7 @@ test('aprobada: «Avisar a los informados» va en CCO a los informados con corre
   await expect(panel(page).locator('.kz-appr__item details.mcorreo')).toHaveCount(0)
   await m.getByRole('button', { name: 'Copiar el correo' }).click()
   await expect(brindis(page)).toHaveText('Correo copiado: pégalo en un mensaje nuevo y adjunta el documento Word.')
-  expect((await page.evaluate(() => navigator.clipboard.readText())).startsWith('CCO: diego.lopez@ejemplo.co\nAsunto: Proceso aprobado: ')).toBe(true)
+  expect((await portapapeles(page)).startsWith('CCO: diego.lopez@ejemplo.co\nAsunto: Proceso aprobado: ')).toBe(true)
 })
 
 test('aprobada sin informados con correo válido: no hay «Avisar a los informados»', async ({ page }) => {
