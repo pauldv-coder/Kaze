@@ -20,6 +20,8 @@ const preguntasGuardadas = async (procesoId: string) =>
 test('el Resumen enseña quién pidió cambios, cuándo y qué; «Copiar a preguntas» los pasa una vez, como una edición que se guarda y se deshace', async ({ page }) => {
   id = await crearProcesoE2E('E2E · Cambios pedidos')
   const sol = await enviarConVoboE2E(id)
+  // El documento de ejemplo ya trae preguntas: se comparan contra las de antes.
+  const antes = await preguntasGuardadas(id)
   await page.goto(`/procesos/${id}?tab=resumen`)
   await expect(page.getByRole('heading', { name: 'Preguntas para la próxima sesión' })).toBeVisible()
   // En revisión nadie ha pedido cambios: no hay sección.
@@ -48,13 +50,13 @@ test('el Resumen enseña quién pidió cambios, cuándo y qué; «Copiar a pregu
   await expect(copiar).toHaveAccessibleDescription('Ya están en las preguntas.')
   await copiar.click({ force: true })
   await expect(pregunta).toHaveCount(1)
-  await expect.poll(() => preguntasGuardadas(id!)).toEqual([texto + ' · aprobacion'])
+  await expect.poll(() => preguntasGuardadas(id!)).toEqual([...antes, texto + ' · aprobacion'])
 
   // Es una edición más: se deshace, y el botón vuelve a servir.
   await page.keyboard.press('Control+z')
   await expect(pregunta).toHaveCount(0)
   await expect(copiar).not.toHaveAttribute('aria-disabled')
-  await expect.poll(() => preguntasGuardadas(id!)).toEqual([])
+  await expect.poll(() => preguntasGuardadas(id!)).toEqual(antes)
   // La sección es de solo lectura: el comentario sigue ahí.
   await expect(item).toContainText('Falta el paso de conciliación bancaria')
 })
