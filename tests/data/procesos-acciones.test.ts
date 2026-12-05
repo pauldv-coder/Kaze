@@ -280,7 +280,11 @@ describe('enviarARevisionAction', () => {
     comoMiembro()
     expect(await enviarARevisionAction(p.id, 'asis', p.rev, { ...SEL, final: [] }, SVG)).toEqual({ ok: false, bloqueos: ['sin_final'] })
     expect(await enviarARevisionAction(p.id, 'tobe', p.rev, SEL, SVG)).toEqual({ ok: false, error: 'sin_version' })
-    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, null)).toMatchObject({ ok: true })
+    // Sin SVG, `diagrama` (spec §6.5, revisión de la 7.1): no se envía sin diagrama, y nada cambia.
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, null)).toEqual({ ok: false, error: 'diagrama' })
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, '')).toEqual({ ok: false, error: 'diagrama' })
+    expect(await solicitudes(p.id)).toEqual([])
+    expect(await enviarARevisionAction(p.id, 'asis', p.rev, SEL, SVG)).toMatchObject({ ok: true })
   })
 
   it('si la capa de datos lanza, el error sale como genérico, devuelto', async () => {

@@ -7,6 +7,8 @@ import {
   enviarCopia, estadoEnvio, leerEnvio, SIN_CONTACTOS, type DiagramaCopia, type PasosEnvio, type RespuestaEnvio,
 } from '@/lib/captura/envio'
 import type { ResultadoExclusivo } from '@/lib/captura/guardado'
+import { MAX_SVG } from '@/lib/captura/svg'
+import { bytesUtf8 } from '@/lib/captura/svg-dibujo'
 import type { ProcesoVista } from '@/lib/captura/tipos'
 import { semillaPrototipo } from './_fixtures'
 
@@ -126,9 +128,9 @@ describe('leerEnvio: lo que ve el usuario tras `cola.exclusivo(rev => enviarARev
     expect(leer({ ok: false, error: 'no_existe' })).toEqual({ ok: false, recargar: false, error: 'No se envió As-Is v1 a revisión: ' + TEXTO_MOTIVO.no_existe + '.' })
     expect(leer({ ok: false, error: 'invalido' })).toEqual({ ok: false, recargar: true, error: 'No se envió As-Is v1 a revisión: ' + TEXTO_MOTIVO.respuesta + '.' })
   })
-  it('diagrama y documento_grande: dicen qué pasó y no recargan', () => {
+  it('diagrama y documento_grande: dicen qué pasó y no recargan; el del diagrama no promete que reintentar sirva', () => {
     expect(leer({ ok: false, error: 'diagrama' })).toEqual({ ok: false, recargar: false,
-      error: 'No se envió As-Is v1 a revisión: el diagrama no se pudo preparar. Vuelve a intentarlo.' })
+      error: 'No se envió As-Is v1 a revisión: el servidor no aceptó el dibujo de su diagrama.' })
     expect(leer({ ok: false, error: 'documento_grande' })).toEqual({ ok: false, recargar: false,
       error: 'No se envió As-Is v1 a revisión: el proceso es demasiado grande para enviarlo. Acorta los textos más largos.' })
   })
@@ -159,10 +161,13 @@ describe('leerEnvio: lo que ve el usuario tras `cola.exclusivo(rev => enviarARev
     expect(leerEnvio({ ok: false, motivo: 'estructura' }, {}, e)).toEqual({ ok: false, recargar: false,
       error: 'No se envió As-Is v1 a revisión: tus cambios pendientes no se pudieron guardar (' + TEXTO_MOTIVO.estructura + ').' })
   })
-  it('sin conexión (al vaciar o en la acción): no se envió; se recarga por si la acción llegó', () => {
-    const r = { ok: false, recargar: true, error: 'Sin conexión: no se envió As-Is v1 a revisión. Vuelve a intentarlo cuando vuelva la conexión.' }
-    expect(leerEnvio({ ok: false, motivo: 'sin_conexion' }, {}, e)).toEqual(r)
-    expect(leerEnvio('sin_red', {}, e)).toEqual(r)
+  it('sin conexión al vaciar: la acción no corrió, así que no se envió', () => {
+    expect(leerEnvio({ ok: false, motivo: 'sin_conexion' }, {}, e)).toEqual({ ok: false, recargar: true,
+      error: 'Sin conexión: no se envió As-Is v1 a revisión. Vuelve a intentarlo cuando vuelva la conexión.' })
+  })
+  it('sin conexión en la acción: no se sabe si llegó (pudo correr); se recarga y el aviso pide «Actualizar» (A-M3)', () => {
+    expect(leerEnvio('sin_red', {}, e)).toEqual({ ok: false, recargar: true, dudoso: true,
+      error: 'Sin conexión: no sabemos si As-Is v1 llegó a enviarse a revisión. Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.' })
   })
   it('la copia cambió antes de la acción: no se envió, sin recargar', () => {
     expect(leerEnvio(okCola, { cambio: true }, e)).toEqual({ ok: false, recargar: false,
@@ -275,6 +280,18 @@ describe('enviarCopia: la revisión, el SVG y la acción son de la copia exacta 
     expect(log.fijado).toEqual([7])
   })
 
+  it('sin editor (se fue: `vigente()` da null) no envía, ni antes de tomar la cola ni al tenerla', async () => {
+    const a = pasos()
+    a.p.vigente = () => null
+    expect(await enviarCopia(a.p)).toMatchObject({ ok: false })
+    expect(a.log.exclusivo).toBe(0)
+    const b = pasos()
+    b.p.vigente = () => (b.log.exclusivo > 0 ? null : b.p.copia)
+    expect(await enviarCopia(b.p)).toMatchObject({ ok: false })
+    expect(b.log.enviado).toEqual([])
+    expect(b.log.fijado).toEqual([7])
+  })
+
   it('si la copia ya cambió antes de tomar la cola, ni siquiera la toma', async () => {
     const otra = semilla()
     const { p, log } = pasos()
@@ -292,12 +309,55 @@ describe('enviarCopia: la revisión, el SVG y la acción son de la copia exacta 
   it('un corte de red se vuelve el aviso de sin conexión; cualquier otra excepción (la navegación) se propaga', async () => {
     const corte = pasos({ enviar: async () => { throw new TypeError('Failed to fetch') } })
     corte.p.exclusivo = async fn => { await fn(7); return { ok: true, rev: 7 } }
-    expect(await enviarCopia(corte.p)).toEqual({ ok: false, recargar: true,
-      error: 'Sin conexión: no se envió As-Is v1 a revisión. Vuelve a intentarlo cuando vuelva la conexión.' })
+    expect(await enviarCopia(corte.p)).toEqual({ ok: false, recargar: true, dudoso: true,
+      error: 'Sin conexión: no sabemos si As-Is v1 llegó a enviarse a revisión. Cuando vuelva la conexión, pulsa «Actualizar» para ver su estado.' })
     const nav = new Error('NEXT_REDIRECT')
     const otra = pasos({ enviar: async () => { throw nav } })
     otra.p.exclusivo = async fn => { await fn(7); return { ok: true, rev: 7 } }
     await expect(enviarCopia(otra.p)).rejects.toBe(nav)
+  })
+
+  it('el SVG que viaja va sin las capas de interacción de bpmn-js (I1 de la revisión, spec §6.5)', async () => {
+    const dibujo = '<svg><g class="djs-element djs-shape" data-element-id="Act_1" style="display: block;"><g class="djs-visual"><text>Hola</text></g>' +
+      '<rect class="djs-hit djs-hit-all" width="9"/><rect class="djs-outline" width="9"/></g></svg>'
+    const { p, log } = pasos({ dibujar: async () => dibujo })
+    expect(await enviarCopia(p)).toEqual({ ok: true })
+    expect(log.enviado.map(x => x.svg)).toEqual(['<svg><g class="djs-element djs-shape"><g class="djs-visual"><text>Hola</text></g></g></svg>'])
+  })
+
+  describe('el tope del SVG (MAX_SVG, en bytes UTF-8 y ya sin las capas) se mira en el cliente, antes de tomar la cola', () => {
+    const grande = (relleno: string, n: number) => '<svg><text>' + relleno.repeat(n) + '</text></svg>'
+    const MARCO = bytesUtf8(grande('', 0))
+    const texto = (mb: string) => 'No se puede enviar As-Is v1 a revisión: su diagrama pesa ' + mb + ' MB y el máximo es 2 MB. Para enviarlo, divide el proceso en otros más pequeños.'
+
+    it('por encima: no se envía, con su mensaje (sin «Vuelve a intentarlo») y el peso redondeado hacia arriba', async () => {
+      const { p, log } = pasos({ dibujar: async () => grande('a', MAX_SVG - MARCO + 1) })
+      expect(await enviarCopia(p)).toEqual({ ok: false, recargar: false, error: texto('2,1') })
+      expect(log.exclusivo).toBe(0)
+      expect(log.enviado).toEqual([])
+      const b = pasos({ dibujar: async () => grande('a', Math.round(2.45 * 1024 * 1024)) })
+      expect(await enviarCopia(b.p)).toEqual({ ok: false, recargar: false, error: texto('2,5') })
+    })
+    it('justo en el tope, se envía', async () => {
+      const { p, log } = pasos({ dibujar: async () => grande('a', MAX_SVG - MARCO) })
+      expect(await enviarCopia(p)).toEqual({ ok: true })
+      expect(bytesUtf8(log.enviado[0].svg)).toBe(MAX_SVG)
+    })
+    it('cuenta bytes, no caracteres', async () => {
+      const n = Math.ceil((MAX_SVG - MARCO) / 2) + 1                  // «ñ» son 2 bytes: menos caracteres que el tope
+      expect(grande('ñ', n).length).toBeLessThan(MAX_SVG)
+      const { p, log } = pasos({ dibujar: async () => grande('ñ', n) })
+      expect(await enviarCopia(p)).toMatchObject({ ok: false, error: texto('2,1') })
+      expect(log.exclusivo).toBe(0)
+    })
+    it('cuenta lo que viaja: un dibujo que solo pasa del tope por sus capas de interacción se envía', async () => {
+      const capas = '<rect class="djs-hit djs-hit-all" x="0" y="0" width="100" height="80" style="fill: none; stroke-opacity: 0; stroke: white; stroke-width: 15px;"/>'
+      const dibujo = '<svg><text>Hola</text>' + capas.repeat(Math.ceil(MAX_SVG / capas.length) + 1) + '</svg>'
+      expect(bytesUtf8(dibujo)).toBeGreaterThan(MAX_SVG)
+      const { p, log } = pasos({ dibujar: async () => dibujo })
+      expect(await enviarCopia(p)).toEqual({ ok: true })
+      expect(log.enviado[0].svg).toBe('<svg><text>Hola</text></svg>')
+    })
   })
 
   it('la selección que viaja es la podada (sin quien ya no está en los contactos de esta copia)', async () => {

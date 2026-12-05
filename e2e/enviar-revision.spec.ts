@@ -4,13 +4,18 @@ import {
   leerProcesoE2E, numerosE2E, retirarE2E, solicitudesE2E,
 } from './_datos'
 import { controlarWorkers } from './_workers'
+import { cortarAccion, esAccion, registrarAcciones, retenerAccion } from './_acciones'
+import { idDeAccion } from './_datos'
 import type { Version } from '@/lib/captura/tipos'
 
 /* Task 7.1 · «Enviar a revisión» desde la pestaña Aprobación (spec §6.1). Lo que es de esta tarea: la puerta (los
    bloqueos del prototipo y el aviso de sin correo), que la revisión que bloquea es la de la copia que se envía y no
    la del editor (la lección de la 6.3), el envío (la versión queda en revisión, la pestaña recarga la solicitud, el
    Word la encuentra y deshacer no toca lo enviado) y el conflicto de rev. Los escenarios K1–K8 de punta a punta son
-   de la 7.7. Cada prueba crea su proceso y lo borra con sus solicitudes. Corre en los dos proyectos. */
+   de la 7.7. Cada prueba crea su proceso y lo borra con sus solicitudes. Corre en los dos proyectos.
+   Fix round 1: el tope del SVG en el cliente, lo que el editor hace mientras el envío viaja (retenido en la red) y
+   cuando la recarga de después falla, la recarga de la pestaña al montarse y «Volver» a medio envío. Retener o cortar
+   una acción necesita su id del manifiesto del build: corre contra `next start`. */
 
 let id: string | null = null
 test.afterEach(async () => { if (id) await borrarProcesoE2E(id); id = null })
@@ -28,6 +33,43 @@ const tieneMotivo = async (page: Page, motivo: string) => {
   await expect(enviar(page)).toHaveAccessibleDescription(motivo)
 }
 const nombreFase = (page: Page, fase: string) => page.getByRole('region', { name: fase }).getByRole('textbox', { name: 'Nombre de la fase' })
+const nombresFase = (page: Page) => page.getByRole('textbox', { name: 'Nombre de la fase' })
+const contenido = (page: Page) => page.locator('.captura .contenido')
+const cta = (page: Page) => page.getByRole('button', { name: 'Exportar documento' })
+const errorEnvio = (page: Page) => page.locator('.aprob-prep').getByRole('alert')
+const AVISO_CONFLICTO = 'Alguien más actualizó este proceso: ves la versión más reciente.'
+const fasesGuardadas = async (procesoId: string) =>
+  ((await leerProcesoE2E(procesoId)).documento as unknown as { versiones: { asis: Version } }).versiones.asis.fases.map(f => f.nombre)
+
+/** Todo lo que pasa por el brindis desde ahora, aunque dure poco (un MutationObserver en la página: sobrevive a las
+ *  navegaciones de cliente, así que ve también el editor que Atrás restaura de la caché). */
+async function registrarBrindis(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const vistos: string[] = []
+    Object.assign(window, { __brindis: vistos })
+    new MutationObserver(() => {
+      const t = document.querySelector('.brindis')?.textContent ?? ''
+      if (t && vistos[vistos.length - 1] !== t) vistos.push(t)
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  return () => page.evaluate(() => (window as unknown as { __brindis: string[] }).__brindis.slice())
+}
+
+/** Un BPMN mínimo cuyo dibujo pasa de 2 MB aun sin las capas de interacción: dos tareas y un conector en zigzag de `n`
+ *  puntos (su trazo, con las esquinas redondeadas, es casi todo el SVG). bpmn-js lo dibuja en menos de un segundo; un
+ *  nombre enorme tardaría minutos (el ajuste de líneas mide cada una). */
+function xmlConRutaLarga(n: number): string {
+  const puntos: string[] = []
+  for (let i = 0; i < n; i++) puntos.push(`<di:waypoint x="${100 + (i >> 1) * 7}" y="${i & 1 ? 300 : 40}"/>`)
+  return '<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+    'xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" ' +
+    'xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="D" targetNamespace="http://bpmn.io/schema/bpmn">' +
+    '<bpmn:process id="P"><bpmn:task id="A" name="A"/><bpmn:task id="B" name="B"/><bpmn:sequenceFlow id="F" sourceRef="A" targetRef="B"/></bpmn:process>' +
+    '<bpmndi:BPMNDiagram id="BD"><bpmndi:BPMNPlane id="BP" bpmnElement="P">' +
+    '<bpmndi:BPMNShape id="A_di" bpmnElement="A"><dc:Bounds x="0" y="0" width="100" height="80"/></bpmndi:BPMNShape>' +
+    `<bpmndi:BPMNShape id="B_di" bpmnElement="B"><dc:Bounds x="${100 + (n >> 1) * 7 + 50}" y="0" width="100" height="80"/></bpmndi:BPMNShape>` +
+    `<bpmndi:BPMNEdge id="F_di" bpmnElement="F">${puntos.join('')}</bpmndi:BPMNEdge></bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>`
+}
 
 /** Las server actions de la página (llevan la cabecera `next-action`): las que terminaron y las que viajan. */
 function contarAcciones(page: Page) {
@@ -139,13 +181,20 @@ test('enviar: lo pendiente se guarda antes, la versión queda en revisión con s
   page.on('pageerror', e => errores.push(e.message))
   id = await crearProcesoE2E('E2E · Enviar')
   const antes = await numerosE2E(id)
+  const orden = registrarAcciones(page, ['guardarProcesoAction', 'enviarARevisionAction'])
   await page.goto(`/procesos/${id}?tab=fases`)
-  // Un cambio que todavía no se guardó cuando se pulsa «Enviar»: sale antes, y la fotografía lo lleva.
+  // Un cambio cuyo guardado sigue en la red cuando se pulsa «Enviar» (retenido): el envío lo espera, y la fotografía
+  // lo lleva.
+  const guardado = await retenerAccion(page, 'guardarProcesoAction')
   await nombreFase(page, 'Fase 1: Preparación').fill('Alistamiento')
   await nombreFase(page, 'Fase 1: Preparación').press('Tab')
+  await expect.poll(() => guardado.retenidas).toBe(1)
   await pestana(page, 'Aprobación').click()
   await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
   await enviar(page).click()
+  await page.waitForTimeout(1500)
+  expect(orden).toEqual(['guardarProcesoAction>'])
+  guardado.soltar()
 
   const titulo = page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })
   await expect(titulo).toBeVisible()
@@ -166,6 +215,8 @@ test('enviar: lo pendiente se guarda antes, la versión queda en revisión con s
   expect(s.diagrama_svg).toContain('Alistamiento')
   expect(JSON.stringify(s.fotografia)).toContain('Alistamiento')
   expect((await numerosE2E(id)).rev).toBeGreaterThanOrEqual(antes.rev + 2)   // el guardado y el envío
+  // El envío salió cuando el guardado volvió, una sola vez.
+  expect(orden).toEqual(['guardarProcesoAction>', '<guardarProcesoAction', 'enviarARevisionAction>', '<enviarARevisionAction'])
 
   // Deshacer no cruza la versión enviada (4.12): lo dice y no cambia nada.
   await page.keyboard.press('Control+z')
@@ -190,17 +241,19 @@ test('conflicto: otra persona guardó antes; no se envía, se ve lo suyo y el si
   const acciones = contarAcciones(page)
   await abrirAprobacion(page, id)
   await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
-  // La comprobación del rev al montar el editor y la recarga de la pestaña ya volvieron: lo de la otra persona no
-  // llega con ellas (se adoptaría antes de pulsar) sino con el envío.
-  await expect.poll(() => acciones.terminadas()).toBeGreaterThanOrEqual(2)
+  // La comprobación del rev al montar el editor ya volvió (la pestaña no recarga en la primera carga: lo trajo la
+  // página): lo de la otra persona no llega con ella (se adoptaría antes de pulsar) sino con el envío.
+  await expect.poll(() => acciones.terminadas()).toBeGreaterThanOrEqual(1)
   await expect.poll(() => acciones.enVuelo()).toBe(0)
   await guardarComoOtroE2E(id, { objetivo: 'Objetivo escrito por otra persona' })
   await enviar(page).click()
-  await expect(brindis(page)).toContainText('Alguien más actualizó este proceso: no se envió As-Is v1 a revisión. Vuelve a intentarlo.')
+  const conflicto = 'Alguien más actualizó este proceso: no se envió As-Is v1 a revisión. Vuelve a intentarlo.'
+  await expect(brindis(page)).toContainText(conflicto)
   expect(await solicitudesE2E(id)).toEqual([])
-  // Lo de la otra persona entra (nada propio en juego) y el foco vuelve al botón.
+  // Lo de la otra persona entra (nada propio en juego) y el foco vuelve al botón; el error queda junto a él.
   await expect(page.locator('.kz-head__sub')).toHaveText('Objetivo escrito por otra persona')
   await expect(enviar(page)).toBeFocused()
+  await expect(errorEnvio(page)).toHaveText(conflicto)
   await expect(estadoCabecera(page)).toHaveText('Borrador')
   await enviar(page).click()
   await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeVisible()
@@ -232,4 +285,192 @@ test('la pestaña recarga la solicitud al volver a ella y con «Actualizar» (co
   await expect(estadoCabecera(page)).toHaveText('Aprobado')
   await expect(page.getByRole('heading', { name: 'Versiones aprobadas' })).toBeVisible()
   await expect(page.getByText(/As-Is v1 · aprobada el .+ por Rosa Álvarez \(Jefe de contabilidad\) y Laura Gómez \(Gerente financiera\), con el visto bueno de Marta Ríos \(Analista contable\) y Carlos Méndez \(Jefe de tesorería\)/)).toBeVisible()
+})
+
+test('un diagrama que aun sin sus capas de interacción pasa de 2 MB no se envía: lo dice junto al botón, sin llamar a la acción', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar diagrama grande')
+  const antes = await numerosE2E(id)
+  const w = await controlarWorkers(page)
+  const orden = registrarAcciones(page, ['enviarARevisionAction'])
+  await page.goto(`/procesos/${id}?tab=fases`)
+  await expect(nombreFase(page, 'Fase 1: Preparación')).toBeVisible()
+  // Desde aquí, el diagrama que trae un worker es el de la ruta larga: el de la pestaña, que es el que se dibuja.
+  await w.cambiarXml(xmlConRutaLarga(27_000))
+  await pestana(page, 'Aprobación').click()
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled', { timeout: 30_000 })
+  await enviar(page).click()
+  const grande = /^No se puede enviar As-Is v1 a revisión: su diagrama pesa 2,\d MB y el máximo es 2 MB\. Para enviarlo, divide el proceso en otros más pequeños\.$/
+  await expect(errorEnvio(page)).toHaveText(grande, { timeout: 30_000 })
+  await expect(brindis(page)).toHaveText(grande)
+  await expect(enviar(page)).toBeFocused()
+  // El brindis se va; el error junto al botón se queda.
+  await expect(brindis(page)).toHaveText('', { timeout: 10_000 })
+  await expect(errorEnvio(page)).toHaveText(grande)
+  expect(orden).toEqual([])
+  expect(await solicitudesE2E(id)).toEqual([])
+  expect((await numerosE2E(id)).rev).toBe(antes.rev)
+})
+
+test('mientras el envío viaja: el contenido inerte, deshacer y rehacer no hacen nada, la cabecera no exporta y el estado se anuncia fuera', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar en vuelo')
+  await page.goto(`/procesos/${id}?tab=fases`)
+  // Algo que deshacer (Alistamiento) y algo que rehacer (Conteo, deshecho).
+  await nombresFase(page).nth(0).fill('Alistamiento')
+  await nombresFase(page).nth(0).press('Tab')
+  await nombresFase(page).nth(1).fill('Conteo')
+  await nombresFase(page).nth(1).press('Tab')
+  await expect(nombresFase(page).nth(1)).toHaveValue('Conteo')
+  await page.getByRole('button', { name: 'Deshacer (Ctrl+Z)' }).click()
+  await expect(nombresFase(page).nth(1)).toHaveValue('Cuadre')
+  await expect(brindis(page)).toHaveText('', { timeout: 10_000 })
+
+  await pestana(page, 'Aprobación').click()
+  const envio = await retenerAccion(page, 'enviarARevisionAction')
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  await expect.poll(() => envio.retenidas).toBe(1)
+  await expect(contenido(page)).toHaveAttribute('inert', '')
+  // El estado, en una región viva FUERA del contenido inerte (dentro no se anunciaría).
+  await expect(page.getByRole('status').filter({ hasText: 'Enviando a revisión…' })).toBeVisible()
+  await expect(contenido(page).getByText('Enviando a revisión…')).toHaveCount(0)
+  // La cabecera sigue viva: exportar, deshacer y el historial, apagados con su motivo.
+  await expect(cta(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(cta(page)).toHaveAccessibleDescription('Enviando a revisión…')
+  await cta(page).click({ force: true })
+  await expect(page.getByRole('dialog', { name: 'Exportar documento del proceso' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Deshacer (Ctrl+Z)' })).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByRole('button', { name: 'Historial' })).toHaveAttribute('aria-disabled', 'true')
+  // Las pestañas también están fuera: en Fases, ni el teclado ni un clic cambian nada.
+  await pestana(page, 'Fases').click()
+  await expect(nombresFase(page).nth(0)).toHaveValue('Alistamiento')
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+y')
+  await nombresFase(page).nth(2).click({ force: true })
+  await page.keyboard.type('X')
+  await page.waitForTimeout(600)
+  await expect(nombresFase(page)).toHaveValues(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+  await expect(brindis(page)).toHaveText('')
+
+  envio.soltar()
+  await expect(page.getByText('As-Is v1 está en revisión: nadie la edita mientras los aprobadores la leen.', { exact: false })).toBeVisible()
+  await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  await expect(page.getByRole('status').filter({ hasText: 'Enviando a revisión…' })).toHaveCount(0)
+  await expect(cta(page)).not.toHaveAttribute('aria-disabled')
+  const [s] = await solicitudesE2E(id)
+  const enviadas = (s.fotografia as { version: { fases: { nombre: string }[] } }).version.fases.map(f => f.nombre)
+  expect(enviadas).toEqual(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+  await page.waitForTimeout(1200)
+  expect(await fasesGuardadas(id)).toEqual(['Alistamiento', 'Cuadre', 'Cierre', 'Seguimiento'])
+})
+
+test('una recarga de la pestaña que vuelve a medio envío, sin cambios, no lo frena (la copia sigue siendo la misma)', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar con recarga en vuelo')
+  await page.goto(`/procesos/${id}?tab=fases`)
+  await expect(nombreFase(page, 'Fase 1: Preparación')).toBeVisible()
+  const recarga = await retenerAccion(page, 'recargarProcesoAction')
+  // Un cambio pendiente: su guardado sale detrás de la recarga retenida (de a una), así que el envío espera a las dos.
+  await nombreFase(page, 'Fase 1: Preparación').fill('Alistamiento')
+  await nombreFase(page, 'Fase 1: Preparación').press('Tab')
+  await pestana(page, 'Aprobación').click()
+  await expect.poll(() => recarga.retenidas).toBe(1)
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  await expect(contenido(page)).toHaveAttribute('inert', '')
+  recarga.soltar()
+  await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeVisible()
+  const [s] = await solicitudesE2E(id)
+  expect(s.estado).toBe('revision')
+  expect(JSON.stringify(s.fotografia)).toContain('Alistamiento')
+})
+
+test('si la recarga tras enviar falla, la versión se ve en revisión igual: el chip, la tarjeta sin la solicitud y ninguna edición', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar sin recarga')
+  const recarga = await cortarAccion(page, 'recargarProcesoAction')
+  const envio = idDeAccion('enviarARevisionAction')
+  // La recarga que sigue al envío cae como un corte de red.
+  page.on('request', r => { if (esAccion(r, envio)) recarga.cortar(1) })
+  await page.goto(`/procesos/${id}?tab=fases`)
+  await nombreFase(page, 'Fase 1: Preparación').fill('Alistamiento')
+  await nombreFase(page, 'Fase 1: Preparación').press('Tab')
+  await pestana(page, 'Aprobación').click()
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  const titulo = page.getByRole('heading', { name: 'En revisión', exact: true })
+  await expect(titulo).toBeVisible()
+  await expect(titulo).toBeFocused()
+  expect(recarga.cortadas()).toBe(1)
+  await expect(page.getByText('No pudimos traer la solicitud de As-Is v1. Actualiza para verla.')).toBeVisible()
+  await expect(estadoCabecera(page)).toHaveText('En revisión')
+  // Deshacer el cambio de la fase no entra: la versión está en revisión.
+  await page.keyboard.press('Control+z')
+  await expect(brindis(page)).toContainText('Esta versión está en revisión: crea una versión nueva para editarla.')
+  await page.waitForTimeout(1200)
+  expect((await fasesGuardadas(id))[0]).toBe('Alistamiento')
+  // «Actualizar», ya con red, trae la solicitud.
+  await page.getByRole('button', { name: 'Actualizar' }).click()
+  await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeVisible()
+  await expect(panel(page).getByRole('heading', { name: 'Aprobación de As-Is v1' })).toBeVisible()
+})
+
+test('«Volver» mientras el envío espera lo pendiente: lo pendiente se guarda, el envío no sale y no hay errores', async ({ page }) => {
+  const errores: string[] = []
+  page.on('pageerror', e => errores.push(e.message))
+  page.on('console', m => { if (m.type() === 'error') errores.push(m.text()) })
+  id = await crearProcesoE2E('E2E · Enviar y volver')
+  const orden = registrarAcciones(page, ['enviarARevisionAction'])
+  await page.goto(`/procesos/${id}?tab=fases`)
+  const guardado = await retenerAccion(page, 'guardarProcesoAction')
+  await nombreFase(page, 'Fase 1: Preparación').fill('Alistamiento')
+  await nombreFase(page, 'Fase 1: Preparación').press('Tab')
+  await expect.poll(() => guardado.retenidas).toBe(1)
+  await pestana(page, 'Aprobación').click()
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
+  await enviar(page).click()
+  await expect(contenido(page)).toHaveAttribute('inert', '')
+  await page.locator('.kz-head__crumbs').getByRole('button', { name: 'Captura de procesos' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Captura de procesos' })).toBeVisible()
+  guardado.soltar()
+  // Desmontar no es descartar: lo pendiente entra. El envío, no.
+  await expect.poll(async () => (await fasesGuardadas(id!))[0], { timeout: 15_000 }).toBe('Alistamiento')
+  await page.waitForTimeout(1500)
+  expect(orden).toEqual([])
+  expect(await solicitudesE2E(id)).toEqual([])
+  expect(errores).toEqual([])
+})
+
+test('la pestaña no recarga en la primera carga del editor (lo trajo la página), sí al volver a ella', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Enviar primera carga')
+  const orden = registrarAcciones(page, ['revisionProcesoAction', 'recargarProcesoAction'])
+  await abrirAprobacion(page, id)
+  await expect.poll(() => orden.includes('<revisionProcesoAction')).toBe(true)
+  await page.waitForTimeout(1000)
+  expect(orden.filter(x => x.includes('recargarProcesoAction'))).toEqual([])
+  await pestana(page, 'Resumen').click()
+  await pestana(page, 'Aprobación').click()
+  await expect.poll(() => orden.filter(x => x === '<recargarProcesoAction').length).toBe(1)
+})
+
+test('Atrás a la pestaña Aprobación con una escritura propia más nueva: se concilia en silencio, sin «Alguien más actualizó…»', async ({ page }) => {
+  const nombre = 'E2E · Enviar tras Atrás'
+  id = await crearProcesoE2E(nombre)
+  // Lista → editor por un enlace: así Atrás restaura el editor de la caché del router, con el `inicial` de esta carga.
+  await page.goto('/procesos')
+  await page.getByRole('link', { name: nombre, exact: true }).click()
+  const objetivo = page.getByLabel('Objetivo', { exact: true })
+  await expect(objetivo).toBeVisible()
+  await objetivo.fill('Objetivo antes de salir')
+  await objetivo.press('Tab')
+  await expect(page.locator('.kz-head .kz-save__txt')).toHaveText('Guardado · ahora', { timeout: 10_000 })
+  await pestana(page, 'Aprobación').click()
+  await expect(enviar(page)).toBeVisible()
+  await page.locator('.kz-head__crumbs').getByRole('button', { name: 'Captura de procesos' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Captura de procesos' })).toBeVisible()
+  const vistos = await registrarBrindis(page)
+  await page.goBack()
+  await expect(pestana(page, 'Aprobación')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.kz-head__sub')).toHaveText('Objetivo antes de salir')
+  await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  await page.waitForTimeout(1500)
+  expect(await vistos()).not.toContain(AVISO_CONFLICTO)
+  await expect(enviar(page)).not.toHaveAttribute('aria-disabled')
 })

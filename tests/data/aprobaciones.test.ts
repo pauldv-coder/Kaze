@@ -184,7 +184,7 @@ describe('enviarARevision', () => {
     expect((await persona(r.solicitudId, CODIGOS.rosa)).nombre).toBe('Sin nombre')
   })
 
-  it('guarda el SVG saneado; uno que no se puede sanear es error diagrama y no envía nada', async () => {
+  it('guarda el SVG saneado; uno que no se puede sanear, o ninguno, es error diagrama y no envía nada', async () => {
     const p = await crearProcesoPrueba()
     const r = await enviado(p)
     const svg = (await solicitud(r.solicitudId)).diagrama_svg!
@@ -192,11 +192,14 @@ describe('enviarARevision', () => {
     expect(svg).toContain('<rect')
     const q = await crearProcesoPrueba()
     expect(await enviar(q, { svg: '<html><script>alert(1)</script></html>' })).toEqual({ ok: false, error: 'diagrama' })
+    // Sin SVG no se envía (spec §6.5, revisión de la 7.1): no hay envío sin diagrama.
+    expect(await enviar(q, { svg: null })).toEqual({ ok: false, error: 'diagrama' })
+    expect(await enviar(q, { svg: '' })).toEqual({ ok: false, error: 'diagrama' })
     expect(await solicitudesDe(q.id)).toBe(0)
     expect((await fila(q.id)).rev).toBe(q.rev)
-    // Sin SVG (no se pudo renderizar) se envía sin diagrama.
-    const s = await enviado(q, { svg: null })
-    expect((await solicitud(s.solicitudId)).diagrama_svg).toBeNull()
+    // El mismo proceso, con un SVG bueno, entra.
+    const s = await enviado(q)
+    expect((await solicitud(s.solicitudId)).diagrama_svg).toContain('<rect')
   })
 
   it('rechaza rev viejo, versión sin número, versión abierta y versión aprobada', async () => {

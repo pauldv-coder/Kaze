@@ -5,6 +5,7 @@ import {
 } from './_datos'
 import { entradasZip, leerEntradaZip, parrafosDocx, titulosDocx } from './_zip'
 import { controlarWorkers } from './_workers'
+import { retenerAccion } from './_acciones'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import type { ArchivoFormato, Version } from '@/lib/captura/tipos'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -53,21 +54,6 @@ async function abrir(page: Page, id: string) {
   await cta(page).click()
   await expect(modal(page)).toBeVisible()
   await sinDesborde(page)
-}
-
-/** Retiene la llamada a la acción `nombre` (POST con `next-action`, el id del manifiesto del build) hasta `soltar()`. */
-async function retenerAccion(page: Page, nombre: string) {
-  const accion = idDeAccion(nombre)
-  let soltar!: () => void
-  const suelto = new Promise<void>(r => { soltar = r })
-  const estado = { retenidas: 0, soltar: () => soltar() }
-  await page.route(u => u.pathname.startsWith('/procesos/'), async route => {
-    if (route.request().method() !== 'POST' || route.request().headers()['next-action'] !== accion) return route.fallback()
-    estado.retenidas++
-    await suelto
-    await route.continue()
-  })
-  return estado
 }
 
 /* El editor, para el escenario de la copia que se exporta (I1 de la revisión de 6.2+6.3). */
