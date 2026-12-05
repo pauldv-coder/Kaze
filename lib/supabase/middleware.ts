@@ -46,7 +46,9 @@ export async function updateSession(request: NextRequest) {
   // con esa cabecera llega a él sin sesión. También empieza por su guardia (lo vigila el mismo test).
   const esServerAction = request.method === 'POST' && request.headers.has('next-action')
   // Con frontera: /loginx… o /authx… no son las rutas públicas (el matcher de proxy.ts tiene la misma).
-  const esPublica = path === '/login' || path.startsWith('/login/') || path.startsWith('/auth/')
+  // /aprobar/… (Task 7.5): la página de quien aprueba, sin cuenta. El matcher ya la deja fuera del proxy; esto
+  // es la defensa doble, por si alguien lo cambia. Su acceso lo exige la capa (lib/data/aprobacion-publica.ts).
+  const esPublica = path === '/login' || path.startsWith('/login/') || path.startsWith('/auth/') || path.startsWith('/aprobar/')
 
   if (!user && !esServerAction && !esPublica) {
     const url = request.nextUrl.clone()
