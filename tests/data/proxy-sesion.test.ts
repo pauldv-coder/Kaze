@@ -68,6 +68,23 @@ describe('updateSession sin sesión', () => {
     aLogin(await pedir('/auth'))
     aLogin(await pedir('/authorizacion/x'))
   })
+
+  /* Task 7.5 · /aprobar/[token] es pública: quien aprueba no tiene cuenta. El matcher de proxy.ts ya la
+     deja fuera; esto es la defensa doble (si alguien cambia el matcher, /aprobar sigue sin exigir sesión). */
+  it('/aprobar/… no redirige sin sesión, con cualquier método', async () => {
+    const token = 'A'.repeat(32)
+    sigue(await pedir(`/aprobar/${token}`))
+    sigue(await pedir('/aprobar/x'))
+    sigue(await pedir(`/aprobar/${token}`, { method: 'POST', headers: { 'next-action': '7f00', 'content-type': 'text/plain;charset=UTF-8' } }))
+    sigue(await pedir(`/aprobar/${token}`, { method: 'POST' }))
+  })
+
+  it('pero /aprobarx…, /aprobar-falso/… o /aprobar a secas no son /aprobar/: van a /login', async () => {
+    aLogin(await pedir('/aprobarx'))
+    aLogin(await pedir('/aprobar'))
+    aLogin(await pedir('/aprobar-falso/procesos'))
+    aLogin(await pedir('/aprobaciones/x'))
+  })
 })
 
 /* El matcher de proxy.ts decide si el proxy corre. Se comprueba con la utilidad de Next, que compila el
@@ -81,6 +98,14 @@ describe('matcher de proxy.ts', () => {
 
   it('corre en lo que solo EMPIEZA como login o auth', () => {
     for (const u of ['/loginx', '/login-falso/procesos', '/authx', '/auth', '/authorizacion/x']) expect(corre(u), u).toBe(true)
+  })
+
+  it('no corre en /aprobar/… (Task 7.5: la página pública de quien aprueba)', () => {
+    for (const u of [`/aprobar/${'A'.repeat(32)}`, '/aprobar/x', '/aprobar/x?y=1', '/aprobar/x/y']) expect(corre(u), u).toBe(false)
+  })
+
+  it('corre en lo que solo EMPIEZA como aprobar', () => {
+    for (const u of ['/aprobarx', '/aprobar', '/aprobar-falso/procesos', '/aprobaciones/x']) expect(corre(u), u).toBe(true)
   })
 
   it('corre en las páginas de la app', () => {
