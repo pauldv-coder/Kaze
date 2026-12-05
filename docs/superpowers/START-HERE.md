@@ -29,7 +29,7 @@
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
-| F7 Aprobación | 7.1–7.8 | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`: enviar, correos, seguimiento/registro/retiro, cambios pedidos; R1 con revisión adversarial y una ronda de arreglos cada bloque) — 1716 tests, 452 e2e. Sigue **7.5** |
+| F7 Aprobación | 7.1–7.8 | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 implementadas** (`814db12`…`4dac0b5`: ruta pública, página `/aprobar/[token]` y sus acciones), **falta su revisión combinada + adversarial (R1)** — 1767 tests, 458 e2e |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
 **Dónde va F2:**
@@ -710,9 +710,12 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
 ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.4 están cerradas
-(HEAD esperado: el commit que deja este prompt, o posterior). Sigue con la 7.5 + 7.6 (R1, ruta
-pública: implementador → revisión combinada + adversarial → arreglos → re-revisión si hubo
-Critical/Important), luego 7.7 (R2) y 7.8 (revisión de seguridad de F7). Mira en el ledger los
+(HEAD esperado: el commit que deja este prompt, o posterior). La 7.5 + 7.6 (R1, ruta pública)
+están implementadas (`814db12`…`4dac0b5`, informe `task-7.5-7.6-report.md`) y su paquete de revisión
+listo (`review-10859bf..4dac0b5.diff` en la carpeta del ledger): lanza la revisión combinada + la
+adversarial de seguridad, la ronda de arreglos (al mismo implementador si sigue vivo; si no, uno
+nuevo con el informe) y la re-revisión si hubo Critical/Important. Luego 7.7 (R2) y 7.8 (revisión
+de seguridad de F7); los encargos de 7.7–8.3 ya están extraídos en la carpeta del ledger. Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
