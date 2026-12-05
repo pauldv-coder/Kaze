@@ -27,7 +27,9 @@
      el enlace de la solicitud (`origen` + /aprobar/ + su token), el código y el correo GUARDADOS en la solicitud y la
      firma del usuario de la sesión. Sin correo guardado, el menú sale sin destinatario y una nota lo dice (el
      prototipo mandaba a agregarlo en el Resumen, pero la solicitud ya salió con lo que había). Aprobada, «Avisar a
-     los informados» (en CCO, con el Word adjunto a mano).
+     los informados» (en CCO, con el Word adjunto a mano). Fix round 1: cada «Enviar correo» lleva en su nombre a quién
+     va («Enviar correo a Marta Ríos», C-m2), y los pasos de la revisión vuelven a decir que los correos los prepara
+     quien envía (el paso 2 del prototipo, aprobar.jsx:242, sin la fotografía: C-m1).
    - Task 7.3 (§6.1 paso 5, §6.6): «Registrar a mano» (`RegistroManual`, aprobar.jsx:74-95) para cada persona pendiente
      de la etapa en curso, con la fecha de la respuesta (nueva: la de aprobacion_registrar, del día del envío, o del
      último visto bueno en la final, a hoy) y, si pide cambios, qué pidió (obligatorio: el motivo va junto a
@@ -35,7 +37,8 @@
      viajan el contenido queda `inert` (el editor dice el estado fuera; aquí, solo a la vista) y después la pestaña trae
      el proceso y sus solicitudes. El avance es el del prototipo (aprobar.jsx:128-142), con lo que trajo la recarga. Un
      error queda en el formulario (o junto a «Retirar de revisión») hasta el siguiente intento o hasta que «Actualizar»
-     traiga lo vigente (n2 de la 7.1: también el del envío). El foco: al abrir el formulario, a la decisión; al cerrarlo,
+     traiga Y aplique lo vigente (n2 de la 7.1: también el del envío; fix round 1, A-M3: con algo propio sin guardar y
+     otro rev en el servidor, la recarga deja las solicitudes pero no el estado, y eso no es «ya se sabe»). El foco: al abrir el formulario, a la decisión; al cerrarlo,
      al enlace que lo abrió; tras registrar o retirar, al título de la vista.
    - Task 7.4 (§6.9): el aviso de cambios pedidos lleva, con «Ver en el Resumen», a la sección «Cambios pedidos en la
      aprobación» del Resumen (con el foco en su título): allí se pasan a las preguntas. */
@@ -480,7 +483,10 @@ export function TabAprobacion({
       <div className="aprobacion">
         <section className="tarjeta aprob-pasos" aria-labelledby={idEnviar + '-pasos'}>
           <h2 className="tarjeta__t" id={idEnviar + '-pasos'} tabIndex={-1} ref={refTitulo}>{enCurso}</h2>
-          <p className="texto">Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.</p>
+          <ol className="aprob-pasos__l">
+            <li><span>Con <b>Enviar correo</b>, prepara el mensaje de cada persona (lleva su enlace y su código).</span></li>
+            <li><span>Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.</span></li>
+          </ol>
           <div className="kz-row">{botonActualizar}</div>
         </section>
         <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} acciones={x => (manual === x.id ? (
@@ -490,7 +496,7 @@ export function TabAprobacion({
             onCancelar={() => { setManual(null); setErrRegistro(null); foco.current = [idAMano(x), TITULO] }} />
         ) : (
           <>
-            <MenuCorreo avisar={avisar} copiado={COPIADO_INVITACION}
+            <MenuCorreo nombre={'Enviar correo a ' + x.nombre} avisar={avisar} copiado={COPIADO_INVITACION}
               correo={correoDePersona({ proceso: proc.nombre, codigoDoc: proc.codigoDoc, solicitud: ap, persona: x, origen, remitente: yo.nombre })} />
             {!x.correo && <span className="nota">{SIN_CORREO_ENVIO}</span>}
             <button type="button" id={idAMano(x)} className="kz-link" aria-label={'Registrar a mano la respuesta de ' + x.nombre}

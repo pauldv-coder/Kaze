@@ -27,7 +27,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Boton } from '@/components/kaze'
 import { ahora, avisos, fechaCorta, nuevoContacto, porPreguntar, tieneValor, uid, TIPOS_INICIO, TIPOS_REFERENCIA } from '@/lib/captura/modelo'
-import { cambiosPedidos, motivoCopiar, porCopiar } from '@/lib/captura/cambios-pedidos'
+import { cambiosPedidos, copiarAPreguntas, motivoCopiar, porCopiar } from '@/lib/captura/cambios-pedidos'
 import { PAPELES, codigoContacto, correoValido } from '@/lib/captura/aprobacion'
 import { TOPES } from '@/lib/captura/documento'
 import { listaDeTexto, topesResumen } from '@/lib/captura/editor'
@@ -75,13 +75,12 @@ export function TabResumen({
   }, [focoAncla])
   const copiarCambios = () => {
     if (motivoC) return
-    // Contra el documento de ahora (no el del render): ni repite ni pasa del tope.
+    // Contra el documento de ahora (no el del render): todas o ninguna, sin repetir (fix round 1 de la 7.2–7.4, C-m3). Si
+    // no copia, el cambio se rechaza con su motivo (ni paso en el deshacer, ni guardado) y no se dice que pasaron.
+    let motivo: string | null = null
     const entro = cambiar('Copió los cambios pedidos a las preguntas', p => {
-      for (const t of porCopiar(cambios, p.preguntas)) {
-        if (p.preguntas.length >= TOPES.lista) break
-        p.preguntas.push({ id: uid('q'), texto: t, origen: 'aprobacion', resuelta: false, fecha: ahora() })
-      }
-    }, { ficha: true })
+      motivo = copiarAPreguntas(p.preguntas, cambios, texto => ({ id: uid('q'), texto, origen: 'aprobacion', resuelta: false, fecha: ahora() }))
+    }, { ficha: true, rechazar: () => motivo })
     if (entro) avisar('Los cambios pedidos pasaron a las preguntas.')
   }
 

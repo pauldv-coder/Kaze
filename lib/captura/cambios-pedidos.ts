@@ -42,6 +42,18 @@ export function porCopiar(cambios: CambioPedido[], preguntas: { texto: string }[
   return faltan
 }
 
+/** «Copiar a preguntas» DENTRO de `cambiar`, contra las preguntas del momento (no las del render): todas las que faltan
+ *  o ninguna, como dice `motivoCopiar` (fix round 1 de la 7.2–7.4, C-m3). Agrega cada una con `nueva` y devuelve null;
+ *  si no copia, devuelve el motivo y deja la lista intacta (el `rechazar` del cambio: ni paso en el deshacer, ni
+ *  guardado, ni el aviso de que pasaron). */
+export function copiarAPreguntas<Q extends { texto: string }>(preguntas: Q[], cambios: CambioPedido[], nueva: (texto: string) => Q): string | null {
+  const faltan = porCopiar(cambios, preguntas)
+  const motivo = motivoCopiar(faltan, preguntas.length)
+  if (motivo !== null) return motivo
+  for (const t of faltan) preguntas.push(nueva(t))
+  return null
+}
+
 /** Por qué «Copiar a preguntas» no se puede pulsar, o null. Sin sitio para todas no copia ninguna: el tope es el
  *  de «Agregar» en las preguntas (`TOPES.lista`, que cuenta también las resueltas). */
 export function motivoCopiar(faltan: string[], preguntas: number): string | null {
