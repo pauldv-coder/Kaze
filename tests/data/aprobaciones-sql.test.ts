@@ -703,4 +703,10 @@ describe('invariante: nada toma un bloqueo de clave sobre aprobacion_solicitudes
   it('ninguna función borra solicitudes (un delete también toma el bloqueo de clave)', () => {
     expect(codigo).not.toMatch(/delete\s+from\s+kaze\.aprobacion_solicitudes/)
   })
+  // Fix round 1 de la 7.2–7.4 (A-M8): la migración (editada en su sitio: no está en producción) lleva el tope de 2 s
+  // también para retirar; la prueba de bloqueos de arriba lo mira en la base local, a la que se aplicó a mano.
+  it('identificar, registrar y retirar no esperan un bloqueo más de 2 s (lock_timeout en la migración)', () => {
+    const topes = [...codigo.matchAll(/alter\s+function\s+kaze\.(\w+)\([^)]*\)\s+set\s+lock_timeout\s*=\s*'2s'/g)].map(m => m[1]).sort()
+    expect(topes).toEqual(['aprobacion_identificar', 'aprobacion_registrar', 'aprobacion_retirar'])
+  })
 })

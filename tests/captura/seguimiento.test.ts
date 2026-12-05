@@ -265,7 +265,8 @@ describe('seguirAccion', () => {
     expect(await S.seguirAccion(m.deps)).toEqual({ ok: false, error: texto, dudoso: false })
     expect(m.llamadas).toEqual(['empezar', 'recargar', 'avisar: ' + texto, 'terminar'])
     const n = montaje({ accion: async () => ({ ok: false, error: 'cerrada' }), recargar: async () => null })
-    expect((await S.seguirAccion(n.deps)).error).toBe('No se registró la respuesta de Marta Ríos: esta ronda ya se cerró. Pulsa «Actualizar» para ver el estado actual.')
+    expect(await S.seguirAccion(n.deps)).toEqual({ ok: false, dudoso: false,
+      error: 'No se registró la respuesta de Marta Ríos: esta ronda ya se cerró. Pulsa «Actualizar» para ver el estado actual.' })
     const o = montaje({ accion: async () => ({ ok: false, error: 'cerrada' }) }); o.deps.recargar = async () => { o.estado.vivo = false; return [sol] }
     expect(await S.seguirAccion(o.deps)).toEqual(CALLADO)
     expect(o.llamadas).toEqual(['empezar', 'terminar'])
