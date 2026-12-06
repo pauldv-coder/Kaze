@@ -261,6 +261,17 @@ describe('topeDelLienzo', () => {
     const despues = clonar(antes); despues.actividades.a_cargar.eventos.push(nuevoEvento('hito'))
     expect(topeDelLienzo(antes, despues)).toBe('Hasta 50 eventos por versión')
   })
+  // Task 7.4b: con 10 notas (antes 500) el tope se alcanza de verdad: el aviso lo nombra, como los demás.
+  it('pasar de las notas del diagrama da su tope', () => {
+    const conNotas = (n: number): Version => {
+      const m = base()
+      m.diagrama = { v: 2, formas: {}, etiquetas: {}, rutas: {}, notas: Array.from({ length: n }, (_, i) => ({ id: 'TextAnnotation_' + i, texto: 'Nota ' + i, w: 100, h: 30, x: 0, y: i * 40 })) }
+      return m
+    }
+    const antes = conNotas(TOPES.notas)
+    expect(topeDelLienzo(conNotas(TOPES.notas - 1), antes)).toBeNull()
+    expect(topeDelLienzo(antes, conNotas(TOPES.notas + 1))).toBe('Hasta 10 notas en el diagrama')
+  })
   it('lo que el lector del documento descartaría (un ajuste del dibujo fuera de rango) da el aviso genérico', () => {
     const antes = base(), despues = clonar(antes)
     despues.diagrama = { v: 2, formas: { Act_a_cargar: { dx: TOPES.desplazamiento * 10, dy: 0 } }, etiquetas: {}, rutas: {}, notas: [] }
