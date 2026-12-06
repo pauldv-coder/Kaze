@@ -123,6 +123,9 @@
   .cambios-ped { list-style: none; margin: 0 0 var(--kz-spacing-3); padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .cambios-ped li { font-size: 12.5px; line-height: 1.45; }
   .cambios-ped__c { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Task 7.4b: una ronda por grupo, la más reciente arriba, separadas por una raya. */
+  .cambios-ronda + .cambios-ronda { margin-top: var(--kz-spacing-4); padding-top: var(--kz-spacing-3); border-top: 1px solid var(--color-borde); }
+  .cambios-ronda__t { margin: 0 0 6px; font-size: 12px; line-height: 1.4; font-weight: 600; color: var(--color-apagado); }
   .lista-avisos li { font-size: 12.5px; line-height: 1.5; padding-left: 14px; position: relative; }
   .lista-avisos li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--color-estado-alerta); }
   .confirmar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--kz-spacing-2); padding: var(--kz-spacing-2) var(--kz-spacing-3); border: 2px dotted var(--color-estado-mal); border-radius: var(--kz-radius-md); background: var(--color-blanco); font-size: 12.5px; width: 100%; }

@@ -59,26 +59,32 @@ export interface LecturaVersion { version: Version; descartes: string[] }
  *  - Diagrama: el lienzo (lienzo.js del prototipo) guarda desplazamientos y tamaños en píxeles respecto a
  *    la posición automática. Un proceso de 200 actividades mide unos 40 000 px de ancho: |dx|, |dy| y los
  *    puntos de ruta y de notas hasta 100 000 px; los cambios de tamaño (dw, dh) y el tamaño de una nota,
- *    hasta 10 000 px. Hasta 500 notas y rutas de 2 a 1000 puntos (bpmn-js deja pocas decenas). */
+ *    hasta 10 000 px. Hasta 10 notas (cada una es una forma más en el SVG de envío: Task 7.4b) y hasta 1000
+ *    rutas de 2 a 100 puntos (bpmn-js deja pocas decenas). */
 // Las rutas: bpmn-js (lienzo.js guarda sus waypoints) traza conectores ortogonales, de pocas decenas de
 // puntos; una ruta guardada es ortogonal (cada punto cambia solo la x o solo la y) y de hasta 100 puntos.
 // Una diagonal larga obligaba a revisarDiagrama a probar cada tramo contra casi todas las formas.
 export const TOPES = {
-  texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 500, puntosRuta: 100, numContacto: 1_000_000,
+  texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 10, puntosRuta: 100, numContacto: 1_000_000,
   /** Entradas de cada mapa del diagrama (formas, etiquetas, rutas): una por forma, etiqueta o conector que
-   *  la persona movió. El diagrama más grande posible dentro de los topes tiene unas 4500 formas. */
+   *  la persona movió. El diagrama más grande posible dentro de los topes tenía unas 4500 formas; con los de la
+   *  Task 7.4b, unas 640. Se deja en 5000: una entrada que no es de una forma del diagrama no dibuja nada. */
   ajustes: 5000,
   /** Rutas guardadas: solo las que la persona retocó a mano (las demás las traza Kaze). */
   rutas: 1000,
   /** Listas dentro de un elemento (entregables de una fase, participantes de una sesión, aceptados de una
    *  decisión): con 1000 elementos de 1000 cada uno, el documento pasaba de decenas de MB. */
   listaInterna: 100,
-  /** Cantidades (spec §5.3): holgadas, lejos de cualquier proceso real (el ejemplo más grande, grande.json,
-   *  tiene 35 actividades; uno de 200 pasos es ya excepcional), y medidas: el documento más hostil dentro
-   *  de ellas genera el diagrama en ~0,6 s (tests/captura/bpmn-grandes.test.ts). Con 1000 actividades
-   *  medía 0,73–1,0 s según la carga de la máquina: sin holgura frente a 1 s. Toda lista sin tope propio
-   *  (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
-  lista: 1000, actividades: 500, decisiones: 500, eventosPorActividad: 50, eventosPorVersion: 2000, formatosPorActividad: 50, salidasPorDecision: 20,
+  /** Cantidades (spec §5.3): por encima de un proceso realista de 200 pasos (40 decisiones de 2 salidas, 34
+   *  eventos; el ejemplo más grande, grande.json, tiene 35 actividades) y puestas por el SVG de envío (§6.5,
+   *  Task 7.4b): las que suman formas al diagrama (actividades, decisiones y sus salidas, eventos de la
+   *  versión, notas) están para que el documento con TODO al tope y nombres largos dibuje un SVG de como
+   *  mucho el 90 % de MAX_SVG (medido: 1,78 MB de 2; e2e/svg-al-tope.spec.ts). Con los de antes (500
+   *  actividades, 500 decisiones de 20 salidas, 2000 eventos, 500 notas) pesaba 22 MB y no se podía enviar.
+   *  Un documento guardado con topes de antes se abre recortado a estos (los primeros de cada lista).
+   *  Toda lista sin tope propio (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el
+   *  de `lista`. */
+  lista: 1000, actividades: 250, decisiones: 50, eventosPorActividad: 50, eventosPorVersion: 50, formatosPorActividad: 50, salidasPorDecision: 4,
 } as const
 
 /** Los nombres de Object.prototype (con `__proto__`): ni claves ni ids, en ningún nivel. */

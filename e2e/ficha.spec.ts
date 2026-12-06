@@ -963,6 +963,9 @@ test.describe('topes', () => {
     if (op.eventos) {
       const [k, n] = op.eventos
       const a = m.actividades[k]
+      // Task 7.4b: el tope de la versión (50) es el de una actividad. Los eventos que la semilla trae en otras se quitan:
+      // si no, la versión pasaría de su tope (y se abriría recortada) antes de que esta llegue al suyo.
+      for (const x of Object.values(m.actividades)) if (x !== a) x.eventos = []
       for (let i = a.eventos.length; i < n; i++) a.eventos.push({ id: 'ex' + i, tipo: 'hito', momento: 'despues', texto: 'Hito ' + i, n: null, unidad: 'h', quien: null, externo: false, destino: null, interrumpe: true } satisfies Evento)
     }
     if (op.formatos) {

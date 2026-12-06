@@ -23,11 +23,14 @@
    comentarios de la última solicitud (quién, cuándo y qué; solo lectura). «Copiar a preguntas» los pasa a `preguntas`
    con el texto del prototipo (aprobacion.js:85), en un `cambiar` normal (se guarda y se deshace), sin repetir los que
    ya estén; ya copiados, o sin sitio para todos, se apaga con su motivo (aria-disabled, sin soltar el foco). Se llega
-   a ella desde el aviso de la pestaña Aprobación (`ir('resumen', null, { ancla })`), con el foco en su título. */
+   a ella desde el aviso de la pestaña Aprobación (`ir('resumen', null, { ancla })`), con el foco en su título.
+   Task 7.4b (§6.9 enmendado): la sección es el historial. Cada ronda de la versión que terminó en cambios es un grupo
+   (`role="group"` con su título «Ronda N · fecha»), la más reciente primero, con su propio «Copiar a preguntas»; se ve
+   en cualquier estado de la versión, también reenviada o aprobada. */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Boton } from '@/components/kaze'
 import { ahora, avisos, fechaCorta, nuevoContacto, porPreguntar, tieneValor, uid, TIPOS_INICIO, TIPOS_REFERENCIA } from '@/lib/captura/modelo'
-import { cambiosPedidos, copiarAPreguntas, motivoCopiar, porCopiar } from '@/lib/captura/cambios-pedidos'
+import { copiarAPreguntas, motivoCopiar, porCopiar, rondasConCambios, type RondaCambios } from '@/lib/captura/cambios-pedidos'
 import { PAPELES, codigoContacto, correoValido } from '@/lib/captura/aprobacion'
 import { TOPES } from '@/lib/captura/documento'
 import { listaDeTexto, topesResumen } from '@/lib/captura/editor'
@@ -44,7 +47,6 @@ const texto = (v: unknown): string => (v == null ? '' : String(v))
 const textoONulo = (v: unknown): string | null => (v == null ? null : String(v))
 const TOPE_LISTA = 'Hasta ' + TOPES.lista
 const TOPE_PARTICIPANTES = 'Hasta ' + TOPES.listaInterna + ' participantes por sesión'
-const ID_MOTIVO_COPIAR = 'f-cambios-motivo'
 
 export function TabResumen({
   proc, modelo, version, cambiar, ir, revision, avisar, clientes, proyectos, solicitudes, focoAncla,
@@ -63,23 +65,22 @@ export function TabResumen({
   const lleno = topesResumen(proc)
   const errores = revision.tipo === 'lista' ? revision.resultado.errores : []
 
-  // Cambios pedidos en la aprobación (Task 7.4).
-  const cambios = cambiosPedidos(solicitudes, version, modelo.numero, modelo.estado)
-  const faltanCopiar = porCopiar(cambios, proc.preguntas || [])
-  const motivoC = motivoCopiar(faltanCopiar, (proc.preguntas || []).length)
+  // Cambios pedidos en la aprobación (Task 7.4): el historial de las rondas (Task 7.4b).
+  const rondas = rondasConCambios(solicitudes, version, modelo.numero)
+  const motivoDe = (r: RondaCambios) => motivoCopiar(porCopiar(r.cambios, proc.preguntas || []), (proc.preguntas || []).length)
   const tituloCambios = useRef<HTMLHeadingElement>(null)
   // Se llegó con `ir(…, { ancla })`: el foco, a su título; si la sección no está (la lista aún no la trae), a la pestaña.
   useEffect(() => {
     if (focoAncla !== 'cambios-pedidos') return
     ;(tituloCambios.current ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus()
   }, [focoAncla])
-  const copiarCambios = () => {
-    if (motivoC) return
+  const copiarCambios = (r: RondaCambios) => {
+    if (motivoDe(r)) return
     // Contra el documento de ahora (no el del render): todas o ninguna, sin repetir (fix round 1 de la 7.2–7.4, C-m3). Si
     // no copia, el cambio se rechaza con su motivo (ni paso en el deshacer, ni guardado) y no se dice que pasaron.
     let motivo: string | null = null
     const entro = cambiar('Copió los cambios pedidos a las preguntas', p => {
-      motivo = copiarAPreguntas(p.preguntas, cambios, texto => ({ id: uid('q'), texto, origen: 'aprobacion', resuelta: false, fecha: ahora() }))
+      motivo = copiarAPreguntas(p.preguntas, r.cambios, texto => ({ id: uid('q'), texto, origen: 'aprobacion', resuelta: false, fecha: ahora() }))
     }, { ficha: true, rechazar: () => motivo })
     if (entro) avisar('Los cambios pedidos pasaron a las preguntas.')
   }
@@ -213,21 +214,30 @@ export function TabResumen({
       </div>
 
       <aside className="col-lado">
-        {cambios.length > 0 && (
+        {rondas.length > 0 && (
           <section className="tarjeta" aria-labelledby="t-cambios">
             <h2 className="tarjeta__t" id="t-cambios" tabIndex={-1} ref={tituloCambios}>Cambios pedidos en la aprobación</h2>
-            <ul className="cambios-ped">
-              {cambios.map(c => (
-                <li key={c.id}>
-                  <b>{c.nombre}</b>{c.cargo ? ' (' + c.cargo + ')' : ''}{c.dia && <span className="preguntas__o"> · {fechaCorta(c.dia)}</span>}
-                  <p className="cambios-ped__c">{c.comentario?.trim() ? c.comentario : 'Cambios sin detallar.'}</p>
-                </li>
-              ))}
-            </ul>
-            <div className="kz-row">
-              <Boton tamano="sm" {...apagadoPorTope(motivoC, ID_MOTIVO_COPIAR)} onClick={copiarCambios}>Copiar a preguntas</Boton>
-              {motivoC && <span className="nota" id={ID_MOTIVO_COPIAR}>{motivoC}</span>}
-            </div>
+            {rondas.map(r => {
+              const motivo = motivoDe(r)
+              const idMotivo = 'f-cambios-motivo-' + r.id
+              return (
+                <div key={r.id} className="cambios-ronda" role="group" aria-labelledby={'t-ronda-' + r.id}>
+                  <h3 className="cambios-ronda__t" id={'t-ronda-' + r.id}>Ronda {r.ronda}{r.dia && ' · ' + fechaCorta(r.dia)}</h3>
+                  <ul className="cambios-ped">
+                    {r.cambios.map(c => (
+                      <li key={c.id}>
+                        <b>{c.nombre}</b>{c.cargo ? ' (' + c.cargo + ')' : ''}{c.dia && <span className="preguntas__o"> · {fechaCorta(c.dia)}</span>}
+                        <p className="cambios-ped__c">{c.comentario?.trim() ? c.comentario : 'Cambios sin detallar.'}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="kz-row">
+                    <Boton tamano="sm" {...apagadoPorTope(motivo, idMotivo)} onClick={() => copiarCambios(r)}>Copiar a preguntas</Boton>
+                    {motivo && <span className="nota" id={idMotivo}>{motivo}</span>}
+                  </div>
+                </div>
+              )
+            })}
           </section>
         )}
         <section className="tarjeta">

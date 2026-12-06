@@ -59,7 +59,8 @@ test('el SVG de envío del documento con todo al tope y nombres largos pesa como
   // Si pasara de MAX_SVG, el editor no llamaría a la acción: lo diría junto al botón, con el peso.
   const llego = await Promise.race([cuerpo, errorEnvio(page).waitFor({ timeout: 150_000 }).then(() => null)])
   if (llego === null) throw new Error('No se llamó a la acción: ' + await errorEnvio(page).textContent())
-  const svg = (JSON.parse(llego) as unknown[]).find((x): x is string => typeof x === 'string' && x.startsWith('<svg'))
+  // El SVG de bpmn-js empieza con la declaración XML y un comentario: se busca el argumento que lleva el <svg.
+  const svg = (JSON.parse(llego) as unknown[]).find((x): x is string => typeof x === 'string' && x.includes('<svg'))
   if (!svg) throw new Error('la llamada no lleva el SVG: ' + llego.slice(0, 200))
   const bytes = Buffer.byteLength(svg, 'utf8')
   console.log('[svg] todo al tope, nombres de 70: ' + mb(bytes) + ' (' + bytes + ' bytes; margen ' + mb(MARGEN) + ', MAX_SVG ' + mb(MAX_SVG) + ')')

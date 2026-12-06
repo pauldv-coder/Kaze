@@ -2,7 +2,9 @@
 /* Corpus de documentos hostiles DENTRO de los topes (spec §5.3, Task 4.6c): cada uno tiene 0 descartes en
    leerDocumento y combina las formas que ya dieron problemas (textos al tope, nombres casi iguales que
    solo difieren al final, muchos elementos, mensajes externos, decisiones con salidas lejanas). Todo lo
-   que consume el documento tiene que procesar cada uno en menos de 1 s (corpus-tiempo.test.ts). */
+   que consume el documento tiene que procesar cada uno en menos de 1 s (corpus-tiempo.test.ts).
+   Task 7.4b: los topes que suman formas al diagrama bajaron (250 actividades, 50 decisiones de 4 salidas, 50 eventos por
+   versión, 10 notas) y el corpus sale de la tabla de TOPES: los nombres de los casos llevan sus números. */
 import * as M from '@/lib/captura/modelo'
 import type { Contacto, ProcesoDoc, TipoEvento } from '@/lib/captura/tipos'
 import { TOPES } from '@/lib/captura/documento'
@@ -19,14 +21,18 @@ const papeles: Contacto['papel'][] = ['', 'elabora', 'vobo', 'aprueba', 'informa
 export function corpusHostil(): [string, ProcesoDoc][] {
   const corpus: [string, ProcesoDoc][] = []
 
-  // 1. Mensajes externos con nombres que solo difieren después del carácter 40 (C1 de la 2.ª re-revisión).
+  // 1. Mensajes externos con nombres que solo difieren después del carácter 40 (C1 de la 2.ª re-revisión): los eventos de
+  // la versión al tope, repartidos entre las 40 actividades, cada uno con otra organización (más que TOPE_POOLS).
   {
     const d = procesoRealista(40)
-    Object.values(d.versiones.asis.actividades).forEach((a, i) => {
-      a.eventos = Array.from({ length: TOPES.eventosPorActividad }, (_, j) => ({ ...M.nuevoEvento('mensaje', j % 2 ? 'antes' : 'despues'),
+    const acts = Object.values(d.versiones.asis.actividades)
+    const total = TOPES.eventosPorVersion
+    acts.forEach((a, i) => {
+      const n = Math.floor(total * (i + 1) / acts.length) - Math.floor(total * i / acts.length)
+      a.eventos = Array.from({ length: n }, (_, j) => ({ ...M.nuevoEvento('mensaje', j % 2 ? 'antes' : 'despues'),
         id: 'e_' + i + '_' + j, externo: true, quien: 'Proveedor externo de servicios generales ' + (i * 50 + j), texto: casiIgual('Solicitud de cotización', 300, i * 50 + j) }))
     })
-    corpus.push(['2000 mensajes a pools externos casi iguales', d])
+    corpus.push([total + ' mensajes a pools externos casi iguales', d])
   }
   // 2. Textos al tope (49 000) en todo lo que el narrador y el SIPOC comparan o deduplican.
   {
@@ -39,15 +45,15 @@ export function corpusHostil(): [string, ProcesoDoc][] {
     d.resultados = Array.from({ length: 20 }, (_, i) => casiIgual('Resultado', 49_000, i))
     corpus.push(['80 actividades con textos de 49 000 casi iguales', d])
   }
-  // 3. 500 actividades (el tope) con receptores, entregables y entradas de 8000 casi iguales.
+  // 3. Las actividades al tope con receptores, entregables y entradas de 8000 casi iguales.
   {
     const d = procesoRealista(TOPES.actividades)
     Object.values(d.versiones.asis.actividades).forEach((a, i) => {
       a.receptor = casiIgual('Receptor', 8000, i); a.entregable = casiIgual('Entregable', 8000, i); a.entradas = casiIgual('Entrada', 8000, i)
     })
-    corpus.push(['500 actividades con receptores de 8000', d])
+    corpus.push([TOPES.actividades + ' actividades con receptores de 8000', d])
   }
-  // 4. 500 actividades con nombre, responsable (500 carriles), departamento y fases de nombres casi iguales.
+  // 4. Las actividades al tope con nombre, responsable (un carril cada una), departamento y fases de nombres casi iguales.
   {
     const d = procesoRealista(TOPES.actividades)
     const m = d.versiones.asis
@@ -56,7 +62,7 @@ export function corpusHostil(): [string, ProcesoDoc][] {
       a.departamento = casiIgual('Contabilidad general', 1000, i)
     })
     m.fases.forEach((f, i) => { f.nombre = casiIgual('Fase de cierre contable', 1000, i) })
-    corpus.push(['500 actividades con nombres y responsables casi iguales', d])
+    corpus.push([TOPES.actividades + ' actividades con nombres y responsables casi iguales', d])
   }
   // 5. La ficha al tope: 1000 contactos, departamentos, proveedores, resultados, referencias, sesiones y preguntas.
   {
@@ -73,20 +79,23 @@ export function corpusHostil(): [string, ProcesoDoc][] {
     d.preguntas = Array.from({ length: n }, (_, i) => ({ id: 'q_' + i, texto: casiIgual('Pregunta', 2000, i), origen: 'a_0001', resuelta: i % 2 === 0, fecha: '2026-11-01' }))
     corpus.push(['ficha al tope (1000 de cada lista)', d])
   }
-  // 6. Formatos al tope: 500 actividades × 50 formatos de nombres y códigos casi iguales.
+  // 6. Formatos al tope: las actividades al tope × 50 formatos de nombres y códigos casi iguales.
   {
     const d = procesoRealista(TOPES.actividades)
     Object.values(d.versiones.asis.actividades).forEach((a, i) => {
       a.formatos = Array.from({ length: TOPES.formatosPorActividad }, (_, j) => M.nuevoFormato({ id: 'fm_' + i + '_' + j,
         nombre: casiIgual('Formato de conciliación', 200, (i * 7 + j) % 3000), codigo: casiIgual('FT-CON', 60, (i * 7 + j) % 3000), version: '1' }))
     })
-    corpus.push(['25 000 formatos casi iguales', d])
+    corpus.push([String(TOPES.actividades * TOPES.formatosPorActividad).replace(/\B(?=(\d{3})+$)/g, ' ') + ' formatos casi iguales', d])
   }
-  // 7. Todo al tope para el diagrama: 500 carriles, 2000 eventos, 500 decisiones de 20 salidas lejanas.
-  corpus.push(['diagrama al tope', procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 4, decisiones: TOPES.decisiones, salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades, actividadesPorFase: 1 })])
+  // 7. Todo al tope para el diagrama: un carril y una fase por actividad, los eventos de la versión y las decisiones al
+  // tope con todas sus salidas, lejanas.
+  corpus.push(['diagrama al tope', procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion,
+    decisiones: TOPES.decisiones, salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades, actividadesPorFase: 1 })])
   // 8. Decisiones con preguntas y condiciones largas casi iguales, y eventos con textos al tope.
   {
-    const d = procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 4, decisiones: TOPES.decisiones, salidasPorDecision: TOPES.salidasPorDecision, roles: 50 })
+    const d = procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion, decisiones: TOPES.decisiones,
+      salidasPorDecision: TOPES.salidasPorDecision, roles: 50 })
     const m = d.versiones.asis
     m.decisiones.forEach((x, i) => { x.pregunta = casiIgual('¿Cuadra el saldo?', 2000, i); x.salidas.forEach((s, j) => { s.condicion = casiIgual('Sí, cuadra', 1000, i * 20 + j) }) })
     const tipos: TipoEvento[] = ['condicion', 'fecha', 'hito', 'aviso']
@@ -94,7 +103,7 @@ export function corpusHostil(): [string, ProcesoDoc][] {
     corpus.push(['decisiones y eventos con textos largos casi iguales', d])
   }
   // 9. Todo usa todo: cada actividad usa (en sus entradas) lo que entregan todas las demás.
-  corpus.push(['500 actividades que usan lo que entregan todas', todoUsaTodo()])
+  corpus.push([TOPES.actividades + ' actividades que usan lo que entregan todas', todoUsaTodo()])
   // 10–11. Todo al tope desde la tabla de TOPES (con el diagrama guardado); y con los textos al tope en
   // las primeras 10 actividades (todo a la vez serían cientos de MB).
   corpus.push(['todo al tope (TOPES), con el diagrama guardado', documentoAlTope()])
@@ -102,7 +111,7 @@ export function corpusHostil(): [string, ProcesoDoc][] {
   return corpus
 }
 
-/** 500 actividades: cada una entrega «Informe i» y en sus entradas usa los informes de todas. */
+/** Las actividades al tope: cada una entrega «Informe i» y en sus entradas usa los informes de todas. */
 export function todoUsaTodo(): ProcesoDoc {
   const d = procesoRealista(TOPES.actividades)
   const acts = Object.values(d.versiones.asis.actividades)
@@ -155,9 +164,11 @@ export function diagramaAlTope(d: ProcesoDoc): ProcesoDoc['versiones']['asis']['
 /** El documento con TODAS las cantidades de TOPES al máximo: actividades, decisiones, salidas, eventos (los
  *  de la versión repartidos en las primeras actividades, cada una con TOPES.eventosPorActividad), formatos,
  *  fases (con sus entregables), cada lista de la ficha y de las sesiones, y el diagrama (diagramaAlTope).
+ *  Cada actividad entrega a un receptor externo distinto (los pools, hasta TOPE_POOLS).
  *  Los textos miden `largo`; los de las primeras `conTextoAlTope` actividades, TOPES.texto (todo al tope a
- *  la vez serían cientos de MB, que no caben en la base ni en la prueba). */
-export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number } = {}): ProcesoDoc {
+ *  la vez serían cientos de MB, que no caben en la base ni en la prueba). Con `nombres`, las actividades se llaman
+ *  con nombres de ese largo, casi iguales (Task 7.4b: el peor caso del SVG de envío, e2e/svg-al-tope.spec.ts). */
+export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number; nombres?: number } = {}): ProcesoDoc {
   const largo = o.largo ?? 40, conTexto = o.conTextoAlTope ?? 0
   const lista = TOPES.lista
   const d = procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 0, decisiones: TOPES.decisiones,
@@ -169,6 +180,8 @@ export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number } =
   let eventos = 0
   claves.forEach((k, i) => {
     const a = m.actividades[k]
+    a.receptorExterno = true
+    if (o.nombres) a.nombre = casiIgual('Revisar y conciliar el extracto bancario del mes', o.nombres, i)
     for (const c of ['descripcion', 'responsable', 'departamento', 'apoyo', 'entradas', 'entregable', 'receptor', 'criterio', 'frecuencia', 'herramientas',
       'documentos', 'reglas', 'problemas', 'relato', 'fuente', 'evidencia'] as const) a[c] = texto(c, i, i)
     const n = Math.min(TOPES.eventosPorActividad, TOPES.eventosPorVersion - eventos)

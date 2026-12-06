@@ -271,6 +271,8 @@ describe('topeDelLienzo', () => {
     const antes = conNotas(TOPES.notas)
     expect(topeDelLienzo(conNotas(TOPES.notas - 1), antes)).toBeNull()
     expect(topeDelLienzo(antes, conNotas(TOPES.notas + 1))).toBe('Hasta 10 notas en el diagrama')
+    // Solo cuenta lo que el cambio empeora, como en los demás topes.
+    expect(topeDelLienzo(conNotas(TOPES.notas + 1), conNotas(TOPES.notas + 1))).toBeNull()
   })
   it('lo que el lector del documento descartaría (un ajuste del dibujo fuera de rango) da el aviso genérico', () => {
     const antes = base(), despues = clonar(antes)

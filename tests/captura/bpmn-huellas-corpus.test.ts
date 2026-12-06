@@ -4,13 +4,17 @@ import * as M from '@/lib/captura/modelo'
 import { generarBPMN } from '@/lib/captura/bpmn/generar'
 import { corpusHostil } from './_corpus-hostil'
 import { procesoHostil, type CantidadesHostiles } from './_procesos-grandes'
+import { TOPES } from '@/lib/captura/documento'
 import type { ProcesoDoc, Version } from '@/lib/captura/tipos'
 
 /* El diagrama de los documentos hostiles queda fijo (spec §5.3). Las optimizaciones del enrutado (arrays
    tipados en el A*, Task 5.1) no cambian el resultado: XML, avisos, conectores «sin esquivar» y trabajo
    gastado, en las unidades del presupuesto. Si una optimización futura cambia alguno, esta prueba lo dice;
    si el cambio es a propósito (otro trazado), se actualizan las huellas sabiéndolo. Las piezas de cada huella
-   (XML, avisos, sinEsquivar y trabajo) son las mismas con el código de antes de los arrays tipados (03ae3d0). */
+   (XML, avisos, sinEsquivar y trabajo) son las mismas con el código de antes de los arrays tipados (03ae3d0).
+   Task 7.4b: huellas regeneradas A PROPÓSITO. Los topes bajaron (250 actividades, 50 decisiones de 4 salidas, 50 eventos
+   por versión, 10 notas) y el corpus sale de la tabla de TOPES: son otros documentos (más pequeños), no otro trazado. Las
+   que no dependen de esos topes («80 actividades con textos…», «ficha al tope», el hostil de 300 × 5) no cambiaron. */
 
 const huella = (d: ProcesoDoc, m: Version) => {
   const g = generarBPMN(d, m)
@@ -22,27 +26,28 @@ const huella = (d: ProcesoDoc, m: Version) => {
 }
 
 const CORPUS: Record<string, { huella: string; trabajo: number | null }> = {
-  '2000 mensajes a pools externos casi iguales': { huella: '58350cf0c898a913', trabajo: 3_027_910 },
+  '50 mensajes a pools externos casi iguales': { huella: '88b268421e1b8240', trabajo: 246_575 },
   '80 actividades con textos de 49 000 casi iguales': { huella: '013af30a1fd1b389', trabajo: 437_577 },
-  '500 actividades con receptores de 8000': { huella: '6e87b55e34c8ab83', trabajo: 3_017_984 },
-  '500 actividades con nombres y responsables casi iguales': { huella: '7f3a217ffbc3c31b', trabajo: 3_015_249 },
+  '250 actividades con receptores de 8000': { huella: 'e6ff880ebe1e2ed8', trabajo: 3_002_230 },
+  '250 actividades con nombres y responsables casi iguales': { huella: '85d3de8c5d39d110', trabajo: 2_662_275 },
   'ficha al tope (1000 de cada lista)': { huella: 'e8989dca2c81ca5d', trabajo: 243_705 },
-  '25 000 formatos casi iguales': { huella: 'fd43717f567a2b67', trabajo: 3_017_984 },
-  'diagrama al tope': { huella: 'a778ea5ecc33fa80', trabajo: 3_242_205 },
-  'decisiones y eventos con textos largos casi iguales': { huella: '943f6fc0c0d5263b', trabajo: 3_265_183 },
-  '500 actividades que usan lo que entregan todas': { huella: '58c9393d831342fb', trabajo: 3_017_984 },
-  'todo al tope (TOPES), con el diagrama guardado': { huella: 'b51d439783c867f0', trabajo: 3_297_999 },
-  'todo al tope, con textos de 50 000 en 10 actividades': { huella: '8a83d26b3f21c445', trabajo: 3_297_999 },
+  '12 500 formatos casi iguales': { huella: '97dcbf2511b34309', trabajo: 3_002_230 },
+  'diagrama al tope': { huella: '4e47419331791568', trabajo: 3_005_739 },
+  'decisiones y eventos con textos largos casi iguales': { huella: '8ae1a117a42e01e2', trabajo: 3_005_725 },
+  '250 actividades que usan lo que entregan todas': { huella: '82eb81e72250f00d', trabajo: 3_002_230 },
+  'todo al tope (TOPES), con el diagrama guardado': { huella: '471e7bbb96951280', trabajo: 3_012_705 },
+  'todo al tope, con textos de 50 000 en 10 actividades': { huella: 'cc928e2ccb1e805e', trabajo: 3_012_705 },
 }
 
-/** Los de bpmn-grandes.test.ts que no fijan su XML (el de 500 fases es «diagrama al tope» del corpus). */
+/** Los de bpmn-grandes.test.ts que no fijan su XML (el de una fase por actividad es «diagrama al tope» del corpus). */
+const T = { actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion, decisiones: TOPES.decisiones,
+  salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades }
 const AL_TOPE: [string, CantidadesHostiles, { huella: string; trabajo: number | null }][] = [
-  ['500 actividades en una sola fase',
-    { actividades: 500, eventosPorActividad: 4, decisiones: 500, salidasPorDecision: 20, roles: 500, actividadesPorFase: 500 },
-    { huella: '22979385c66565dc', trabajo: 3_242_205 }],
-  ['40 actividades con 50 eventos cada una',
-    { actividades: 40, eventosPorActividad: 50, decisiones: 40, salidasPorDecision: 20, roles: 40, actividadesPorFase: 1 },
-    { huella: '9c367799b9ea2be8', trabajo: 3_081_683 }],
+  [T.actividades + ' actividades en una sola fase', { ...T, actividadesPorFase: T.actividades },
+    { huella: '1c870ed0421cb342', trabajo: 3_005_739 }],
+  ['40 actividades, una con los ' + TOPES.eventosPorVersion + ' eventos de la versión',
+    { ...T, actividades: 40, eventosPorActividad: TOPES.eventosPorActividad, roles: 40, actividadesPorFase: 1 },
+    { huella: '048b0aeea151e697', trabajo: 3_001_119 }],
   ['300 actividades × 5 eventos, 150 decisiones de 5 salidas, 100 roles',
     { actividades: 300, eventosPorActividad: 5, decisiones: 150, salidasPorDecision: 5, roles: 100 },
     { huella: 'ce35ef4cf280826b', trabajo: 3_070_048 }],

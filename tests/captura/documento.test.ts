@@ -491,7 +491,7 @@ describe('C2 · los números del diagrama están acotados', () => {
     ['dx = 1e5', { formas: { A: { dx: 1e5, dy: -1e5 } } }], ['dw = 1e4', { formas: { A: { dw: 1e4, dh: -1e4 } } }],
     ['etiqueta dx = -1e5', { etiquetas: { A: { dx: -1e5, dy: 1e5 } } }],
     ['nota 1e4 × 1e4 en 1e5', { notas: [{ id: 'N', w: 1e4, h: 1e4, x: 1e5, y: -1e5, rx: 1e5, ry: -1e5 }] }],
-    ['500 notas', { notas: Array.from({ length: 500 }, (_, i) => ({ id: 'N' + i })) }],
+    [TOPES.notas + ' notas', { notas: Array.from({ length: TOPES.notas }, (_, i) => ({ id: 'N' + i })) }],
     ['ruta ortogonal de 100 puntos en 1e5', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 100 }, (_, j) => [Math.floor((j + 1) / 2) % 2 ? 1e5 : -1e5, Math.floor(j / 2) % 2 ? 1e5 : -1e5]) } } }],
   ]
   const fuera: [string, unknown][] = [
@@ -505,7 +505,7 @@ describe('C2 · los números del diagrama están acotados', () => {
     ['nota y = 1e6', { notas: [{ id: 'n', y: 1e6 }] }], ['nota w en texto', { notas: [{ id: 'n', w: '100' }] }],
     ['nota ancla constructor', { notas: [{ id: 'n', ancla: 'constructor' }] }],
     ['nota con un id que no es un id XML', { notas: [{ id: 'N"><bpmn:x a="' }] }],
-    ['501 notas', { notas: Array.from({ length: 501 }, (_, i) => ({ id: 'N' + i })) }],
+    [(TOPES.notas + 1) + ' notas', { notas: Array.from({ length: TOPES.notas + 1 }, (_, i) => ({ id: 'N' + i })) }],
     ['ruta con un punto fuera', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [1e6, 0]] } } }],
     ['ruta de 101 puntos', { rutas: { F: { firma: 'a|b', puntos: Array.from({ length: 101 }, (_, i) => [i, 0]) } } }],
     ['ruta con un tramo diagonal', { rutas: { F: { firma: 'a|b', puntos: [[0, 0], [10, 0], [20, 30]] } } }],
@@ -615,7 +615,8 @@ describe('las cantidades tienen tope', () => {
       const m = d.versiones.asis
       for (let i = Object.keys(m.actividades).length; i < n; i++) { const k = 'a_x' + i; m.actividades[k] = M.nuevaActividad('X', { clave: k }); m.sinFase.push(k) }
     }, d => Object.keys(d.versiones.asis.actividades).length],
-    ['eventos de una actividad', 50, (d, n) => { const a = d.versiones.asis.actividades.a_cuadre; a.eventos = Array.from({ length: n }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e' + i })) },
+    // Desde la 7.4b el tope de la versión (50) es el de una actividad: la semilla trae eventos en otras, y se quitan.
+    ['eventos de una actividad', 50, (d, n) => { Object.values(d.versiones.asis.actividades).forEach(x => { x.eventos = [] }); const a = d.versiones.asis.actividades.a_cuadre; a.eventos = Array.from({ length: n }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e' + i })) },
       d => d.versiones.asis.actividades.a_cuadre.eventos.length],
     ['eventos de una versión', 50, (d, n) => {
       const m = d.versiones.asis
@@ -673,7 +674,7 @@ describe('un documento guardado con los topes de antes (Task 7.4b)', () => {
     expect(m.decisiones.map(x => x.clave)).toEqual(d.versiones.asis.decisiones.slice(0, TOPES.decisiones).map(x => x.clave))
     expect(m.decisiones[0].salidas.map(s => s.condicion)).toEqual(['Caso 0', 'Caso 1', 'Caso 2', 'Caso 3'].slice(0, TOPES.salidasPorDecision))
     expect(eventos(m)).toBe(TOPES.eventosPorVersion)
-    expect((m.diagrama.notas ?? []).map(n => n.id)).toEqual(Array.from({ length: TOPES.notas }, (_, i) => 'TextAnnotation_' + i))
+    expect(((m.diagrama.notas ?? []) as { id: string }[]).map(n => n.id)).toEqual(Array.from({ length: TOPES.notas }, (_, i) => 'TextAnnotation_' + i))
     // Lo único que se pierde es lo que pasa de un tope (y, en las fases, las actividades que ya no están).
     expect(r.descartes.length).toBeGreaterThan(0)
     expect(r.descartes.filter(x => !/fuera de tope|actividad que no existe/.test(x))).toEqual([])

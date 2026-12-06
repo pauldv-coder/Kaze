@@ -76,7 +76,9 @@ async function aprobarTodo(sol: string) {
 
 describe('enviarARevision con el documento más hostil dentro de los topes (Task 4.6c, spec §5.3)', () => {
   it('re-revisa el diagrama en el servidor en menos de 1,5 s (generarBPMN con presupuesto)', async () => {
-    const doc = procesoHostil({ actividades: 500, eventosPorActividad: 4, decisiones: 500, salidasPorDecision: 20, roles: 500, actividadesPorFase: 1 })
+    // Con los números de la tabla de TOPES (Task 7.4b: antes, 500 actividades, 500 decisiones de 20 salidas, 2000 eventos).
+    const doc = procesoHostil({ actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion, decisiones: TOPES.decisiones,
+      salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades, actividadesPorFase: 1 })
     doc.nombre = 'TEST · Hostil al tope'
     expect(leerDocumento(doc).descartes).toEqual([])
     const p = await crearProcesoPrueba(admin, { documento: doc as never })

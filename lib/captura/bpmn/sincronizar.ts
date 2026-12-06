@@ -553,6 +553,9 @@ export function topeDelLienzo(antes: Version, despues: Version): string | null {
     const previa = antes.decisiones.find(x => x.clave === d.clave)
     if (d.salidas.length > TOPES.salidasPorDecision && d.salidas.length > (previa ? previa.salidas.length : 0)) return 'Hasta ' + TOPES.salidasPorDecision + ' salidas por decisión'
   }
+  // Task 7.4b: con 10 notas el tope se alcanza de verdad (cada una es una forma más en el SVG de envío).
+  const nN = (despues.diagrama?.notas ?? []).length
+  if (nN > TOPES.notas && nN > (antes.diagrama?.notas ?? []).length) return 'Hasta ' + TOPES.notas + ' notas en el diagrama'
   const malos = leerVersion(comoSeGuarda(despues)).descartes.length
   if (malos && malos > leerVersion(comoSeGuarda(antes)).descartes.length) return TOPE_LIENZO
   return null

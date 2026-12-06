@@ -38,7 +38,9 @@ export function procesoRealista(n: number): ProcesoDoc {
   return d
 }
 
-export interface CantidadesHostiles { actividades: number; eventosPorActividad: number; decisiones: number; salidasPorDecision: number; roles: number; actividadesPorFase?: number }
+/** `eventosPorVersion` (opcional) acota el total: las primeras actividades llevan `eventosPorActividad` hasta llenarlo y las
+ *  demás ninguno (Task 7.4b: el tope de la versión bajó a 50). */
+export interface CantidadesHostiles { actividades: number; eventosPorActividad: number; decisiones: number; salidasPorDecision: number; roles: number; actividadesPorFase?: number; eventosPorVersion?: number }
 /** El documento más hostil para el diagrama: cada actividad con su propio rol (un carril cada una),
  *  eventos de todos los tipos (mensajes externos y límites que saltan lejos) y decisiones con salidas
  *  lejanas, hacia atrás y hacia adelante. */
@@ -48,10 +50,13 @@ export function procesoHostil(c: CantidadesHostiles): ProcesoDoc {
   const actividades: Record<string, Actividad> = {}
   const fases: Fase[] = []
   const tipos: TipoEvento[] = ['mensaje', 'limite', 'tiempo', 'aviso', 'error', 'condicion', 'fecha', 'hito']
+  let quedan = c.eventosPorVersion ?? Infinity
   for (let i = 0; i < n; i++) {
     const k = clave(i)
     const a = M.nuevaActividad('Hacer ' + i, { clave: k, responsable: 'Rol ' + (i % c.roles), entregable: 'Doc ' + i })
-    a.eventos = Array.from({ length: c.eventosPorActividad }, (_, j) => {
+    const ne = Math.min(c.eventosPorActividad, quedan)
+    quedan -= ne
+    a.eventos = Array.from({ length: ne }, (_, j) => {
       const t = tipos[j % tipos.length]
       return evento('e_' + pad(i) + '_' + j, t, { externo: t === 'mensaje' || t === 'aviso', quien: 'Externo ' + (j % 7), n: 1,
         destino: t === 'limite' || t === 'error' ? clave((i * 37 + j * 101 + 13) % n) : null })

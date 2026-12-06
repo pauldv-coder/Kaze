@@ -41,7 +41,8 @@
      otro rev en el servidor, la recarga deja las solicitudes pero no el estado, y eso no es «ya se sabe»). El foco: al abrir el formulario, a la decisión; al cerrarlo,
      al enlace que lo abrió; tras registrar o retirar, al título de la vista.
    - Task 7.4 (§6.9): el aviso de cambios pedidos lleva, con «Ver en el Resumen», a la sección «Cambios pedidos en la
-     aprobación» del Resumen (con el foco en su título): allí se pasan a las preguntas. */
+     aprobación» del Resumen (con el foco en su título): allí se pasan a las preguntas. Desde la 7.4b esa sección es el
+     historial de todas las rondas con cambios; el aviso sigue siendo solo de la versión en cambios. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
 import {

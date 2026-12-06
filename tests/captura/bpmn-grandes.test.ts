@@ -4,7 +4,7 @@ import { generarBPMN, PRESUPUESTO_RUTAS, TOPE_POOLS } from '@/lib/captura/bpmn/g
 import * as M from '@/lib/captura/modelo'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { procesoHostil, procesoRealista, type CantidadesHostiles } from './_procesos-grandes'
-import { leerDocumento } from '@/lib/captura/documento'
+import { leerDocumento, TOPES } from '@/lib/captura/documento'
 
 /* El tiempo del diagrama está acotado por el algoritmo (spec §5.3, Task 4.6c). Los procesos realistas de
    las medidas de la ronda 3 dan EXACTAMENTE el mismo XML que antes de acotar el enrutado (huellas tomadas
@@ -70,12 +70,17 @@ describe('presupuesto agotado (forzado con presupuestoRutas)', () => {
   })
 })
 
+// Desde la Task 7.4b, con los números de la tabla de TOPES (250 actividades, 50 decisiones de 4 salidas, 50 eventos por
+// versión): antes eran 500, 500 de 20 y 2000, que ya no están dentro de los topes.
 describe('el documento más hostil dentro de los topes genera el diagrama en menos de 1 s (spec §5.3)', () => {
+  const T = { actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion, decisiones: TOPES.decisiones,
+    salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades }
   const casos: [string, CantidadesHostiles][] = [
-    ['500 actividades en 500 fases, 500 carriles, 2000 eventos, 500 decisiones de 20 salidas lejanas',
-      { actividades: 500, eventosPorActividad: 4, decisiones: 500, salidasPorDecision: 20, roles: 500, actividadesPorFase: 1 }],
-    ['500 actividades en una sola fase', { actividades: 500, eventosPorActividad: 4, decisiones: 500, salidasPorDecision: 20, roles: 500, actividadesPorFase: 500 }],
-    ['40 actividades con 50 eventos cada una', { actividades: 40, eventosPorActividad: 50, decisiones: 40, salidasPorDecision: 20, roles: 40, actividadesPorFase: 1 }],
+    [T.actividades + ' actividades en ' + T.actividades + ' fases, ' + T.roles + ' carriles, ' + T.eventosPorVersion + ' eventos, ' + T.decisiones + ' decisiones de ' +
+      T.salidasPorDecision + ' salidas lejanas', { ...T, actividadesPorFase: 1 }],
+    [T.actividades + ' actividades en una sola fase', { ...T, actividadesPorFase: T.actividades }],
+    ['40 actividades, una con los ' + TOPES.eventosPorVersion + ' eventos de la versión',
+      { ...T, actividades: 40, eventosPorActividad: TOPES.eventosPorActividad, roles: 40, actividadesPorFase: 1 }],
   ]
   it.each(casos)('%s', (_, c) => {
     const d = procesoHostil(c)

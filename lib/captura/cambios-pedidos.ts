@@ -1,29 +1,38 @@
 /* «Cambios pedidos en la aprobación» (Task 7.4, spec §6.9). Lógica pura (sin window ni código de servidor).
    - En el prototipo, el comentario de quien pedía cambios se agregaba a `preguntas` del documento
      (`registrarRespuesta`, aprobacion.js:85). En producción la página pública no escribe el documento: el Resumen
-     enseña los comentarios de la última solicitud de la versión mientras esté en cambios, y «Copiar a preguntas»
-     los pasa a `preguntas` con el texto del prototipo, como una edición normal del analista.
-   - «La última»: la de ronda más alta del número vigente de la versión (la regla de `estadoVersion`, §6.2). Si ya
-     no está en cambios (se reenvió, se retiró), no hay sección: lo de rondas viejas ya se atendió. */
+     enseña los comentarios de quien pidió cambios, y «Copiar a preguntas» los pasa a `preguntas` con el texto del
+     prototipo, como una edición normal del analista.
+   - Task 7.4b (§6.9 enmendado, decisión del usuario 2026-12-06): es el historial. Todas las rondas del número vigente de
+     la versión que terminaron en cambios, la más reciente primero, cada una con su número, su fecha y su «Copiar a
+     preguntas». Se ve en cualquier estado de la versión (reenviada, aprobada…): es la traza de los ajustes. Antes era
+     solo la última ronda y solo mientras la versión siguiera en cambios. */
 import { TOPES } from './documento'
-import type { EstadoVersion, VersionId } from './tipos'
+import type { VersionId } from './tipos'
 import { diaDelNegocio } from '@/lib/data/metrics'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
 
 /** Una persona que pidió cambios: quién, cuándo ('AAAA-MM-DD' de Bogotá; null sin fecha) y qué. */
 export interface CambioPedido { id: string; nombre: string; cargo: string | null; dia: string | null; comentario: string | null }
 
-/** Los cambios pedidos en la última solicitud de (versión, número), si la versión y esa solicitud están en cambios.
- *  En el orden de la solicitud (visto bueno primero), como el panel de la pestaña Aprobación. */
-export function cambiosPedidos(sols: SolicitudVista[], version: VersionId, numero: number, estado: EstadoVersion): CambioPedido[] {
-  if (estado !== 'cambios') return []
-  let ultima: SolicitudVista | null = null
-  for (const s of sols) if (s.version === version && s.numero === numero && (!ultima || s.ronda > ultima.ronda)) ultima = s
-  if (!ultima || ultima.estado !== 'cambios') return []
-  return ultima.personas.filter(x => x.decision === 'cambios').map(x => ({
-    id: x.id, nombre: x.nombre, cargo: x.cargo, comentario: x.comentario,
-    dia: x.respondida_at ? diaDelNegocio(new Date(x.respondida_at)) : null,
-  }))
+/** Una ronda que terminó en cambios: la solicitud (`id`), su número de ronda, el día en que se cerró ('AAAA-MM-DD' de
+ *  Bogotá; null sin fecha) y quién pidió qué. */
+export interface RondaCambios { id: string; ronda: number; dia: string | null; cambios: CambioPedido[] }
+
+/** El historial de (versión, número): cada solicitud que terminó en cambios, la de ronda más alta primero. Las personas,
+ *  en el orden de la solicitud (visto bueno primero), como el panel de la pestaña Aprobación. */
+export function rondasConCambios(sols: SolicitudVista[], version: VersionId, numero: number): RondaCambios[] {
+  return sols
+    .filter(s => s.version === version && s.numero === numero && s.estado === 'cambios')
+    .sort((a, b) => b.ronda - a.ronda)
+    .map(s => ({
+      id: s.id, ronda: s.ronda,
+      dia: s.cerrada_at ? diaDelNegocio(new Date(s.cerrada_at)) : null,
+      cambios: s.personas.filter(x => x.decision === 'cambios').map(x => ({
+        id: x.id, nombre: x.nombre, cargo: x.cargo, comentario: x.comentario,
+        dia: x.respondida_at ? diaDelNegocio(new Date(x.respondida_at)) : null,
+      })),
+    }))
 }
 
 /** La pregunta que deja «Copiar a preguntas»: el texto de `registrarRespuesta` del prototipo (aprobacion.js:85). */
