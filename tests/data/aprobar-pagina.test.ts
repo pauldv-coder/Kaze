@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll, beforeEach, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { adminDb, crearProcesoPrueba, docSemilla, limpiarProcesos } from './_captura'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
-import { firmarAcceso } from '@/lib/aprobar/firma'
+import { firmarAcceso, testigoDe } from '@/lib/aprobar/firma'
 import { armarFotografia, type Fotografia } from '@/lib/captura/fotografia'
 import { fechaCorta } from '@/lib/captura/modelo'
 import { MAX_CODIGO, MAX_COMENTARIO } from '@/lib/captura/aprobacion'
@@ -15,10 +15,17 @@ import { responderConAcceso, type ErrorIdentificar, type ResultadoRespuesta } fr
 
    Se moquea el entorno de Next (cookies() y el router de los componentes de cliente) y el cliente de servicio
    apunta al stack local. La capa y la base son las de verdad. */
-const req = vi.hoisted(() => ({ cookies: new Map<string, string>() }))
+const req = vi.hoisted(() => ({
+  cookies: new Map<string, string>(),
+  /** La cabecera `cookie` tal cual (fix round 1: la página lee TODAS las kz_aprobar de ahí). Sin ella, se arma
+   *  con `cookies`. */
+  cruda: null as string | null,
+}))
 vi.mock('server-only', () => ({}))
 vi.mock('next/headers', () => ({
   cookies: async () => ({ get: (n: string) => (req.cookies.has(n) ? { name: n, value: req.cookies.get(n) } : undefined) }),
+  headers: async () => new Headers(req.cruda !== null ? { cookie: req.cruda }
+    : req.cookies.size ? { cookie: [...req.cookies].map(([n, v]) => `${n}=${v}`).join('; ') } : {}),
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }))
 vi.mock('@/lib/supabase/admin', async () => {
@@ -27,6 +34,7 @@ vi.mock('@/lib/supabase/admin', async () => {
 })
 
 import AprobarPage, { metadata } from '@/app/aprobar/[token]/page'
+import AprobarError from '@/app/aprobar/[token]/error'
 import { trasIdentificar, trasResponder } from '@/app/aprobar/[token]/_components/textos'
 
 const admin = adminDb()
@@ -40,7 +48,7 @@ const MARTA = P('vobo', 1, 1, 'CBM-01-P3GM', 'Marta Ríos', 'Analista contable')
 const ROSA = P('final', 1, 3, 'CBM-03-R4TN', 'Rosa Álvarez', 'Jefe de contabilidad')
 
 afterAll(() => limpiarProcesos(admin))
-beforeEach(() => { req.cookies.clear() })
+beforeEach(() => { req.cookies.clear(); req.cruda = null })
 
 async function enviar(o: { svg?: string | null; fotografia?: Fotografia } = {}) {
   const p = await crearProcesoPrueba(admin)
@@ -98,15 +106,17 @@ describe('mensajes de estado: solo el mensaje, sin el contenido ni el formulario
   it('ronda cerrada por cambios, o aprobada', async () => {
     const r = await enviar()
     const marta = await galleta(r.solicitud, 'CBM-01-P3GM')
-    expect(await responderConAcceso(admin, { token: r.token, cookie: marta, secreto: SECRETO, decision: 'cambios', comentario: 'Falta un paso' })).toBe('ok')
+    expect(await responderConAcceso(admin, { token: r.token, cookie: marta, testigo: testigoDe(SECRETO, marta), secreto: SECRETO, decision: 'cambios', comentario: 'Falta un paso' })).toBe('ok')
     for (const c of [marta, undefined]) {
       const h = await html(r.token, c)
       expect(h).toContain('<p role="status">Esta ronda se cerró porque alguien pidió cambios. Te llegará un enlace nuevo.</p>')
       for (const x of [...DEL_CONTENIDO, 'Tu código', 'Falta un paso']) expect(h, x).not.toContain(x)
     }
     const b = await enviar()
-    for (const codigo of ['CBM-01-P3GM', 'CBM-03-R4TN'])
-      expect(await responderConAcceso(admin, { token: b.token, cookie: await galleta(b.solicitud, codigo), secreto: SECRETO, decision: 'aprobado', comentario: '' })).toBe('ok')
+    for (const codigo of ['CBM-01-P3GM', 'CBM-03-R4TN']) {
+      const cookie = await galleta(b.solicitud, codigo)
+      expect(await responderConAcceso(admin, { token: b.token, cookie, testigo: testigoDe(SECRETO, cookie), secreto: SECRETO, decision: 'aprobado', comentario: '' })).toBe('ok')
+    }
     const h = await html(b.token, await galleta(b.solicitud, 'CBM-03-R4TN'))
     expect(h).toContain('<p role="status">Este proceso ya quedó aprobado.</p>')
     for (const x of DEL_CONTENIDO) expect(h, x).not.toContain(x)
@@ -161,7 +171,7 @@ describe('con acceso: «Tu respuesta» y el contenido', () => {
   it('ya respondió: muestra su respuesta y la fecha, sin opciones', async () => {
     const r = await enviar()
     const cookie = await galleta(r.solicitud, 'CBM-01-P3GM')
-    expect(await responderConAcceso(admin, { token: r.token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: '' })).toBe('ok')
+    expect(await responderConAcceso(admin, { token: r.token, cookie, testigo: testigoDe(SECRETO, cookie), secreto: SECRETO, decision: 'aprobado', comentario: '' })).toBe('ok')
     const { data, error } = await admin.from('aprobacion_personas').select('respondida_at').eq('id', await personaDe(r.solicitud, 'CBM-01-P3GM')).single()
     if (error) throw error
     const t = texto(await html(r.token, cookie))
@@ -233,11 +243,11 @@ describe('con acceso: «Tu respuesta» y el contenido', () => {
 })
 
 describe('qué hace el cliente con cada resultado de las acciones', () => {
-  it('identificarAction: ok, cerrada y enlace recargan la página; lo demás es un mensaje junto al campo', () => {
-    expect(trasIdentificar({ ok: true })).toStrictEqual({ tipo: 'refrescar' })
+  it('identificarAction: ok, cerrada y enlace recargan la página (el foco a la primera opción, solo con ok); lo demás es un mensaje junto al campo', () => {
+    expect(trasIdentificar({ ok: true })).toStrictEqual({ tipo: 'refrescar', foco: true })
     const esperado: Record<ErrorIdentificar, ReturnType<typeof trasIdentificar>> = {
-      enlace: { tipo: 'refrescar' },
-      cerrada: { tipo: 'refrescar' },
+      enlace: { tipo: 'refrescar', foco: false },
+      cerrada: { tipo: 'refrescar', foco: false },
       codigo: { tipo: 'error', texto: 'Ese código no corresponde a esta solicitud.' },
       intentos: { tipo: 'error', texto: 'Demasiados intentos; vuelve a intentarlo en unos minutos.' },
       ocupado: { tipo: 'error', texto: 'No se pudo comprobar el código ahora mismo; inténtalo de nuevo en unos segundos.' },
@@ -247,10 +257,14 @@ describe('qué hace el cliente con cada resultado de las acciones', () => {
       expect(trasIdentificar({ ok: false, error }), error).toStrictEqual(r)
   })
 
-  it('responderAction: ok muestra lo enviado SIN recargar; sesion no recarga ni borra el comentario; los cierres recargan', () => {
+  it('responderAction: ok muestra lo enviado SIN recargar; sesion y otro_codigo no recargan ni borran el comentario; los cierres recargan', () => {
     expect(trasResponder({ ok: true })).toStrictEqual({ tipo: 'resumen' })
     const esperado: Record<Exclude<ResultadoRespuesta, 'ok'>, ReturnType<typeof trasResponder>> = {
-      sesion: { tipo: 'sesion', texto: 'Tu acceso venció. Copia tu comentario si lo necesitas y vuelve a escribir tu código.' },
+      sesion: { tipo: 'sesion', texto: 'Tu acceso venció. Copia tu comentario si lo necesitas y vuelve a escribir tu código.', boton: 'Escribir mi código' },
+      otro_codigo: {
+        tipo: 'sesion', boton: 'Volver a cargar',
+        texto: 'En este navegador se escribió otro código (quizá en otra pestaña), así que tu respuesta no se envió. Copia tu comentario si lo necesitas y vuelve a cargar la página.',
+      },
       enlace: { tipo: 'refrescar' },
       cerrada: { tipo: 'refrescar' },
       ya_respondio: { tipo: 'refrescar' },
@@ -267,3 +281,49 @@ describe('qué hace el cliente con cada resultado de las acciones', () => {
   })
 })
 
+
+/* Fix round 1 de la 7.6 (§6.5). */
+describe('fix round 1: el formulario del código, «¿No eres…?», todas las cookies y el error de la ruta', () => {
+  it('el formulario del código no tiene `name` y es POST: un envío antes de hidratar no pone el código en la URL', async () => {
+    const r = await enviar()
+    const h = await html(r.token)
+    const form = h.match(/<form[^>]*>/)?.[0] ?? ''
+    expect(form).toMatch(/method="post"/)
+    expect(form).not.toMatch(/action=/)
+    expect(h).toMatch(/<input[^>]*id="codigo"/)
+    expect(h).not.toMatch(/<input[^>]*name=/)
+    expect(h).not.toMatch(/<button[^>]*name=/)
+  })
+
+  it('con acceso, «¿No eres {nombre}? Escribe tu código», en cada estado del panel', async () => {
+    const r = await enviar()
+    const marta = await galleta(r.solicitud, 'CBM-01-P3GM'), rosa = await galleta(r.solicitud, 'CBM-03-R4TN')
+    const boton = (nombre: string) => new RegExp(`<button[^>]*type="button"[^>]*class="kz-link"[^>]*>¿No eres ${nombre}\\? Escribe tu código</button>`)
+    expect(await html(r.token, marta)).toMatch(boton('Marta Ríos'))
+    expect(await html(r.token, rosa)).toMatch(boton('Rosa Álvarez'))     // etapa no abierta
+    expect(await responderConAcceso(admin, { token: r.token, cookie: marta, testigo: testigoDe(SECRETO, marta), secreto: SECRETO, decision: 'aprobado', comentario: '' })).toBe('ok')
+    expect(await html(r.token, marta)).toMatch(boton('Marta Ríos'))      // ya respondió
+    // Sin acceso no hay a quién nombrar.
+    expect(await html(r.token)).not.toContain('¿No eres')
+  })
+
+  it('todas las kz_aprobar de la cabecera: una plantada antes o después no tapa la buena', async () => {
+    const r = await enviar()
+    const marta = await galleta(r.solicitud, 'CBM-01-P3GM')
+    for (const cruda of [`kz_aprobar=plantada; kz_aprobar=${marta}`, `kz_aprobar=${marta}; kz_aprobar=plantada`, `otra=1; kz_aprobar=${marta}`]) {
+      req.cruda = cruda
+      const h = renderToStaticMarkup(await AprobarPage({ params: Promise.resolve({ token: r.token }) }))
+      expect(texto(h), cruda).toContain('Hola, Marta Ríos (Analista contable).')
+    }
+  })
+
+  it('error.tsx de la ruta: copy para quien aprueba (reintentar o avisar a quien envió el enlace), no la del equipo', () => {
+    const h = renderToStaticMarkup(AprobarError({ error: new Error('boom'), unstable_retry: () => {} }))
+    const t = texto(h)
+    expect(t).toContain('No se pudo cargar esta solicitud.')
+    expect(t).toContain('Vuelve a intentarlo en unos minutos. Si sigue sin cargar, avisa a quien te envió el enlace.')
+    expect(h).toMatch(/<button[^>]*type="button"[^>]*>Reintentar<\/button>/)
+    expect(h).toContain('Solicitud de aprobación')     // la cabecera de la página
+    for (const x of ['avisa al equipo', 'boom']) expect(t, x).not.toContain(x)
+  })
+})

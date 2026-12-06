@@ -109,8 +109,11 @@ describe('/aprobar en el código', () => {
     expect(CODIGO).toEqual(expect.arrayContaining([
       `${DIR}/[token]/page.tsx`, `${DIR}/[token]/actions.ts`,
       `${DIR}/[token]/_components/form-codigo.tsx`, `${DIR}/[token]/_components/tu-respuesta.tsx`, `${DIR}/[token]/_components/contenido.tsx`,
+      `${DIR}/[token]/error.tsx`,
     ]))
-    expect(CLIENTE).toEqual(expect.arrayContaining([`${DIR}/[token]/_components/form-codigo.tsx`, `${DIR}/[token]/_components/tu-respuesta.tsx`]))
+    // error.tsx (fix round 1) es de cliente (los error boundaries lo son): también se recorre.
+    expect(CLIENTE).toEqual(expect.arrayContaining([`${DIR}/[token]/_components/form-codigo.tsx`, `${DIR}/[token]/_components/tu-respuesta.tsx`,
+      `${DIR}/[token]/error.tsx`]))
   })
 
   it.each(CLIENTE)('%s no arrastra al navegador nada de servidor (capa pública, firma, clientes, node:crypto…)', rel => {

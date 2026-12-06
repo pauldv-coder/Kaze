@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createHmac } from 'node:crypto'
 import { hashCodigo, hashIp, nuevoToken, TOKEN_RE } from '@/lib/aprobar/hash'
-import { firmarAcceso, leerAcceso, exigirSecreto, subclave, DURACION_ACCESO_MS } from '@/lib/aprobar/firma'
+import {
+  firmarAcceso, leerAcceso, exigirSecreto, subclave, DURACION_ACCESO_MS, testigoDe, mismoTestigo, valoresDeAcceso,
+  MAX_COOKIES_ACCESO, TESTIGO_RE,
+} from '@/lib/aprobar/firma'
 
 const S = 'secreto-de-prueba-de-32-bytes-o-mas!!'
 const SOL = '11111111-1111-4111-8111-111111111111', PER = '22222222-2222-4222-8222-222222222222'
@@ -76,6 +79,61 @@ describe('subclave: separación de dominio', () => {
   })
   it('subclave distinta por uso, aunque el secreto raíz sea el mismo', () => {
     expect(subclave(S, 'acceso').equals(subclave(S, 'ip'))).toBe(false)
+    expect(subclave(S, 'testigo').equals(subclave(S, 'acceso'))).toBe(false)
+    expect(subclave(S, 'testigo').equals(subclave(S, 'ip'))).toBe(false)
+  })
+})
+
+/* Fix round 1 de la 7.6 (§6.5, «Una sola cookie de acceso por enlace»): el testigo ata «Tu respuesta» a la
+   cookie con la que se pintó, y se leen TODOS los valores de la cookie (con tope). */
+describe('testigo de la cookie de acceso', () => {
+  const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
+  it('opaco: 22 caracteres base64url (128 bits), sin ids ni partes de la cookie', () => {
+    const t = testigoDe(S, v)
+    expect(t).toMatch(TESTIGO_RE)
+    expect(TESTIGO_RE.source).toBe('^[A-Za-z0-9_-]{22}$')
+    for (const parte of v.split('.')) expect(t).not.toContain(parte)
+  })
+  it('determinista; distinto con otra cookie (otra persona u otro vencimiento) y con otro secreto', () => {
+    expect(testigoDe(S, v)).toBe(testigoDe(S, v))
+    expect(testigoDe(S, firmarAcceso(S, { solicitud: SOL, persona: OTRO }, 1000))).not.toBe(testigoDe(S, v))
+    expect(testigoDe(S, firmarAcceso(S, { solicitud: SOL, persona: PER }, 1001))).not.toBe(testigoDe(S, v))
+    expect(testigoDe(S + 'x', v)).not.toBe(testigoDe(S, v))
+  })
+  it('con su propia subclave: no es la mac de la cookie ni un HMAC con la subclave de acceso o el secreto raíz', () => {
+    const t = testigoDe(S, v)
+    expect(v.split('.')[3].startsWith(t)).toBe(false)
+    expect(createHmac('sha256', subclave(S, 'acceso')).update(v).digest('base64url').startsWith(t)).toBe(false)
+    expect(createHmac('sha256', S).update(v).digest('base64url').startsWith(t)).toBe(false)
+    expect(createHmac('sha256', subclave(S, 'testigo')).update(v).digest('base64url').startsWith(t)).toBe(true)
+  })
+  it('exige el secreto', () => {
+    expect(() => testigoDe('corto', v)).toThrow('KAZE_APROBAR_SECRETO ausente o corto')
+  })
+  it('mismoTestigo: igual → true; otro, de otro largo o que no es texto → false', () => {
+    const t = testigoDe(S, v)
+    expect(mismoTestigo(t, t)).toBe(true)
+    expect(mismoTestigo(t, testigoDe(S, v + 'x'))).toBe(false)
+    expect(mismoTestigo(t, t.slice(1))).toBe(false)
+    expect(mismoTestigo(t, t + 'A')).toBe(false)
+    for (const x of [undefined, null, 7, {}, [t]]) expect(mismoTestigo(t, x), String(x)).toBe(false)
+  })
+})
+
+describe('valoresDeAcceso: todas las kz_aprobar de la cabecera cookie', () => {
+  it('en el orden en que llegan, sin las demás cookies', () => {
+    expect(valoresDeAcceso('kz_aprobar=a; otra=b; kz_aprobar=c')).toEqual(['a', 'c'])
+    expect(valoresDeAcceso('otra=b;kz_aprobar=c;  kz_aprobar = d ')).toEqual(['c', 'd'])
+  })
+  it('sin cabecera o sin la cookie → []', () => {
+    for (const c of [null, undefined, '', 'otra=1', 'kz_aprobar', 'xkz_aprobar=1; kz_aprobar2=2; kz_aprobarx=3']) expect(valoresDeAcceso(c), String(c)).toEqual([])
+  })
+  it('un «=» dentro del valor se conserva', () => {
+    expect(valoresDeAcceso('kz_aprobar=a=b')).toEqual(['a=b'])
+  })
+  it(`como mucho ${4} valores: los que sobran no se miran`, () => {
+    expect(MAX_COOKIES_ACCESO).toBe(4)
+    expect(valoresDeAcceso(['1', '2', '3', '4', '5', '6'].map(x => 'kz_aprobar=' + x).join('; '))).toEqual(['1', '2', '3', '4'])
   })
 })
 

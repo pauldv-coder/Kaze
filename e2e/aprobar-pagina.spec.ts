@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import {
-  borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, estadoSolicitudE2E, personasE2E, responderE2E,
+  borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, enviarPersonasE2E, estadoSolicitudE2E, personasE2E, responderE2E,
   secretosDeSolicitudE2E, tokenE2E,
 } from './_datos'
 
@@ -183,4 +183,87 @@ test('Rosa entra antes del visto bueno: su etapa aún no está abierta; después
   await responderE2E(solicitud, 'Marta Ríos', 'aprobado')
   await page.reload()
   await expect(page.getByRole('radio', { name: 'Estoy de acuerdo: apruebo el proceso' })).toBeVisible()
+})
+
+/* Fix round 1 (§6.5, «Una sola cookie de acceso por enlace»). */
+
+test('dos pestañas del mismo navegador: lo que pide Marta no se registra a nombre de Diego; «¿No eres…?» cambia de persona', async ({ context }) => {
+  id = await crearProcesoE2E('E2E · Aprobar dos pestañas')
+  const solicitud = await enviarPersonasE2E(id, true, [
+    { etapa: 'vobo', contacto: 1, nombre: 'Marta Ríos', cargo: 'Analista contable', correo: 'e2e1@ejemplo.co', codigo: MARTA },
+    { etapa: 'vobo', contacto: 2, nombre: 'Diego Paz', cargo: 'Tesorero', correo: 'e2e2@ejemplo.co', codigo: 'CBM-02-D7KX' },
+    { etapa: 'final', contacto: 3, nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', correo: 'e2e3@ejemplo.co', codigo: ROSA },
+  ])
+  const token = await tokenE2E(solicitud)
+  const p1 = await context.newPage(), p2 = await context.newPage()
+  await entrar(p1, token, MARTA)
+  await entrar(p2, token, 'CBM-02-D7KX')     // la cookie del enlace es ahora la de Diego
+  const hola = (p: Page) => responder(p).locator('.apr-hola')
+  await expect(hola(p1)).toContainText('Hola, Marta Ríos')
+  await expect(hola(p2)).toContainText('Hola, Diego Paz')
+
+  // La pestaña de Marta pide cambios: no se envía, y el comentario sigue ahí.
+  await p1.getByRole('radio', { name: 'Pido cambios' }).check()
+  const caja = p1.getByRole('textbox', { name: '¿Qué hay que cambiar?' })
+  await caja.fill('Comentario escrito por Marta')
+  await enviarRespuesta(p1).click()
+  await expect(responder(p1).locator('.apr-sesion')).toContainText('En este navegador se escribió otro código (quizá en otra pestaña), así que tu respuesta no se envió.')
+  await expect(caja).toHaveValue('Comentario escrito por Marta')
+  expect((await personasE2E(solicitud)).map(x => x.decision)).toEqual(['pendiente', 'pendiente', 'pendiente'])
+  expect(await estadoSolicitudE2E(solicitud)).toBe('revision')
+
+  // «Volver a cargar»: la pestaña dice ahora quién responde de verdad.
+  await p1.getByRole('button', { name: 'Volver a cargar' }).click()
+  await expect(hola(p1)).toContainText('Hola, Diego Paz')
+
+  // «¿No eres Diego Paz?»: el formulario, con el foco en el campo; con el código de Marta, vuelve a ser ella.
+  await p1.getByRole('button', { name: '¿No eres Diego Paz? Escribe tu código' }).click()
+  await expect(campoCodigo(p1)).toBeFocused()
+  await campoCodigo(p1).fill(MARTA)
+  await continuar(p1).click()
+  await expect(hola(p1)).toContainText('Hola, Marta Ríos')
+  await expect(p1.getByRole('radio', { name: 'Estoy de acuerdo: doy mi visto bueno' })).toBeFocused()
+
+  // La pestaña de Diego, pintada antes, ya no puede responder por nadie.
+  await p2.getByRole('radio', { name: 'Estoy de acuerdo: doy mi visto bueno' }).check()
+  await enviarRespuesta(p2).click()
+  await expect(responder(p2).locator('.apr-sesion')).toContainText('En este navegador se escribió otro código')
+
+  // Marta, en la suya, sí: y a su nombre.
+  await p1.getByRole('radio', { name: 'Estoy de acuerdo: doy mi visto bueno' }).check()
+  await enviarRespuesta(p1).click()
+  await expect(responder(p1).locator('.apr-listo')).toContainText('Tu respuesta quedó registrada el ')
+  expect((await personasE2E(solicitud)).map(x => [x.nombre, x.decision])).toEqual(
+    expect.arrayContaining([['Marta Ríos', 'aprobado'], ['Diego Paz', 'pendiente'], ['Rosa Álvarez', 'pendiente']]))
+})
+
+test('una kz_aprobar plantada con una ruta más corta (como desde otro subdominio) no deja fuera a quien aprueba', async ({ page, context }) => {
+  const { solicitud, token } = await preparar('E2E · Aprobar cookie plantada')
+  await context.addCookies([
+    { name: 'kz_aprobar', value: 'plantada', domain: 'localhost', path: '/aprobar' },
+    { name: 'kz_aprobar', value: 'plantada-raiz', domain: 'localhost', path: '/' },
+  ])
+  await entrar(page, token, MARTA)
+  await expect(responder(page).locator('.apr-hola')).toContainText('Hola, Marta Ríos')
+  await page.reload()
+  await expect(responder(page).locator('.apr-hola')).toContainText('Hola, Marta Ríos')
+  await page.getByRole('radio', { name: 'Estoy de acuerdo: doy mi visto bueno' }).check()
+  await enviarRespuesta(page).click()
+  await expect(responder(page).locator('.apr-listo')).toContainText('Tu respuesta quedó registrada el ')
+  expect((await personasE2E(solicitud))[0].decision).toBe('aprobado')
+})
+
+test.describe('sin JavaScript (antes de hidratar)', () => {
+  test.use({ javaScriptEnabled: false })
+  test('enviar el código no lo pone en la URL', async ({ page }) => {
+    const { token } = await preparar('E2E · Aprobar sin JavaScript')
+    await page.goto('/aprobar/' + token)
+    await campoCodigo(page).fill(MARTA)
+    await campoCodigo(page).press('Enter')
+    await page.waitForLoadState()
+    const url = new URL(page.url())
+    expect(url.pathname).toBe('/aprobar/' + token)
+    expect(url.search).toBe('')
+    expect(page.url()).not.toContain('P3GM')
+  })
 })

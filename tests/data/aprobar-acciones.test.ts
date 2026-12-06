@@ -1,7 +1,7 @@
 import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest'
 import { adminDb, crearProcesoPrueba, docSemilla, limpiarProcesos } from './_captura'
 import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
-import { DURACION_ACCESO_MS, firmarAcceso, leerAcceso } from '@/lib/aprobar/firma'
+import { DURACION_ACCESO_MS, firmarAcceso, leerAcceso, testigoDe } from '@/lib/aprobar/firma'
 import { armarFotografia } from '@/lib/captura/fotografia'
 
 /* Task 7.6 · Las server actions de /aprobar/[token]. Son endpoints POST públicos (quien aprueba no tiene
@@ -12,7 +12,9 @@ import { armarFotografia } from '@/lib/captura/fotografia'
    propios tests; esto prueba el cableado.
 
    Se moquea el entorno de Next (cookies() y headers() necesitan un request scope que aquí no hay) y el
-   cliente de servicio apunta al stack local. Ni la capa ni la base se moquean. */
+   cliente de servicio apunta al stack local. Ni la capa ni la base se moquean.
+   Fix round 1: las acciones leen la cookie de acceso de la cabecera `cookie` cruda (todas las kz_aprobar, no la
+   última que se queda Next), así que la cabecera se arma con las cookies de la petición si el test no pone otra. */
 const req = vi.hoisted(() => ({
   /** Las cookies que trae la petición. */
   cookies: new Map<string, string>(),
@@ -20,6 +22,8 @@ const req = vi.hoisted(() => ({
   escritas: [] as { nombre: string; valor: string; opciones: Record<string, unknown> }[],
   borradas: [] as string[],
   cabeceras: new Headers(),
+  /** true: el cliente de servicio lanza ante cualquier uso (prueba que no se tocó la base). */
+  sinBase: false,
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('next/headers', () => ({
@@ -28,11 +32,16 @@ vi.mock('next/headers', () => ({
     set: (nombre: string, valor: string, opciones: Record<string, unknown>) => { req.escritas.push({ nombre, valor, opciones }) },
     delete: (nombre: string) => { req.borradas.push(nombre) },
   }),
-  headers: async () => req.cabeceras,
+  headers: async () => {
+    const h = new Headers(req.cabeceras)
+    if (!h.has('cookie') && req.cookies.size) h.set('cookie', [...req.cookies].map(([n, v]) => `${n}=${v}`).join('; '))
+    return h
+  },
 }))
 vi.mock('@/lib/supabase/admin', async () => {
   const { adminDb: db } = await import('./_captura')
-  return { createAdminClient: () => db() }
+  const sinBase = new Proxy({}, { get(_, prop) { throw new Error('tocó la base: ' + String(prop)) } })
+  return { createAdminClient: () => (req.sinBase ? sinBase : db()) }
 })
 
 import { identificarAction, responderAction } from '@/app/aprobar/[token]/actions'
@@ -48,7 +57,7 @@ const PERSONAS = [P('vobo', 1, 1, 'CBM-01-P3GM'), P('final', 1, 3, 'CBM-03-R4TN'
 
 const solicitudes: string[] = []
 beforeEach(() => {
-  req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers()
+  req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers(); req.sinBase = false
   vi.unstubAllEnvs()
 })
 afterEach(async () => {
@@ -90,7 +99,10 @@ async function intentos(solicitud: string) {
   if (error) throw error
   return data
 }
-/** Identifica a `codigo` con la acción y deja su cookie en la petición, como haría el navegador. */
+/** Un testigo con forma, pero de ninguna cookie. */
+const TESTIGO_NINGUNO = 'A'.repeat(22)
+/** Identifica a `codigo` con la acción y deja su cookie en la petición, como haría el navegador. Devuelve el
+ *  valor de la cookie (su testigo es el que la página entregaría al pintarse con ella). */
 async function entrar(token: string, codigo: string) {
   expect(await identificarAction(token, codigo)).toStrictEqual({ ok: true })
   const c = req.escritas.find(x => x.nombre === COOKIE_ACCESO)
@@ -157,8 +169,8 @@ describe('identificarAction', () => {
 
   it('ronda cerrada → cerrada, sin cookie', async () => {
     const { token } = await enviar()
-    await entrar(token, 'CBM-01-P3GM')
-    expect(await responderAction(token, 'cambios', 'Falta un paso')).toStrictEqual({ ok: true })
+    const v = await entrar(token, 'CBM-01-P3GM')
+    expect(await responderAction(token, testigoDe(SECRETO, v), 'cambios', 'Falta un paso')).toStrictEqual({ ok: true })
     req.cookies.clear()
     expect(await identificarAction(token, 'CBM-03-R4TN')).toStrictEqual({ ok: false, error: 'cerrada' })
     expect(req.escritas).toEqual([])
@@ -191,8 +203,8 @@ describe('identificarAction', () => {
 describe('responderAction', () => {
   it('con la cookie de identificarAction → { ok: true }, registrada por el enlace, sin tocar la cookie', async () => {
     const { token, solicitud } = await enviar()
-    await entrar(token, 'CBM-01-P3GM')
-    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: true })
+    const v = await entrar(token, 'CBM-01-P3GM')
+    expect(await responderAction(token, testigoDe(SECRETO, v), 'aprobado', '')).toStrictEqual({ ok: true })
     expect(await fila(solicitud, 'CBM-01-P3GM')).toStrictEqual({ decision: 'aprobado', comentario: null, via: 'enlace' })
     expect(req.escritas).toEqual([])
     expect(req.borradas).toEqual([])
@@ -200,10 +212,10 @@ describe('responderAction', () => {
 
   it('la identidad sale SOLO de la cookie: un argumento de más (otra persona) no cambia quién responde', async () => {
     const { token, solicitud } = await enviar()
-    await entrar(token, 'CBM-01-P3GM')
+    const v = await entrar(token, 'CBM-01-P3GM')
     const rosa = await personaDe(solicitud, 'CBM-03-R4TN')
     const conDeMas = responderAction as unknown as (...a: unknown[]) => Promise<unknown>
-    expect(await conDeMas(token, 'aprobado', '', rosa, { persona: rosa })).toStrictEqual({ ok: true })
+    expect(await conDeMas(token, testigoDe(SECRETO, v), 'aprobado', '', rosa, { persona: rosa })).toStrictEqual({ ok: true })
     expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('aprobado')
     expect((await fila(solicitud, 'CBM-03-R4TN')).decision).toBe('pendiente')
   })
@@ -222,14 +234,14 @@ describe('responderAction', () => {
     for (const [caso, valor] of casos) {
       req.cookies.clear()
       if (valor !== null) req.cookies.set(COOKIE_ACCESO, valor)
-      expect(await responderAction(a.token, 'aprobado', ''), caso).toStrictEqual({ ok: false, error: 'sesion' })
+      expect(await responderAction(a.token, valor === null ? TESTIGO_NINGUNO : testigoDe(SECRETO, valor), 'aprobado', ''), caso).toStrictEqual({ ok: false, error: 'sesion' })
     }
     expect((await fila(a.solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
   })
 
   it('lo esperable sale como { ok: false, error }, sin lanzar', async () => {
     const { token } = await enviar()
-    await entrar(token, 'CBM-03-R4TN')
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-03-R4TN'))
     const casos: [string, unknown, unknown, unknown, string][] = [
       ['etapa final con vistos buenos pendientes', token, 'aprobado', '', 'etapa'],
       ['pide cambios sin decir cuáles', token, 'cambios', '  \n ', 'comentario'],
@@ -239,21 +251,72 @@ describe('responderAction', () => {
       ['token sin forma', 'no-es-token', 'aprobado', '', 'enlace'],
       ['token que no existe', nuevoToken(), 'aprobado', '', 'enlace'],
     ]
-    for (const [caso, t, d, c, error] of casos) expect(await responderAction(t, d, c), caso).toStrictEqual({ ok: false, error })
+    for (const [caso, tk, d, c, error] of casos) expect(await responderAction(tk, t, d, c), caso).toStrictEqual({ ok: false, error })
   })
 
   it('una respuesta por persona: la segunda → ya_respondio', async () => {
     const { token } = await enviar()
-    await entrar(token, 'CBM-01-P3GM')
-    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: true })
-    expect(await responderAction(token, 'aprobado', '')).toStrictEqual({ ok: false, error: 'ya_respondio' })
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: true })
+    expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: false, error: 'ya_respondio' })
   })
 
   it('sin KAZE_APROBAR_SECRETO lanza (configuración) y no registra nada', async () => {
     const { token, solicitud } = await enviar()
-    await entrar(token, 'CBM-01-P3GM')
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
     vi.stubEnv('KAZE_APROBAR_SECRETO', '')
-    await expect(responderAction(token, 'aprobado', '')).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
+    await expect(responderAction(token, t, 'aprobado', '')).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
     expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+  })
+})
+
+/* Fix round 1 de la 7.6 (§6.5): una sola cookie por enlace, así que la respuesta va atada al testigo de la página;
+   todas las kz_aprobar de la cabecera cuentan; y una acción reenviada entre rutas no se atiende. */
+describe('una sola cookie por enlace, en las acciones', () => {
+  it('Marta en una pestaña, Rosa en otra (la cookie es ya la de Rosa): la respuesta con el testigo de Marta → otro_codigo, sin registrar nada', async () => {
+    const { token, solicitud } = await enviar()
+    const tm = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    const tr = testigoDe(SECRETO, await entrar(token, 'CBM-03-R4TN'))
+    expect(await responderAction(token, tm, 'cambios', 'Comentario escrito por Marta')).toStrictEqual({ ok: false, error: 'otro_codigo' })
+    expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+    expect((await fila(solicitud, 'CBM-03-R4TN')).decision).toBe('pendiente')
+    // Con el de Rosa responde Rosa (su etapa aún no está abierta: lo dice la base, no el testigo).
+    expect(await responderAction(token, tr, 'aprobado', '')).toStrictEqual({ ok: false, error: 'etapa' })
+  })
+
+  it('testigo sin forma → invalido, sin registrar nada', async () => {
+    const { token, solicitud } = await enviar()
+    await entrar(token, 'CBM-01-P3GM')
+    for (const t of [undefined, '', 'x', 'A'.repeat(23)]) expect(await responderAction(token, t, 'aprobado', ''), String(t)).toStrictEqual({ ok: false, error: 'invalido' })
+    expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+  })
+
+  it('lee TODAS las kz_aprobar de la cabecera: una plantada (ruta más corta, antes o después) no tapa la buena', async () => {
+    for (const orden of ['plantada primero', 'plantada después']) {
+      const { token, solicitud } = await enviar()
+      const v = await entrar(token, 'CBM-01-P3GM')
+      req.cookies.clear()
+      const cookie = orden === 'plantada primero' ? `kz_aprobar=plantada; otra=1; kz_aprobar=${v}` : `kz_aprobar=${v}; kz_aprobar=plantada`
+      req.cabeceras = new Headers({ cookie })
+      expect(await responderAction(token, testigoDe(SECRETO, v), 'aprobado', ''), orden).toStrictEqual({ ok: true })
+      expect((await fila(solicitud, 'CBM-01-P3GM')).decision, orden).toBe('aprobado')
+    }
+  })
+
+  it('una acción reenviada desde otra ruta (x-action-forwarded) → invalido, sin tocar la base ni escribir cookie', async () => {
+    const { token, solicitud } = await enviar()
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    req.cabeceras = new Headers({ 'x-action-forwarded': '1', 'x-forwarded-for': '7.7.7.7' })
+    req.sinBase = true
+    expect(await identificarAction(token, 'CBM-09-ZZZZ')).toStrictEqual({ ok: false, error: 'invalido' })
+    expect(await identificarAction(token, 'CBM-01-P3GM')).toStrictEqual({ ok: false, error: 'invalido' })
+    expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: false, error: 'invalido' })
+    expect(req.escritas).toEqual([])
+    req.sinBase = false
+    expect(await intentos(solicitud)).toEqual([])
+    expect((await fila(solicitud, 'CBM-01-P3GM')).decision).toBe('pendiente')
+    // Sin la cabecera, lo mismo sí entra.
+    req.cabeceras = new Headers()
+    expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: true })
   })
 })

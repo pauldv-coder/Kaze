@@ -1,11 +1,11 @@
 import { describe, it, expect, afterAll, afterEach } from 'vitest'
 import { adminDb, crearProcesoPrueba, cronometrar, docSemilla, limpiarProcesos, retener, retenerSolicitud, type DB } from './_captura'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
-import { DURACION_ACCESO_MS, firmarAcceso } from '@/lib/aprobar/firma'
+import { DURACION_ACCESO_MS, firmarAcceso, testigoDe } from '@/lib/aprobar/firma'
 import { armarFotografia, contenidoPublico, leerFotografia } from '@/lib/captura/fotografia'
 import { MAX_COMENTARIO } from '@/lib/captura/aprobacion'
 import {
-  identificar, paginaAprobar, responderConAcceso, type DatosRespuesta, type PaginaAprobar,
+  identificar, paginaAprobar, responderConAcceso, contenidoGuardado, TOPES_CONTENIDOS, type DatosRespuesta, type PaginaAprobar,
 } from '@/lib/data/aprobacion-publica'
 
 const admin = adminDb()
@@ -141,10 +141,17 @@ const galleta = async (solicitud: string, codigo: string, ahora?: number) =>
 /** `s` con el carácter `i` cambiado por otro del mismo alfabeto (hex y base64url). */
 const otroCaracter = (s: string, i: number) => s.slice(0, i) + (s[i] === 'a' ? 'b' : 'a') + s.slice(i + 1)
 
-const pagina = (token: string, cookie: string | undefined, ahora?: number, db: DB = admin) =>
+/** El valor (o los valores, en el orden en que llegan) de la cookie de acceso. */
+type Galletas = string | readonly string[] | undefined
+/** Un testigo con forma, pero de ninguna cookie (fix round 1 de la 7.6: la respuesta lo exige). */
+const TESTIGO_NINGUNO = 'A'.repeat(22)
+/** El testigo que la página entregó al pintarse con la cookie `cookie` (si es una sola). */
+const testigo = (cookie: Galletas) => (typeof cookie === 'string' ? testigoDe(SECRETO, cookie) : TESTIGO_NINGUNO)
+
+const pagina = (token: string, cookie: Galletas, ahora?: number, db: DB = admin) =>
   paginaAprobar(db, { token, cookie, secreto: SECRETO, ahora })
-const responder = (token: string, cookie: string | undefined, decision: unknown, comentario: unknown, ahora?: number) =>
-  responderConAcceso(admin, { token, cookie, secreto: SECRETO, decision, comentario, ahora })
+const responder = (token: string, cookie: Galletas, decision: unknown, comentario: unknown, ahora?: number, t: unknown = testigo(cookie)) =>
+  responderConAcceso(admin, { token, cookie, testigo: t, secreto: SECRETO, decision, comentario, ahora })
 const ident = (token: string, codigo: string, ip = '1.1.1.1') => identificar(admin, { token, codigo, ip, secreto: SECRETO })
 /** La página abierta, o falla el test con lo que devolvió. */
 function abierta(p: PaginaAprobar): Extract<PaginaAprobar, { tipo: 'abierta' }> {
@@ -246,8 +253,11 @@ describe('paginaAprobar', () => {
   })
   it('abierta: la persona, la versión, el contenido calculado en el servidor, el SVG como data URL, el remitente y la fecha; nada más', async () => {
     const { token, solicitud } = await enviar()
-    const p = abierta(await pagina(token, await galleta(solicitud, 'CBM-01-P3GM')))
-    expect(Object.keys(p).sort()).toEqual(['contenido', 'enviadaAt', 'numero', 'persona', 'remitente', 'svgDataUrl', 'tipo', 'version'])
+    const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+    const p = abierta(await pagina(token, cookie))
+    expect(Object.keys(p).sort()).toEqual(['contenido', 'enviadaAt', 'numero', 'persona', 'remitente', 'svgDataUrl', 'testigo', 'tipo', 'version'])
+    // El testigo de la cookie con la que se pintó (fix round 1): «Tu respuesta» lo devuelve al responder.
+    expect(p.testigo).toBe(testigoDe(SECRETO, cookie))
     expect(p.persona).toStrictEqual({
       nombre: 'N1', cargo: 'Cargo 1', etapa: 'vobo', decision: 'pendiente', comentario: null, respondidaAt: null, etapaAbierta: true,
     })
@@ -468,7 +478,7 @@ describe('identificar', () => {
 
 describe('responderConAcceso', () => {
   it('un secreto ausente o corto es un error de configuración del servidor: lanza, con cualquier entrada', async () => {
-    const a = { token: nuevoToken(), cookie: 'x', decision: 'aprobado', comentario: '' }
+    const a = { token: nuevoToken(), cookie: 'x', testigo: TESTIGO_NINGUNO, decision: 'aprobado', comentario: '' }
     for (const secreto of SECRETOS_MALOS) {
       await expect(responderConAcceso(sinBase, { ...a, secreto }), String(secreto)).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
       await expect(responderConAcceso(sinBase, { ...a, token: 'malo', decision: 'otra', secreto }), String(secreto)).rejects.toThrow(/KAZE_APROBAR_SECRETO/)
@@ -476,7 +486,7 @@ describe('responderConAcceso', () => {
   })
   it('forma inválida → sin tocar la base', async () => {
     const r = (a: Partial<DatosRespuesta>) =>
-      responderConAcceso(sinBase, { token: nuevoToken(), cookie: 'x', secreto: SECRETO, decision: 'aprobado', comentario: '', ...a })
+      responderConAcceso(sinBase, { token: nuevoToken(), cookie: 'x', testigo: TESTIGO_NINGUNO, secreto: SECRETO, decision: 'aprobado', comentario: '', ...a })
     for (const token of ['no-es-token', '', 'a'.repeat(33), 7, null, undefined]) expect(await r({ token }), String(token)).toBe('enlace')
     for (const decision of ['otra', 'pendiente', 'APROBADO', '', null, undefined, 1]) expect(await r({ decision }), String(decision)).toBe('invalido')
     for (const comentario of [5, {}, ['x'], true]) expect(await r({ comentario }), JSON.stringify(comentario)).toBe('invalido')
@@ -490,7 +500,7 @@ describe('responderConAcceso', () => {
   it('lo que Postgres no admite en un text (U+0000, surrogates sueltos) → invalido sin tocar la base, no una excepción de la RPC', async () => {
     const NUL = String.fromCharCode(0), ALTO = String.fromCharCode(0xd800), BAJO = String.fromCharCode(0xdc00)
     const r = (decision: string, comentario: string) =>
-      responderConAcceso(sinBase, { token: nuevoToken(), cookie: 'x', secreto: SECRETO, decision, comentario })
+      responderConAcceso(sinBase, { token: nuevoToken(), cookie: 'x', testigo: TESTIGO_NINGUNO, secreto: SECRETO, decision, comentario })
     for (const comentario of [NUL, 'a' + NUL + 'b', 'Falta un paso' + NUL, 'x' + ALTO, BAJO + 'x', BAJO + ALTO, ALTO + ALTO + BAJO])
       for (const decision of ['aprobado', 'cambios']) expect(await r(decision, comentario), JSON.stringify(comentario)).toBe('invalido')
     // Un par bien formado (un emoji) no es un surrogate suelto: pasa la forma y sigue hacia la base.
@@ -527,8 +537,9 @@ describe('responderConAcceso', () => {
     const { token, solicitud } = await enviar()
     for (const persona of IDS_LAXOS) {
       const e = espiar(admin)
+      const cookie = firmarAcceso(SECRETO, { solicitud, persona })
       const r = await responderConAcceso(e.cliente, {
-        token, cookie: firmarAcceso(SECRETO, { solicitud, persona }), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+        token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
       })
       expect(r, persona).toBe('sesion')
       expect(e.rpcs, persona).toEqual([])
@@ -539,7 +550,7 @@ describe('responderConAcceso', () => {
   it('la solicitud desaparece entre la lectura por token y el registro (no_existe) → enlace, y no se registra nada', async () => {
     const { token, solicitud } = await enviar()
     const cookie = await galleta(solicitud, 'CBM-01-P3GM')
-    const r = await responderConAcceso(registrarEn(admin, NINGUNO), { token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo' })
+    const r = await responderConAcceso(registrarEn(admin, NINGUNO), { token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo' })
     expect(r).toBe('enlace')
     expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
     // Con el cliente sin tocar, la misma respuesta sí entra: lo único distinto era la solicitud del registro.
@@ -616,7 +627,7 @@ describe('un bloqueo que se agota (55P03) sale como ocupado, no como excepción'
         return async () => ({ data: null, error: { code: '42P01', message: 'relation does not exist', details: null, hint: null, name: 'PostgrestError' } })
       },
     }) as DB
-    await expect(responderConAcceso(roto, { token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: '' })).rejects.toMatchObject({ code: '42P01' })
+    await expect(responderConAcceso(roto, { token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision: 'aprobado', comentario: '' })).rejects.toMatchObject({ code: '42P01' })
     await expect(identificar(roto, { token, codigo: 'CBM-01-P3GM', ip: '1.1.1.1', secreto: SECRETO })).rejects.toMatchObject({ code: '42P01' })
   })
 })
@@ -631,7 +642,7 @@ describe('carrera retiro ↔ respuesta', () => {
       expect(data).toBe('ok')
     }
     const r = await responderConAcceso(rpcCon(admin, 'aprobacion_registrar', retirar), {
-      token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+      token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
     })
     expect(r).toBe('enlace')
     expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
@@ -651,7 +662,7 @@ describe('carrera retiro ↔ respuesta', () => {
     let veces = 0
     const unaVez = async () => { if (veces++ === 0) await pedirCambios() }
     expect(await responderConAcceso(rpcCon(admin, 'aprobacion_registrar', unaVez), {
-      token, cookie, secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
+      token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision: 'aprobado', comentario: 'De acuerdo',
     })).toBe('cerrada')
     expect(await pagina(token, cookie)).toStrictEqual({ tipo: 'cerrada', estado: 'cambios' })
   })
@@ -755,5 +766,126 @@ describe('el contenido se calcula una vez por solicitud', () => {
     const [p1, p2] = await Promise.all([pagina(token, c1, undefined, e1.cliente), pagina(token, c2, undefined, e2.cliente)])
     expect(abierta(p1).contenido).toStrictEqual(abierta(p2).contenido)
     expect([...e1.columnas(), ...e2.columnas()].filter(c => c === 'fotografia')).toHaveLength(1)
+  })
+})
+
+/* Fix round 1 de la 7.6 · Una sola cookie de acceso por enlace (§6.5): mismo nombre y ruta para todas las personas
+   de la solicitud. La página entrega un testigo de la cookie con la que se pintó y la respuesta lo devuelve: si la
+   cookie del navegador ya es otra (otro código en otra pestaña), no se registra nada. Y se leen TODOS los valores
+   que llegan (hasta 4): una cookie plantada con una ruta más corta desde otro subdominio no deja fuera a nadie. */
+describe('una sola cookie por enlace: el testigo y todas las cookies', () => {
+  it('abierta trae el testigo de su cookie: opaco, sin ids, distinto por persona', async () => {
+    const { token, solicitud } = await enviar()
+    const [marta, carlos] = [await galleta(solicitud, 'CBM-01-P3GM'), await galleta(solicitud, 'CBM-04-C8WQ')]
+    const tm = abierta(await pagina(token, marta)).testigo, tc = abierta(await pagina(token, carlos)).testigo
+    expect(tm).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect([tm, tc]).toEqual([testigoDe(SECRETO, marta), testigoDe(SECRETO, carlos)])
+    expect(tm).not.toBe(tc)
+    const { data: pers, error } = await admin.from('aprobacion_personas').select('id').eq('solicitud_id', solicitud)
+    if (error) throw error
+    for (const id of [solicitud, ...pers.map(p => p.id)]) for (const t of [tm, tc]) expect(id).not.toContain(t)
+  })
+  it('la página se pintó con Marta y en otra pestaña entró Carlos: la respuesta con el testigo de Marta → otro_codigo, y no se registra nada', async () => {
+    const { token, solicitud } = await enviar()
+    const marta = await galleta(solicitud, 'CBM-01-P3GM')
+    const tm = abierta(await pagina(token, marta)).testigo
+    const carlos = await galleta(solicitud, 'CBM-04-C8WQ')   // la cookie del navegador ahora es la de Carlos
+    for (const [decision, comentario] of [['cambios', 'Comentario escrito por Marta'], ['aprobado', '']])
+      expect(await responder(token, carlos, decision, comentario, undefined, tm), decision).toBe('otro_codigo')
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+    expect((await pagina(token, carlos)).tipo).toBe('abierta')
+    // Con el testigo de SU página, Carlos sí responde, y a su nombre.
+    expect(await responder(token, carlos, 'aprobado', '', undefined, testigoDe(SECRETO, carlos))).toBe('ok')
+    expect(abierta(await pagina(token, carlos)).persona).toMatchObject({ nombre: 'N4', decision: 'aprobado' })
+    expect(abierta(await pagina(token, marta)).persona).toMatchObject({ nombre: 'N1', decision: 'pendiente' })
+  })
+  it('sin ninguna cookie que valga → sesion (no otro_codigo), aunque el testigo sea de una cookie válida', async () => {
+    const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
+    const tm = testigoDe(SECRETO, await galleta(a.solicitud, 'CBM-01-P3GM'))
+    for (const [caso, cookie] of await cookiesMalas(a, b)) expect(await responder(a.token, cookie, 'aprobado', '', undefined, tm), caso).toBe('sesion')
+    expect(await decisiones(a.solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+  })
+  it('testigo ausente o sin forma → invalido, sin tocar la base', async () => {
+    const cookie = 'x'
+    for (const t of [undefined, null, '', 'x', 'A'.repeat(21), 'A'.repeat(23), 'A'.repeat(21) + '+', 'A'.repeat(21) + '=', 7, ['A'.repeat(22)], { t: 'A'.repeat(22) }])
+      expect(await responderConAcceso(sinBase, { token: nuevoToken(), cookie, testigo: t, secreto: SECRETO, decision: 'aprobado', comentario: '' }), JSON.stringify(t)).toBe('invalido')
+  })
+  it('varias cookies: vale la que verifica para esta solicitud, en cualquier orden', async () => {
+    const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
+    const marta = await galleta(a.solicitud, 'CBM-01-P3GM')
+    const ajena = await galleta(b.solicitud, 'CBM-07-QQQQ')
+    for (const cookies of [['plantada', marta], [marta, 'plantada'], [ajena, marta], ['', 'a.b.c.d', marta]]) {
+      const p = abierta(await pagina(a.token, cookies))
+      expect(p.persona.nombre, cookies.join(' | ')).toBe('N1')
+      expect(p.testigo, cookies.join(' | ')).toBe(testigoDe(SECRETO, marta))
+    }
+    expect(await responder(a.token, ['plantada', marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('ok')
+    expect(abierta(await pagina(a.token, marta)).persona.decision).toBe('aprobado')
+  })
+  it('como mucho 4 valores: una cookie válida en el quinto no se mira', async () => {
+    const { token, solicitud } = await enviar()
+    const marta = await galleta(solicitud, 'CBM-01-P3GM')
+    expect(abierta(await pagina(token, ['b', 'b', 'b', marta])).persona.nombre).toBe('N1')
+    expect(await pagina(token, ['b', 'b', 'b', 'b', marta])).toStrictEqual({ tipo: 'pideCodigo' })
+    expect(await responder(token, ['b', 'b', 'b', 'b', marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('sesion')
+    expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+  })
+  it('dos cookies válidas de dos personas: la página se pinta con la primera; la respuesta va a la del testigo', async () => {
+    const { token, solicitud } = await enviar()
+    const [marta, carlos] = [await galleta(solicitud, 'CBM-01-P3GM'), await galleta(solicitud, 'CBM-04-C8WQ')]
+    const p = abierta(await pagina(token, [carlos, marta]))
+    expect([p.persona.nombre, p.testigo]).toEqual(['N4', testigoDe(SECRETO, carlos)])
+    expect(await responder(token, [carlos, marta], 'cambios', 'Lo pide Marta', undefined, testigoDe(SECRETO, marta))).toBe('ok')
+    expect(await decisiones(solicitud)).toEqual(expect.arrayContaining(['cambios']))
+    const { data, error } = await admin.from('aprobacion_personas').select('nombre, decision, comentario').eq('solicitud_id', solicitud).neq('decision', 'pendiente')
+    if (error) throw error
+    expect(data).toEqual([{ nombre: 'N1', decision: 'cambios', comentario: 'Lo pide Marta' }])
+  })
+})
+
+/* Fix round 1 de la 7.6 · La caché del contenido, más chica (el heap real es ~4,5× la estimación en caracteres): tope
+   total de 16 M, uno por entrada (un contenido enorme no se guarda) y se suelta al ver la solicitud cerrada. */
+describe('los topes de la caché del contenido', () => {
+  it('los topes: 64 solicitudes, 16 M en total y 4 M por entrada', () => {
+    expect(TOPES_CONTENIDOS).toStrictEqual({ solicitudes: 64, caracteres: 16_000_000, porEntrada: 4_000_000 })
+  })
+  it('un contenido más grande que el tope por entrada no se guarda: cada vista lo vuelve a calcular', async () => {
+    const antes = TOPES_CONTENIDOS.porEntrada
+    TOPES_CONTENIDOS.porEntrada = 1000
+    try {
+      const { token, solicitud } = await enviar()
+      const cookie = await galleta(solicitud, 'CBM-01-P3GM')
+      for (let i = 0; i < 2; i++) {
+        const e = espiar(admin)
+        abierta(await pagina(token, cookie, undefined, e.cliente))
+        expect(e.columnas(), String(i)).toContain('fotografia')
+      }
+      expect(contenidoGuardado(solicitud)).toBe(false)
+    } finally { TOPES_CONTENIDOS.porEntrada = antes }
+  })
+  it('con el total lleno se suelta la usada hace más tiempo', async () => {
+    const a = await enviar(), b = await enviar()
+    const ca = await galleta(a.solicitud, 'CBM-01-P3GM'), cb = await galleta(b.solicitud, 'CBM-01-P3GM')
+    abierta(await pagina(a.token, ca))
+    expect(contenidoGuardado(a.solicitud)).toBe(true)
+    const antes = TOPES_CONTENIDOS.caracteres
+    // Cabe uno solo: guardar el de b suelta el de a.
+    TOPES_CONTENIDOS.caracteres = 1
+    try {
+      abierta(await pagina(b.token, cb))
+      expect(contenidoGuardado(a.solicitud)).toBe(false)
+    } finally { TOPES_CONTENIDOS.caracteres = antes }
+  })
+  it('una solicitud cerrada o retirada suelta su contenido al verse', async () => {
+    const a = await enviar(), b = await enviar()
+    const ca = await galleta(a.solicitud, 'CBM-01-P3GM'), cb = await galleta(b.solicitud, 'CBM-01-P3GM')
+    abierta(await pagina(a.token, ca)); abierta(await pagina(b.token, cb))
+    expect([contenidoGuardado(a.solicitud), contenidoGuardado(b.solicitud)]).toEqual([true, true])
+    expect(await responder(a.token, ca, 'cambios', 'Falta un paso')).toBe('ok')
+    expect(await pagina(a.token, ca)).toStrictEqual({ tipo: 'cerrada', estado: 'cambios' })
+    expect(contenidoGuardado(a.solicitud)).toBe(false)
+    expect((await admin.rpc('aprobacion_retirar', { p_solicitud: b.solicitud })).data).toBe('ok')
+    expect(await pagina(b.token, cb)).toStrictEqual({ tipo: 'enlace' })
+    expect(contenidoGuardado(b.solicitud)).toBe(false)
   })
 })
