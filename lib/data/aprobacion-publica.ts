@@ -26,7 +26,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '@/lib/database.types'
 import type { VersionId } from '@/lib/captura/tipos'
 import { TOKEN_RE, hashCodigo, hashIp } from '@/lib/aprobar/hash'
-import { exigirSecreto, leerAcceso } from '@/lib/aprobar/firma'
+import { exigirSecreto, leerAcceso, mismoTestigo, testigoDe, MAX_COOKIES_ACCESO, TESTIGO_RE } from '@/lib/aprobar/firma'
 import {
   etapaAbierta, normalizarCodigo, MAX_CODIGO, MAX_COMENTARIO, type Decision, type Etapa, type EstadoSolicitud,
 } from '@/lib/captura/aprobacion'
@@ -131,12 +131,14 @@ const PREFIJO_SVG = 'data:image/svg+xml;base64,'
    - Lo guardado se congela (Object.freeze en profundidad): lo comparten las vistas de todos, y una que lo
      cambiara cambiaría las de los demás.
    - Dos primeras vistas a la vez esperan el mismo cálculo (una sola lectura de la fotografía).
-   - Acotado: 64 solicitudes y ~64 M caracteres en total (el tamaño se estima al congelar). Se descarta la
-     usada hace más tiempo; un contenido más grande que todo el tope no se guarda (se recalcula).
+   - Acotado (TOPES_CONTENIDOS): 64 solicitudes y ~16 M caracteres en total, estimados al congelar (el heap
+     real es ~4,5× la estimación: ~70 MB). Se descarta la usada hace más tiempo; un contenido de más de 4 M
+     no se guarda (cada vista lo recalcula: así uno enorme no echa a todos los demás).
+   - Se suelta el de una solicitud en cuanto la página la ve cerrada o retirada: ya nadie lo va a leer.
    En un despliegue con varias instancias (Vercel), cada una tiene la suya y la primera vista de cada una lo
    calcula: es una caché, no un almacén. */
-const CONTENIDOS_MAX = 64
-const CONTENIDOS_MAX_CARACTERES = 64_000_000
+/** Los topes de la caché. Constantes en la práctica: solo los tests los cambian (y los devuelven). */
+export const TOPES_CONTENIDOS = { solicitudes: 64, caracteres: 16_000_000, porEntrada: 4_000_000 }
 const contenidos = new Map<string, { contenido: ContenidoPublico; tamano: number }>()
 let contenidosTamano = 0
 const calculando = new Map<string, Promise<ContenidoPublico>>()
@@ -154,15 +156,28 @@ function congelar(x: unknown): number {
 
 function guardarContenido(solicitud: string, contenido: ContenidoPublico) {
   const tamano = congelar(contenido)
-  if (tamano > CONTENIDOS_MAX_CARACTERES || contenidos.has(solicitud)) return
+  if (tamano > TOPES_CONTENIDOS.porEntrada || contenidos.has(solicitud)) return
   contenidos.set(solicitud, { contenido, tamano })
   contenidosTamano += tamano
   // Un Map recorre en orden de inserción: el primero es el usado hace más tiempo.
   for (const [k, v] of contenidos) {
-    if (contenidos.size <= CONTENIDOS_MAX && contenidosTamano <= CONTENIDOS_MAX_CARACTERES) break
+    if (contenidos.size <= TOPES_CONTENIDOS.solicitudes && contenidosTamano <= TOPES_CONTENIDOS.caracteres) break
     contenidos.delete(k)
     contenidosTamano -= v.tamano
   }
+}
+
+/** Suelta el contenido guardado de `solicitud`, si lo hay. */
+function soltarContenido(solicitud: string) {
+  const g = contenidos.get(solicitud)
+  if (!g) return
+  contenidos.delete(solicitud)
+  contenidosTamano -= g.tamano
+}
+
+/** true si el contenido de `solicitud` está guardado (para los tests y para diagnosticar). */
+export function contenidoGuardado(solicitud: string): boolean {
+  return contenidos.has(solicitud)
 }
 
 /** El contenido de la solicitud `solicitud` (con el acceso ya comprobado): el guardado o, la primera vez,
@@ -226,12 +241,20 @@ export type PaginaAprobar =
       svgDataUrl: string | null
       /** Quién envió (su nombre) y cuándo. */
       remitente: string; enviadaAt: string
+      /** El testigo de la cookie con la que se pintó (testigoDe): «Tu respuesta» lo devuelve al responder, y si la
+       *  cookie del navegador ya es otra (otro código en otra pestaña), no se registra nada. Opaco: sin ids. */
+      testigo: string
     }
+/** El valor de la cookie de acceso, o todos los que llegaron en el orden de la cabecera (valoresDeAcceso, de
+ *  lib/aprobar/firma.ts); undefined si no vino ninguno. Se miran como mucho MAX_COOKIES_ACCESO. */
+export type ValoresCookie = string | readonly string[] | undefined
+const valoresDe = (c: ValoresCookie): readonly string[] => (typeof c === 'string' ? [c] : c ?? []).slice(0, MAX_COOKIES_ACCESO)
+
 export type DatosPagina = {
   /** El segmento de la URL /aprobar/[token]. */
   token: string
-  /** El VALOR de la cookie de acceso (lib/aprobar/firma.ts), o undefined si no vino. */
-  cookie: string | undefined
+  /** Los valores de la cookie de acceso (lib/aprobar/firma.ts). */
+  cookie: ValoresCookie
   /** KAZE_APROBAR_SECRETO, tal cual del entorno. */
   secreto: string | undefined
   /** El instante con el que se juzga el vencimiento de la cookie (por defecto, ahora). */
@@ -239,22 +262,30 @@ export type DatosPagina = {
 }
 
 /** La página de /aprobar/[token]. Sin cookie válida no se lee más que el estado de la solicitud: la
- *  persona, la fotografía y el SVG, solo después de verificar el acceso. */
+ *  persona, la fotografía y el SVG, solo después de verificar el acceso. Con varias cookies, vale la primera (en
+ *  el orden de la cabecera: la de ruta más larga, la nuestra) que verifica para esta solicitud y una persona de
+ *  ella; las demás no cuentan. */
 export async function paginaAprobar(admin: DB, a: DatosPagina): Promise<PaginaAprobar> {
   const secreto = exigirSecreto(a.secreto)
   if (!esToken(a.token)) return { tipo: 'enlace' }
   const sol = await leerSolicitudPublica(admin, a.token)
+  // Cerrada o retirada: su contenido ya no lo va a leer nadie.
+  if (sol && sol.estado !== 'revision') soltarContenido(sol.id)
   if (!sol || sol.estado === 'retirada') return { tipo: 'enlace' }
   if (sol.estado !== 'revision') return { tipo: 'cerrada', estado: sol.estado }
-  const acceso = leerAcceso(secreto, a.cookie, { solicitud: sol.id }, a.ahora)
-  if (!acceso) return { tipo: 'pideCodigo' }
-  const persona = await personaPublica(admin, sol.id, acceso.persona)
-  if (!persona) return { tipo: 'pideCodigo' }
-  const c = await contenidoDeSolicitud(admin, sol.id)
-  return {
-    tipo: 'abierta', persona, version: sol.version, numero: sol.numero,
-    contenido: c.contenido, svgDataUrl: c.svgDataUrl, remitente: c.remitente, enviadaAt: c.enviadaAt,
+  for (const valor of valoresDe(a.cookie)) {
+    const acceso = leerAcceso(secreto, valor, { solicitud: sol.id }, a.ahora)
+    if (!acceso) continue
+    const persona = await personaPublica(admin, sol.id, acceso.persona)
+    if (!persona) continue
+    const c = await contenidoDeSolicitud(admin, sol.id)
+    return {
+      tipo: 'abierta', persona, version: sol.version, numero: sol.numero,
+      contenido: c.contenido, svgDataUrl: c.svgDataUrl, remitente: c.remitente, enviadaAt: c.enviadaAt,
+      testigo: testigoDe(secreto, valor),
+    }
   }
+  return { tipo: 'pideCodigo' }
 }
 
 /* ---------- identificarse con el código ---------- */
@@ -318,18 +349,20 @@ export async function identificar(admin: DB, a: DatosIdentificar): Promise<Resul
  *  - `cerrada`: la ronda ya no está en revisión.
  *  - `sesion`: no hay cookie de acceso que valga para esta solicitud y una persona de ella (hay que
  *    volver a escribir el código).
+ *  - `otro_codigo`: hay una cookie que vale, pero no es la de la página que responde (el testigo no casa):
+ *    en este navegador se escribió otro código, quizá en otra pestaña. No se registró nada; hay que recargar.
  *  - `ya_respondio`: la respuesta es definitiva; `etapa`: etapa final con vistos buenos pendientes.
  *  - `comentario`: pidió cambios sin decir cuáles; `comentario_largo`: más de MAX_COMENTARIO caracteres.
  *  - `ocupado`: se agotó el lock_timeout esperando a otra escritura de la misma solicitud. Es
  *    REINTENTABLE: no se registró nada y volver a enviar la respuesta suele funcionar.
  *  - `invalido`: decisión desconocida o comentario que no es texto o que Postgres no admite. */
 export type ResultadoRespuesta =
-  | 'ok' | 'enlace' | 'cerrada' | 'sesion' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'ocupado' | 'invalido'
+  | 'ok' | 'enlace' | 'cerrada' | 'sesion' | 'otro_codigo' | 'ya_respondio' | 'etapa' | 'comentario' | 'comentario_largo' | 'ocupado' | 'invalido'
 export type DatosRespuesta = {
-  /** Llegan tal cual de la acción (no confiables). */
-  token: unknown; decision: unknown; comentario: unknown
-  /** El VALOR de la cookie de acceso, o undefined si no vino. */
-  cookie: string | undefined
+  /** Llegan tal cual de la acción (no confiables). `testigo` es el que entregó la página (PaginaAprobar). */
+  token: unknown; decision: unknown; comentario: unknown; testigo: unknown
+  /** Los valores de la cookie de acceso. */
+  cookie: ValoresCookie
   /** KAZE_APROBAR_SECRETO, tal cual del entorno. */
   secreto: string | undefined
   /** El instante con el que se juzga el vencimiento de la cookie (por defecto, ahora). */
@@ -369,17 +402,27 @@ const RESULTADOS_REGISTRAR = Object.keys(RESPUESTA_DE) as (keyof typeof RESPUEST
 /** Registra la respuesta de quien tiene la cookie de acceso de esta solicitud (via 'enlace', sin
  *  registrador ni fecha declarada: la fecha es ahora). Es definitiva: una segunda respuesta devuelve
  *  `ya_respondio`. Orden: la forma (sin tocar la base), la solicitud del token, la cookie, y el registro,
- *  que revalida estado, persona, etapa y `pendiente` bajo bloqueo. */
+ *  que revalida estado, persona, etapa y `pendiente` bajo bloqueo.
+ *  La cookie que cuenta es la que verifica para esta solicitud Y cuyo testigo es el que devolvió la página: la
+ *  identidad sale solo de la cookie, y el testigo del cliente solo se compara (en tiempo constante). Con cookies
+ *  válidas pero ninguna de esa página → `otro_codigo`, sin registrar nada. */
 export async function responderConAcceso(admin: DB, a: DatosRespuesta): Promise<ResultadoRespuesta> {
   const secreto = exigirSecreto(a.secreto)
   if (!esToken(a.token)) return 'enlace'
   const forma = formaDeRespuesta(a.decision, a.comentario)
   if (!forma.ok) return forma.error
+  if (typeof a.testigo !== 'string' || !TESTIGO_RE.test(a.testigo)) return 'invalido'
   const sol = await leerSolicitudPublica(admin, a.token)
   if (!sol || sol.estado === 'retirada') return 'enlace'
   if (sol.estado !== 'revision') return 'cerrada'
-  const acceso = leerAcceso(secreto, a.cookie, { solicitud: sol.id }, a.ahora)
-  if (!acceso || !esUuid(acceso.persona)) return 'sesion'
+  const validos = valoresDe(a.cookie).flatMap(valor => {
+    const acceso = leerAcceso(secreto, valor, { solicitud: sol.id }, a.ahora)
+    return acceso ? [{ valor, acceso }] : []
+  })
+  if (!validos.length) return 'sesion'
+  const acceso = validos.find(v => mismoTestigo(testigoDe(secreto, v.valor), a.testigo))?.acceso
+  if (!acceso) return 'otro_codigo'
+  if (!esUuid(acceso.persona)) return 'sesion'
   // Que la persona sea de esta solicitud lo comprueba aprobacion_registrar bajo su bloqueo ('persona',
   // que aquí es 'sesion'): no hace falta otra consulta.
   const { data, error } = await admin.rpc('aprobacion_registrar', {

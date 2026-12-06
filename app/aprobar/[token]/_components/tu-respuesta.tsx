@@ -12,7 +12,11 @@
    - Los errores de la acción (textos.ts). Si la cookie venció, no se recarga ni se borra el comentario.
    - El comentario tiene el tope de la capa (MAX_COMENTARIO) y el foco no cae al <body>: tras identificarse
      va a la primera opción (foco.ts) y, al enviar, al resumen.
-   Recibe solo props planas (PersonaPublica y textos), nunca ids. Solo `import type` de lib/data. */
+   - Fix round 1 (§6.5): la cookie del enlace es una para todas las personas, así que la respuesta lleva el
+     `testigo` de la cookie con la que se pintó la página; si otro código la reemplazó (otra pestaña), la capa no
+     registra nada (`otro_codigo`) y aquí se pide recargar sin borrar el comentario. «¿No eres {nombre}? Escribe
+     tu código» vuelve al formulario del código (identificarse otra vez reemplaza la cookie).
+   Recibe solo props planas (PersonaPublica, textos y el testigo opaco), nunca ids. Solo `import type` de lib/data. */
 import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useRouter } from 'next/navigation'
 import { MAX_COMENTARIO, etiquetaVersion } from '@/lib/captura/aprobacion'
@@ -22,11 +26,14 @@ import type { PersonaPublica } from '@/lib/data/aprobacion-publica'
 import { responderAction } from '../actions'
 import { trasResponder, type TrasResponder } from './textos'
 import { tomarFoco } from './foco'
+import { FormCodigo } from './form-codigo'
 
 type Eleccion = 'aprobado' | 'cambios'
 
 export interface TuRespuestaProps {
   token: string
+  /** El testigo de la cookie con la que se pintó la página (PaginaAprobar): vuelve con la respuesta. */
+  testigo: string
   persona: PersonaPublica
   version: VersionId
   numero: number
@@ -35,12 +42,13 @@ export interface TuRespuestaProps {
   codigoDoc: string
 }
 
-export function TuRespuesta({ token, persona, version, numero, proceso, codigoDoc }: TuRespuestaProps) {
+export function TuRespuesta({ token, testigo, persona, version, numero, proceso, codigoDoc }: TuRespuestaProps) {
   const router = useRouter()
   const [decision, setDecision] = useState<Eleccion | null>(null)
   const [comentario, setComentario] = useState('')
   const [error, setError] = useState('')
-  const [sesion, setSesion] = useState('')
+  const [sesion, setSesion] = useState<{ texto: string; boton: string } | null>(null)
+  const [otroCodigo, setOtroCodigo] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [refrescando, startTransition] = useTransition()
   const [enviada, setEnviada] = useState<{ decision: Eleccion; comentario: string; fecha: string } | null>(null)
@@ -73,16 +81,20 @@ export function TuRespuesta({ token, persona, version, numero, proceso, codigoDo
     if (decision === 'cambios' && !coment) { setError('Escribe qué hay que cambiar.'); return }
     setEnviando(true)
     setError('')
-    setSesion('')
+    setSesion(null)
     let s: TrasResponder
     // La acción no redirige nunca: aquí un error es de red o del servidor, y se dice como `invalido`.
-    try { s = trasResponder(await responderAction(token, decision, coment)) } catch { s = trasResponder({ ok: false, error: 'invalido' }) }
+    try { s = trasResponder(await responderAction(token, testigo, decision, coment)) } catch { s = trasResponder({ ok: false, error: 'invalido' }) }
     setEnviando(false)
     if (s.tipo === 'resumen') setEnviada({ decision, comentario: coment, fecha: new Date().toISOString() })
     else if (s.tipo === 'refrescar') startTransition(() => router.refresh())
-    else if (s.tipo === 'sesion') setSesion(s.texto)
+    else if (s.tipo === 'sesion') setSesion({ texto: s.texto, boton: s.boton })
     else setError(s.texto)
   }
+
+  // «¿No eres …?»: el formulario del código en lugar del panel (la página le pone `key` al panel con el testigo,
+  // así que tras identificarse otra persona el panel vuelve a empezar).
+  if (otroCodigo) return <FormCodigo token={token} enfocar />
 
   let cuerpo: ReactNode
   if (enviada) {
@@ -111,8 +123,8 @@ export function TuRespuesta({ token, persona, version, numero, proceso, codigoDo
         <p className="apr-error" role="alert">{error}</p>
         {sesion && (
           <div className="apr-sesion" role="alert">
-            <p>{sesion}</p>
-            <button type="button" className="kz-btn" onClick={() => startTransition(() => router.refresh())}>Escribir mi código</button>
+            <p>{sesion.texto}</p>
+            <button type="button" className="kz-btn" onClick={() => startTransition(() => router.refresh())}>{sesion.boton}</button>
           </div>
         )}
       </form>
@@ -123,6 +135,7 @@ export function TuRespuesta({ token, persona, version, numero, proceso, codigoDo
     <aside ref={raiz} className="apr-responder" aria-labelledby="t-resp">
       <h2 id="t-resp">Tu respuesta</h2>
       <p className="apr-hola" tabIndex={-1}>{hola}</p>
+      <p className="apr-otro"><button type="button" className="kz-link" onClick={() => setOtroCodigo(true)}>{'¿No eres ' + persona.nombre + '? Escribe tu código'}</button></p>
       {cuerpo}
     </aside>
   )

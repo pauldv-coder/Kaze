@@ -102,6 +102,12 @@
   .apr-sesion { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--color-estado-mal-borde); background: var(--color-estado-mal-fondo); border-radius: var(--kz-radius-md); }
   .apr-estado { background: var(--color-blanco); border: 1px solid var(--color-borde); border-radius: var(--kz-radius-lg); padding: 18px 20px; }
   .apr-estado p { margin: 0; }
+  /* Fix round 1: el error de la ruta (error.tsx) y «¿No eres …? Escribe tu código». */
+  .apr-estado p + p { margin-top: 6px; }
+  .apr-estado .kz-btn { margin-top: 14px; }
+  .apr-responder .apr-otro { margin: 6px 0 0; }
+  .apr-otro .kz-link { font-size: 13px; }
+  .apr-otro .kz-link:focus-visible { outline: 2px solid var(--color-foco); outline-offset: 2px; }
 
   @media (max-width: 980px) {
     .apr-marco { grid-template-columns: minmax(0, 1fr); }

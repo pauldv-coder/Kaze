@@ -33,8 +33,8 @@ export function exigirSecreto(s: string | undefined): string {
 }
 
 /** Subclave derivada por HMAC del secreto raíz, con separación de dominio por `uso`: la subclave
- *  de un uso ('acceso' vs 'ip') no sirve para el otro, aunque ambas partan del mismo secreto. */
-export const subclave = (k: string, uso: 'acceso' | 'ip'): Buffer =>
+ *  de un uso ('acceso', 'ip' o 'testigo') no sirve para otro, aunque todas partan del mismo secreto. */
+export const subclave = (k: string, uso: 'acceso' | 'ip' | 'testigo'): Buffer =>
   createHmac('sha256', exigirSecreto(k)).update('kaze/aprobar/' + uso + '/v1').digest()
 
 const mac = (secreto: string, datos: string) => createHmac('sha256', subclave(secreto, 'acceso')).update(datos).digest('base64url')
@@ -62,4 +62,46 @@ export function leerAcceso(secreto: string, valor: string | undefined, esperada:
   if (Number(vence) < ahora) return null
   if (solicitud !== esperada.solicitud) return null
   return { solicitud, persona }
+}
+
+/* ---------- una sola cookie por enlace (fix round 1 de la 7.6, §6.5) ----------
+   La cookie de acceso tiene el mismo nombre y la misma ruta para todas las personas de la solicitud: otro código
+   escrito en otra pestaña la reemplaza. Por eso la página entrega un TESTIGO de la cookie con la que se pintó y la
+   respuesta lo devuelve: si ya no casa con la cookie que llega, no se registra nada. El testigo es opaco (HMAC con
+   su propia subclave, truncado a 128 bits): no lleva ids ni sirve de acceso; la identidad sigue saliendo solo de la
+   cookie, y el valor que manda el cliente solo se compara. */
+
+/** El testigo tiene esta forma: 22 caracteres base64url (128 bits). */
+export const TESTIGO_RE = /^[A-Za-z0-9_-]{22}$/
+
+/** El testigo de la cookie de acceso cuyo valor es `valor`. */
+export function testigoDe(secreto: string, valor: string): string {
+  return createHmac('sha256', subclave(secreto, 'testigo')).update(valor).digest('base64url').slice(0, 22)
+}
+
+/** true si `recibido` es el testigo `esperado`, comparando en tiempo constante. */
+export function mismoTestigo(esperado: string, recibido: unknown): boolean {
+  if (typeof recibido !== 'string') return false
+  const a = Buffer.from(esperado), b = Buffer.from(recibido)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** Cuántos valores de la cookie de acceso se miran como mucho. El navegador manda primero las de ruta más larga
+ *  (la nuestra, /aprobar/<token>); las que se planten desde otro subdominio con una ruta más corta van detrás, y
+ *  una con la misma ruta y el dominio del apex puede ir delante: con 4 hay sitio de sobra para la nuestra. */
+export const MAX_COOKIES_ACCESO = 4
+
+/** Todos los valores de la cookie de acceso de la cabecera `cookie` cruda, en el orden en que llegan (como mucho
+ *  MAX_COOKIES_ACCESO). `cookies().get()` de Next se queda con UNA (la última repetida): una cookie plantada con
+ *  una ruta más corta desde un subdominio hermano taparía la buena para siempre. */
+export function valoresDeAcceso(cabecera: string | null | undefined): string[] {
+  const valores: string[] = []
+  if (!cabecera) return valores
+  for (const parte of cabecera.split(';')) {
+    const i = parte.indexOf('=')
+    if (i < 0 || parte.slice(0, i).trim() !== COOKIE_ACCESO) continue
+    valores.push(parte.slice(i + 1).trim())
+    if (valores.length === MAX_COOKIES_ACCESO) break
+  }
+  return valores
 }

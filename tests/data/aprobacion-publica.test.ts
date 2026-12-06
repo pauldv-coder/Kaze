@@ -799,10 +799,16 @@ describe('una sola cookie por enlace: el testigo y todas las cookies', () => {
     expect(abierta(await pagina(token, carlos)).persona).toMatchObject({ nombre: 'N4', decision: 'aprobado' })
     expect(abierta(await pagina(token, marta)).persona).toMatchObject({ nombre: 'N1', decision: 'pendiente' })
   })
-  it('sin ninguna cookie que valga → sesion (no otro_codigo), aunque el testigo sea de una cookie válida', async () => {
+  it('sin ninguna cookie que verifique → sesion (no otro_codigo), aunque el testigo sea de una cookie válida', async () => {
     const a = await enviar(), b = await enviar([P('final', 1, 7, 'CBM-07-QQQQ')], false)
     const tm = testigoDe(SECRETO, await galleta(a.solicitud, 'CBM-01-P3GM'))
-    for (const [caso, cookie] of await cookiesMalas(a, b)) expect(await responder(a.token, cookie, 'aprobado', '', undefined, tm), caso).toBe('sesion')
+    // Las dos «firmadas para esta solicitud» con una persona que no es de ella SÍ verifican (las firmó el servidor):
+    // con otro testigo caen en otro_codigo, y con el suyo en el 'persona' de aprobacion_registrar (sesion, arriba).
+    // Ninguna registra nada.
+    for (const [caso, cookie] of await cookiesMalas(a, b)) {
+      const verifica = caso.startsWith('firmada para esta solicitud')
+      expect(await responder(a.token, cookie, 'aprobado', '', undefined, tm), caso).toBe(verifica ? 'otro_codigo' : 'sesion')
+    }
     expect(await decisiones(a.solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
   })
   it('testigo ausente o sin forma → invalido, sin tocar la base', async () => {

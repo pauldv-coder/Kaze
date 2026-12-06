@@ -7,13 +7,16 @@ import 'server-only'
    el acceso y valida la forma de todo. Lo esperable se DEVUELVE ({ ok: false, error }); un secreto ausente o
    corto lanza (es configuración del servidor, no algo del usuario). Al navegador solo vuelve `ok` o el
    código: la solicitud y la persona viajan únicamente dentro de la cookie firmada.
-   Están en EXCEPCIONES de tests/data/acciones-guardadas.test.ts (públicas a propósito, con su porqué). */
+   Están en EXCEPCIONES de tests/data/acciones-guardadas.test.ts (públicas a propósito, con su porqué).
+   Fix round 1 (§6.5): la cookie de acceso se lee de la cabecera `cookie` cruda, TODOS sus valores (cookies().get
+   de Next se queda con uno solo, y una plantada con una ruta más corta lo taparía); responderAction devuelve el
+   testigo de la página, que la capa compara con la cookie; y una acción reenviada entre rutas no se atiende. */
 import { cookies, headers } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   identificar, responderConAcceso, type ErrorIdentificar, type ResultadoRespuesta,
 } from '@/lib/data/aprobacion-publica'
-import { COOKIE_ACCESO, DURACION_ACCESO_MS, exigirSecreto, firmarAcceso } from '@/lib/aprobar/firma'
+import { COOKIE_ACCESO, DURACION_ACCESO_MS, exigirSecreto, firmarAcceso, valoresDeAcceso } from '@/lib/aprobar/firma'
 import { TOKEN_RE } from '@/lib/aprobar/hash'
 import { ipDelCliente } from '@/lib/aprobar/ip'
 
@@ -21,9 +24,16 @@ import { ipDelCliente } from '@/lib/aprobar/ip'
 // aquí no se repite.
 const secreto = () => process.env.KAZE_APROBAR_SECRETO
 
+/** Next reenvía a /aprobar una acción que se postea a OTRA ruta (con `x-action-forwarded`): el reenvío lo hace el
+ *  servidor, así que la IP que vería esta función sería la suya y no la de quien intenta (se saltaría el tope por
+ *  IP). Ninguna página nuestra la reenvía: esa cabecera es siempre un intento de rodeo. */
+const reenviada = (h: Headers) => h.has('x-action-forwarded')
+
 export async function identificarAction(token: unknown, codigo: unknown): Promise<{ ok: true } | { ok: false; error: ErrorIdentificar }> {
+  const h = await headers()
+  if (reenviada(h)) return { ok: false, error: 'invalido' }
   // En Vercel, x-vercel-forwarded-for (x-forwarded-for lo puede escribir el cliente); IPv6 cuenta por su /64.
-  const ip = ipDelCliente(await headers(), { vercel: process.env.VERCEL === '1' })
+  const ip = ipDelCliente(h, { vercel: process.env.VERCEL === '1' })
   const r = await identificar(createAdminClient(), { token, codigo, ip, secreto: secreto() })
   // Al navegador, solo el resultado: la solicitud y la persona viajan únicamente dentro de la cookie firmada.
   if (!r.ok) return { ok: false, error: r.error }
@@ -40,10 +50,12 @@ export async function identificarAction(token: unknown, codigo: unknown): Promis
   return { ok: true }
 }
 
-export async function responderAction(token: unknown, decision: unknown, comentario: unknown): Promise<{ ok: true } | { ok: false; error: Exclude<ResultadoRespuesta, 'ok'> }> {
-  // La identidad sale SOLO de la cookie firmada; la capa exige que sea de la solicitud de ESTE token y
-  // de una persona de ella (si no, 'sesion').
-  const cookie = (await cookies()).get(COOKIE_ACCESO)?.value
-  const r = await responderConAcceso(createAdminClient(), { token, decision, comentario, cookie, secreto: secreto() })
+export async function responderAction(token: unknown, testigo: unknown, decision: unknown, comentario: unknown): Promise<{ ok: true } | { ok: false; error: Exclude<ResultadoRespuesta, 'ok'> }> {
+  const h = await headers()
+  if (reenviada(h)) return { ok: false, error: 'invalido' }
+  // La identidad sale SOLO de la cookie firmada; la capa exige que sea de la solicitud de ESTE token y de una
+  // persona de ella (si no, 'sesion'), y que sea la de la página que responde: la del `testigo` (si no, 'otro_codigo').
+  const cookie = valoresDeAcceso(h.get('cookie'))
+  const r = await responderConAcceso(createAdminClient(), { token, testigo, decision, comentario, cookie, secreto: secreto() })
   return r === 'ok' ? { ok: true } : { ok: false, error: r }
 }
