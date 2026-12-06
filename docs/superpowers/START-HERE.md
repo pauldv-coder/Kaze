@@ -29,7 +29,7 @@
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
-| F7 Aprobación | 7.1–7.8 | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 implementadas** (`814db12`…`4dac0b5`: ruta pública, página `/aprobar/[token]` y sus acciones), **falta su revisión combinada + adversarial (R1)** — 1767 tests, 458 e2e |
+| F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6** (`814db12`…`4dac0b5`) revisadas: ronda de arreglos 1 en curso/hecha (`task-7.5-7.6-findings-r1.md`: testigo de identidad, todas las cookies, sin acciones reenviadas…), **falta su re-revisión adversarial**. Nuevas: **7.4b** (topes 2 MB + historial de cambios) y **7.6b** (correos con Resend) |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
 **Dónde va F2:**
@@ -165,12 +165,11 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   la 6.3: «Reintentar»; «Revisando el diagrama…», «Trayendo la versión enviada…», «No se puede exportar: el diagrama tiene
   un error.» / «… N errores.»; «N archivo(s) adjunto(s) no se pudo/pudieron traer y no va(n) en el .zip.»; «No se pudo
   traer la versión enviada…», «La versión enviada ya no está», «No se pudo leer la versión enviada».
-- **F7 (decisiones tuyas):** (1) un proceso de ~500 actividades no se puede enviar: su SVG mide 2,15–2,26 MB contra el
-  tope de 2 MB de §6.5 (con 400 cabe, 1,72 MB) — ¿subir el tope?; (2) la fecha de aprobación del Word y de «Versiones
-  aprobadas» es `cerrada_at` (cuando se registró), no la fecha que el analista declara para una aprobación en papel;
-  (3) «Cambios pedidos» del Resumen solo aparece si la última ronda de la versión está en cambios (tras reenviar y retirar,
-  los comentarios de la ronda 1 ya no se ven); (4) el texto «Cada persona recibe un correo…» (prototipo) no cuadra con
-  enviar a mano desde el menú; (5) copy nuevo de la 7.1–7.4 (listas en los informes del ledger).
+- **F7 — decisiones del usuario (2026-12-06, ya en spec/plan `54f965e`):** (1) topes ajustados para que el SVG de envío
+  quepa en 2 MB (Task 7.4b; ~300 actividades); (2) fecha de aprobación = la de registro (`cerrada_at`), sin cambios;
+  (3) «Cambios pedidos» guarda el **historial** de todas las rondas (7.4b); (4) **correos automáticos con Resend**, remitente
+  `notificaciones@ventosolutions.ca`, «Responder a» el analista (Task 7.6b, R1, **diseñar antes de implementar**; el
+  usuario verifica el dominio en Resend y pone `RESEND_API_KEY` en Vercel); (5) **copy nuevo de F3–F7 aprobado**.
 - **F7: participantes en la fotografía.** El «Elaboró» del Word sale de los participantes vivos (la fotografía no los
   guarda): en una versión aprobada puede cambiar después. ¿Guardarlos en la fotografía al enviar?
 - **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
@@ -710,12 +709,14 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
 ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.4 están cerradas
-(HEAD esperado: el commit que deja este prompt, o posterior). La 7.5 + 7.6 (R1, ruta pública)
-están implementadas (`814db12`…`4dac0b5`, informe `task-7.5-7.6-report.md`) y su paquete de revisión
-listo (`review-10859bf..4dac0b5.diff` en la carpeta del ledger): lanza la revisión combinada + la
-adversarial de seguridad, la ronda de arreglos (al mismo implementador si sigue vivo; si no, uno
-nuevo con el informe) y la re-revisión si hubo Critical/Important. Luego 7.7 (R2) y 7.8 (revisión
-de seguridad de F7); los encargos de 7.7–8.3 ya están extraídos en la carpeta del ledger. Mira en el ledger los
+(HEAD esperado: el commit que deja este prompt, o posterior). Mira el final del ledger: la ronda de
+arreglos 1 de la 7.5 + 7.6 (seguridad de /aprobar) está hecha o en curso; despacha la RE-REVISIÓN
+ADVERSARIAL acotada (revisor nuevo con `task-7.5-7.6-findings-r1.md`, el informe y el diff desde
+9cbd8e9) y, si quedan hallazgos, la ronda 2 con un implementador nuevo. Luego, en este orden: 7.4b
+(R2), 7.6b (R1; primero escribe su diseño en el plan — puntos listados en la tarea — y consúltame lo
+que sea mío), 7.7 (R2: e2e, incluye los correos automáticos con transporte de prueba), 7.8
+(revisión de seguridad de F7), 8.1–8.3. Los encargos de 7.7–8.3 están extraídos en la carpeta del
+ledger: re-extráelos (el plan cambió). Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
