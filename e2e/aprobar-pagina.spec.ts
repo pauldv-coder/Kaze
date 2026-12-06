@@ -196,8 +196,12 @@ test('dos pestañas del mismo navegador: lo que pide Marta no se registra a nomb
   ])
   const token = await tokenE2E(solicitud)
   const p1 = await context.newPage(), p2 = await context.newPage()
+  // La pestaña 2 se abrió antes (con el formulario); Marta entra en la 1 y luego Diego escribe el suyo en la 2: la
+  // cookie del enlace es ahora la de Diego.
+  await p2.goto('/aprobar/' + token)
   await entrar(p1, token, MARTA)
-  await entrar(p2, token, 'CBM-02-D7KX')     // la cookie del enlace es ahora la de Diego
+  await campoCodigo(p2).fill('CBM-02-D7KX')
+  await continuar(p2).click()
   const hola = (p: Page) => responder(p).locator('.apr-hola')
   await expect(hola(p1)).toContainText('Hola, Marta Ríos')
   await expect(hola(p2)).toContainText('Hola, Diego Paz')
