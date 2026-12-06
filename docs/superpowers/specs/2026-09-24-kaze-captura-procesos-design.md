@@ -568,8 +568,12 @@ copia, cambia, apila para deshacer y programa el guardado.
       construye **una vez** por generación (no por cada flujo de mensaje). En los casos normales el resultado no cambia;
     - **el editor no calcula el diagrama en el render del servidor**: solo en el cliente y diferido, para no bloquear
       el event loop del servidor ni congelar la escritura;
-    - las cantidades llevan **topes holgados contra el abuso** (500 actividades y 500 decisiones —2,5 veces un proceso excepcional de 200 pasos—, 50 eventos y
-      formatos por actividad, 2000 eventos por versión, 20 salidas por decisión, 1000 en las demás listas), lejos de cualquier proceso real. Fuera de tope es `estructura` al guardar y
+    - las cantidades llevan **topes contra el abuso** (250 actividades, 50 decisiones de hasta 4 salidas, 50 eventos por
+      versión, 50 eventos y 50 formatos por actividad, 10 notas en el diagrama, 1000 en las demás listas), por encima de un
+      proceso realista de 200 pasos (40 decisiones de 2 salidas, 34 eventos). Bajados el 2026-12-06 (decisión del usuario,
+      §1.3 (b); Task 7.4b) para que el SVG de envío del documento con todo al tope y nombres largos quepa bajo los 2 MB de
+      §6.5 con un 10 % de margen (medido: 1,78 MB); antes eran 500 actividades, 500 decisiones de 20 salidas, 2000 eventos
+      por versión y 500 notas. Fuera de tope es `estructura` al guardar y
       se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»);
     - objetivo medido: cualquier documento dentro de los topes genera el diagrama en **menos de 1 s**.
   - **Todo lo que consume el documento es lineal en su tamaño, o está acotado**, no solo el enrutado: el diagrama
