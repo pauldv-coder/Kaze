@@ -103,6 +103,10 @@ Supabase (esquema `kaze`) y el shell existente.
 
 ### 1.3 Decisiones de este spec (propuestas al empaquetar; confirmar al planificar)
 
+> **2026-12-06 (usuario):** (a) correos automáticos con Resend (ver §6.8; deja de valer «sin SMTP»); (b) los topes de §5
+> se ajustan para que todo documento dentro de ellos dé un SVG de envío ≤ 2 MB con margen (§6.5); (c) la fecha de
+> aprobación que se muestra es la de registro (`cerrada_at`); (d) el copy nuevo de F3–F7 queda aprobado.
+
 - **Sin SMTP en v1**, igual que las invitaciones de `/admin`. «Enviar correo» abre el mensaje ya armado
   en el programa de correo del analista, en Gmail o en Outlook web, o lo copia.
 - **Sin IA en v1.** El prototipo trae dos flujos con IA (de las notas de una entrevista a actividades y
@@ -832,6 +836,15 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 
 ### 6.8 Correos (sin SMTP)
 
+> **Cambio del usuario (2026-12-06): el envío pasa a ser AUTOMÁTICO con Resend.** Remitente
+> `notificaciones@ventosolutions.ca` (dominio verificado por el usuario: SPF/DKIM), «Responder a» = el correo del analista
+> que envió. Se envían desde el servidor (clave `RESEND_API_KEY`, solo servidor, nunca en el cliente): la invitación a
+> cada persona de la etapa que se abre al enviar (con su enlace y su código), la de la etapa final cuando llegan todos los
+> vistos buenos, y el aviso a los informados al aprobarse. Un fallo de envío **no deshace** la solicitud: queda visible por
+> persona y el menú manual (mailto/Gmail/Outlook/copiar) sigue como respaldo. En local y en las pruebas no sale ningún
+> correo real (transporte de prueba). El diseño fino (qué se reenvía, idempotencia, estado por persona) lo fija la tarea
+> 7.6b del plan antes de implementarse. Lo que sigue en esta sección es el diseño original, válido para el respaldo manual.
+
 Texto base, adaptado de `correoInvitacion`:
 
 ```
@@ -859,6 +872,10 @@ Gracias,
 - Para los informados se usa `correoInformados`: van en CCO y el Word se adjunta a mano.
 
 ### 6.9 «Cambios pedidos en la aprobación» (nuevo en producción)
+
+> **Cambio del usuario (2026-12-06):** la sección guarda el **historial**: muestra los cambios pedidos de **todas** las
+> rondas de la versión que terminaron en cambios (la más reciente primero, cada ronda con su número y fecha), no solo la
+> última; «Copiar a preguntas» por ronda, sin duplicar lo ya copiado. Es la traza de los ajustes.
 
 - En el prototipo, el comentario de quien pedía cambios se agregaba a `preguntas` del documento.
 - En producción no: la página pública no escribe el documento. El Resumen muestra los comentarios de la

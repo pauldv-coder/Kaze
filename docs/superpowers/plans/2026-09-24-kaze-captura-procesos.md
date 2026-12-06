@@ -3568,6 +3568,30 @@ export default async function AprobarPage({ params }: { params: Promise<{ token:
     `dangerouslySetInnerHTML`.
 - [ ] **Step 5:** `npm run build`. **Step 6: Commit** `feat(aprobar): página pública con código para leer y responder`
 
+### Task 7.4b: Topes que caben en 2 MB e historial de cambios pedidos (decisiones del usuario, 2026-12-06) — R2
+
+- **Topes:** bajar `TOPES.actividades` (y, si hace falta, los que suman formas: decisiones, eventos por versión) para que
+  el documento «todo al tope» del corpus (con nombres largos) dé un SVG de envío (sin capas de interacción) **≤ 1,8 MB**
+  (10 % de margen bajo `MAX_SVG`). Medido en la 7.1: 300 actividades ≈ 1,29 MB, 400 ≈ 1,72 MB (más con nombres largos):
+  se espera ~300. Actualizar spec §5 (topes), los mensajes «Hasta N …», el corpus de la 4.6c y sus huellas (cambio a
+  propósito: regenerar con nota), y un test que mida el SVG del peor caso contra el margen.
+- **Historial de cambios pedidos** (spec §6.9 enmendado): la sección del Resumen muestra todas las rondas de la versión
+  que terminaron en cambios, la más reciente primero, con su número y fecha; «Copiar a preguntas» por ronda, sin duplicar.
+- Commit: `feat(procesos): topes que caben en el envío e historial de cambios pedidos`.
+
+### Task 7.6b: Correos automáticos con Resend (decisión del usuario, 2026-12-06) — R1
+
+> **Diseñar antes de implementar** (spec §6.8 enmendado): escribir aquí el detalle con el usuario o por regla, y solo
+> después despachar. Puntos a fijar: (1) disparadores — al enviar (personas de la etapa que se abre), al abrirse la etapa
+> final, al aprobarse (informados en CCO); ¿al pedir cambios, aviso al analista?; (2) dónde se envía — en el servidor,
+> después de confirmar la transacción SQL, nunca dentro; un fallo no deshace la solicitud; (3) estado por persona
+> (`correo_enviado_at` / último error) visible en el panel, con «Reenviar» y el menú manual de la 7.2 como respaldo —
+> ¿columna nueva (migración) o tabla de envíos?; (4) idempotencia y reintentos (no duplicar al reintentar una acción);
+> (5) `RESEND_API_KEY` y `KAZE_CORREO_REMITENTE` solo de servidor (`server-only`), y transporte de prueba en local y en los
+> tests (ningún correo real); (6) plantillas = `correoInvitacion`/`correoInformados` ya existentes (texto plano + HTML
+> sencillo); (7) límites de Resend y errores (429, dominio sin verificar). **Del usuario:** verificar `ventosolutions.ca` en
+> Resend (DNS) y poner la clave en Vercel (Production); sin eso, el envío falla y queda el respaldo manual.
+
 ### Task 7.7: E2E de aprobación (K y L)
 
 **Files:** Create `e2e/aprobacion.spec.ts`, `e2e/aprobar-publico.spec.ts`
