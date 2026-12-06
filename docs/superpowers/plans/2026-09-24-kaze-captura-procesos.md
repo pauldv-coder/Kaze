@@ -3592,6 +3592,74 @@ export default async function AprobarPage({ params }: { params: Promise<{ token:
 > sencillo); (7) límites de Resend y errores (429, dominio sin verificar). **Del usuario:** verificar `ventosolutions.ca` en
 > Resend (DNS) y poner la clave en Vercel (Production); sin eso, el envío falla y queda el respaldo manual.
 
+**Diseño fijado (2026-12-06).** Los puntos 1c–1e los decidió el usuario; el resto es regla del controlador. Lo primero que
+hace la tarea es un commit `docs(spec)` que resume esto en §6.8 (una nota corta que remite aquí).
+
+1. **Disparadores** (siempre después de la transacción SQL; nunca dentro):
+   a. **Enviar a revisión** (también el reenvío, que es una ronda nueva): invitación a cada persona de la etapa que se abre
+      (visto bueno si `con_vobo`, si no la final).
+   b. **Se abre la etapa final** (el último visto bueno aprobado, por enlace o a mano): invitación a cada persona de la final.
+   c. **La solicitud queda en `cambios`:** aviso al analista (`remitente_correo`) con quién pidió y su comentario.
+   d. **La solicitud queda `aprobada`:** aviso al analista, y aviso a los informados en CCO **sin adjunto** («se aprobó el
+      proceso X; {remitente} te compartirá el documento»). El «Avisar a los informados» manual de la 7.2 (con el Word a
+      mano) se queda.
+   e. **Retiro y ronda nueva:** no se avisa a la ronda vieja (en el reenvío ya llega la invitación nueva).
+   - Los avisos al analista (c, d) solo salen si la respuesta que cerró la solicitud llegó **por enlace**; si la registró
+     a mano un miembro, ya está en la aplicación.
+2. **Un despachador idempotente por solicitud** (`lib/correo/`, `server-only`): `despacharCorreos(solicitudId, { forzar? })`
+   lee solicitud, personas y correos con la clave de servicio y **calcula lo que se debe a partir del estado** (no recibe
+   un «evento»): invitaciones de la etapa abierta sin enviar; si la solicitud está en `cambios` o `aprobada`, los avisos del
+   cierre sin enviar. Se llama después de `enviarARevisionAction`, del registro a mano, de la respuesta de `/aprobar` y de
+   «Reenviar». En las acciones del analista se **espera** con un tope total (~10 s) para que el panel muestre el resultado
+   al volver; en `/aprobar` va en `after()` de `next/server` (leer la guía local de `after` antes): quien aprueba no espera
+   ni se entera de un fallo de correo. **Un fallo de correo nunca cambia el resultado de la acción**, solo el estado del
+   correo. Las direcciones salen solo de datos del servidor (`aprobacion_personas`, la fotografía, la solicitud), nunca de
+   la petición; quien aprueba no puede provocar más envíos que los que el estado debe (cada correo sale una vez de forma
+   automática; forzar es solo de miembros).
+3. **Estado: tabla nueva `kaze.aprobacion_correos`** (migración nueva con el timestamp de su creación, al nivel superior;
+   en local se aplica con `npx supabase migration up`, **sin** `db reset`): `id`, `solicitud_id` (fk, `on delete cascade`),
+   `persona_id` (fk nulo), `clave` (`invitacion:<persona_id>` | `cambios` | `aprobada` | `informados`), `estado`
+   (`reclamado` | `enviado` | `error`), `error` (`config` | `limite` | `rechazado` | `red`), `intentos`, `proveedor_id`,
+   `reclamado_at`, `enviado_at`; `unique (solicitud_id, clave)`. RLS: los miembros leen (`es_miembro()`); nadie más que
+   `service_role` escribe; grants explícitos como el resto. Una función `aprobacion_correo_reclamar(…, p_forzar)`
+   (`security definer`, solo `service_role`, `search_path = ''`, `lock_timeout` 2 s) hace el reclamo atómico: gana uno
+   solo; lo `enviado` no se vuelve a reclamar salvo `p_forzar`; un `reclamado` de más de 5 min se puede reclamar otra vez.
+4. **Idempotencia:** `Idempotency-Key` de Resend = `<solicitud>/<clave>/<intentos>`. `intentos` sube solo al reintentar
+   tras un `error` o al forzar («Reenviar»), **no** al reclamar de nuevo un reclamo vencido (si el proceso murió entre que
+   Resend aceptó y la escritura en la base, la misma clave evita el duplicado). Verificar en la documentación vigente de
+   Resend que la cabecera existe y cuánto dura; si no, lo sostiene solo el reclamo y se dice en el informe.
+5. **Transporte** (`server-only`): `enviar(mensaje, { clave }) → { ok: true, id } | { ok: false, error }`. Resend por
+   `fetch` a su API (sin dependencia nueva), con `AbortSignal.timeout`; 429 → `limite`, 401/403 (clave mala o dominio sin
+   verificar) → `config`, 400/422 → `rechazado`, red, tiempo agotado o 5xx → `red`. Selección: si existe
+   `KAZE_CORREO_BUZON` (ruta de archivo) → **buzón de prueba** (añade el mensaje como una línea JSON; lo usan local, los
+   tests y los e2e, y gana aunque haya clave); si no, si existe `RESEND_API_KEY` → Resend; si no → `config` (en producción
+   sin clave se ve como fallo, **nunca** como enviado). Remitente `KAZE_CORREO_REMITENTE` (por defecto `Kaze
+   <notificaciones@ventosolutions.ca>`), `reply_to` = `remitente_correo`. Se guarda el código de error, nunca el cuerpo de
+   la respuesta del proveedor; nada de registrar el código de acceso ni el token. El grep del bundle suma `RESEND_API_KEY`.
+6. **Plantillas:** la invitación reutiliza `correoInvitacion` (asunto y texto); HTML sencillo armado del mismo texto con todo
+   escapado y el enlace como `<a>`. Nuevas: aviso de cambios y de aprobación al analista, y aviso a los informados. Asunto
+   sin CR/LF ni caracteres de control. Los enlaces salen de `KAZE_URL`.
+7. **Límites:** respetar el límite de peticiones de Resend (verificarlo; envío secuencial con espaciado o su endpoint de
+   lotes, a criterio, con ≤ 100 personas por solicitud); un 429 se registra como `limite`, sin bucles de reintento. Lo que
+   no salga dentro del tope queda debido y el panel ofrece «Reenviar».
+8. **Panel** (seguimiento de la 7.3), por persona: «Correo enviado · {fecha}» | «No se pudo enviar el correo{: motivo}.» +
+   «Reenviar» | «Enviando…» | nada si su etapa no está abierta | sin correo válido, el aviso que ya existe. Bajo el estado
+   de la solicitud, una línea por aviso de cierre. «Reenviar» es una server action con `requireMiembro` que fuerza y
+   espera. El texto del paso de la revisión que decía «Con Enviar correo, prepara el mensaje…» pasa a decir que los correos
+   salen solos y que el menú es el respaldo. `recargarProcesoAction` trae el estado de los correos con las solicitudes.
+   Copy nuevo: listarlo en el informe (el usuario aprobó el de F3–F7 en general).
+9. **Tests:** puros (plantillas, cálculo de lo debido, mapeo de errores con `fetch` simulado); de datos (RLS de la tabla:
+   miembro lee, anónimo y no miembro nada, `authenticated` no escribe; dos reclamos simultáneos → gana uno; reclamo vencido
+   conserva `intentos`); de acciones (el despachador corre después de confirmar; un transporte que falla deja la solicitud
+   intacta y el error visible); e2e con el buzón: enviar → invitaciones con enlace y código; visto bueno por `/aprobar` →
+   invitaciones de la final; cambios → aviso al analista; aprobada → informados en CCO + analista; el panel muestra
+   «Correo enviado» y «Reenviar» funciona; un fallo del transporte (gancho de prueba del buzón, que solo existe con
+   `KAZE_CORREO_BUZON`) → el error y «Reenviar» en el panel.
+10. **Para la 8.3/8.4:** documentar `RESEND_API_KEY` (Secret, solo Production, sin `NEXT_PUBLIC_`), `KAZE_CORREO_REMITENTE`
+    y que `KAZE_CORREO_BUZON` **jamás** se define en Vercel; las previews sin clave muestran `config` y queda el manual.
+- Commits: `docs(spec): …`, `feat(db): tabla de correos de aprobación`, `feat(procesos): correos automáticos de aprobación
+  con Resend`.
+
 ### Task 7.7: E2E de aprobación (K y L)
 
 **Files:** Create `e2e/aprobacion.spec.ts`, `e2e/aprobar-publico.spec.ts`
