@@ -319,18 +319,18 @@ test.describe('topes', () => {
     await escribirDocumentoE2E(id!, d)
   }
 
-  test('con 499 actividades, el alta que llena el tope se apaga, no agrega más y dice por qué', async ({ page }) => {
-    await llenar(499)
+  test('con 249 actividades, el alta que llena el tope se apaga, no agrega más y dice por qué', async ({ page }) => {
+    await llenar(249)
     await abrirTabla(page)
     await expect(alta(page)).toHaveAttribute('maxlength', '50000')
     await alta(page).fill('La última')
     await alta(page).press('Enter')
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(500)
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(250)
     await expect(alta(page)).toBeFocused()
     await expect(alta(page)).toHaveAttribute('aria-disabled', 'true')
     await expect(alta(page)).toHaveAttribute('readonly', '')
-    await expect(alta(page)).toHaveAttribute('title', 'Hasta 500 actividades')
-    await expect(alta(page)).toHaveAccessibleDescription('Hasta 500 actividades')
+    await expect(alta(page)).toHaveAttribute('title', 'Hasta 250 actividades')
+    await expect(alta(page)).toHaveAccessibleDescription('Hasta 250 actividades')
     await expect(alta(page)).toHaveAttribute('aria-describedby', /.+/)
     await expect(alta(page)).not.toHaveAttribute('disabled')
     await expect(alta(page)).toHaveCSS('opacity', '0.5')
@@ -338,15 +338,15 @@ test.describe('topes', () => {
     await expect(alta(page)).toHaveValue('')
     await pegar(alta(page), 'Una\nDos')
     await page.keyboard.press('Enter')
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(500)
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(250)
   })
 
-  test('con 499 actividades, una lista pegada en el alta agrega la que cabe y lo dice', async ({ page }) => {
-    await llenar(499)
+  test('con 249 actividades, una lista pegada en el alta agrega la que cabe y lo dice', async ({ page }) => {
+    await llenar(249)
     await abrirTabla(page)
     await pegar(alta(page), 'Uno\nDos\nTres')
-    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 500: se agregaron las primeras.')
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(500)
+    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 250: se agregaron las primeras.')
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(250)
     const m = await asis()
     expect(m.sinFase.slice(-1).map(k => m.actividades[k].nombre)).toEqual(['Uno'])
   })

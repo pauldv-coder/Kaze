@@ -1062,12 +1062,12 @@ test.describe('topes', () => {
     expect(n).toEqual({ puts: 0, firmas: 0 })
   })
 
-  test('con 500 decisiones, «+ Agregar decisión» se apaga; con 20 salidas, «+ Salida» también, sin soltar el foco', async ({ page }) => {
-    await semillaCon({ decisiones: 500 })
+  test('con 50 decisiones, «+ Agregar decisión» se apaga; con 4 salidas, «+ Salida» también, sin soltar el foco', async ({ page }) => {
+    await semillaCon({ decisiones: 50 })
     await abrirCaracterizar(page)
     await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
     const agregar = seccion(page, 'Decisión').getByRole('button', { name: '+ Agregar decisión' })
-    await apagado(agregar, 'Hasta 500 decisiones')
+    await apagado(agregar, 'Hasta 50 decisiones')
     await agregar.click({ force: true })
     await expect(page.getByRole('form', { name: 'Editar decisión' })).toHaveCount(0)
 
@@ -1076,12 +1076,12 @@ test.describe('topes', () => {
     await seccion(page, 'Decisión').getByRole('button', { name: 'Editar' }).click()
     const editor = page.getByRole('form', { name: 'Editar decisión' })
     const salida = editor.getByRole('button', { name: '+ Salida' })
-    for (let i = 2; i < 20; i++) await salida.click()
-    await expect(editor.getByRole('textbox', { name: 'Condición' })).toHaveCount(20)
+    for (let i = 2; i < 4; i++) await salida.click()
+    await expect(editor.getByRole('textbox', { name: 'Condición' })).toHaveCount(4)
     await expect(salida).toBeFocused()
-    await apagado(salida, 'Hasta 20 salidas por decisión')
+    await apagado(salida, 'Hasta 4 salidas por decisión')
     await page.keyboard.press('Enter')
-    await expect(editor.getByRole('textbox', { name: 'Condición' })).toHaveCount(20)
+    await expect(editor.getByRole('textbox', { name: 'Condición' })).toHaveCount(4)
   })
 
   test('un enlace que no es http(s) no se abre desde la ficha', async ({ page }) => {

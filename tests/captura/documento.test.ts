@@ -11,6 +11,8 @@ import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia } from '@/lib/captura/fotografia'
 import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
 import { semillaPrototipo, grandePrototipo } from './_fixtures'
+import { procesoRealista } from './_procesos-grandes'
+import { documentoParaGuardar } from '@/lib/data/procesos'
 
 /* El documento de un proceso tal como llega a guardarProceso o sale de la base (§4.3). Un documento con
    otra forma dejaba el editor sin poder abrirse (Task 4.6c): `leerDocumento` lo lee campo a campo con los
@@ -604,27 +606,30 @@ describe('ronda 3 de la revisión adversarial', () => {
   })
 })
 
-/** Topes de cantidad (spec §5.3): holgados, lejos de cualquier proceso real. Al guardar, pasarse es
- *  estructura; al cargar, se recorta a los primeros, y el aviso dice que es un tope. */
+/** Topes de cantidad (spec §5.3): por encima de un proceso realista de 200 pasos y, los que suman formas al diagrama, tan
+ *  bajos como para que el SVG de envío del documento con todo al tope quepa en 2 MB con margen (Task 7.4b). Al guardar,
+ *  pasarse es estructura; al cargar, se recorta a los primeros, y el aviso dice que es un tope. */
 describe('las cantidades tienen tope', () => {
   const casos: [string, number, (d: ProcesoDoc, n: number) => void, (d: ProcesoDoc) => number][] = [
-    ['actividades', 500, (d, n) => {
+    ['actividades', 250, (d, n) => {
       const m = d.versiones.asis
       for (let i = Object.keys(m.actividades).length; i < n; i++) { const k = 'a_x' + i; m.actividades[k] = M.nuevaActividad('X', { clave: k }); m.sinFase.push(k) }
     }, d => Object.keys(d.versiones.asis.actividades).length],
     ['eventos de una actividad', 50, (d, n) => { const a = d.versiones.asis.actividades.a_cuadre; a.eventos = Array.from({ length: n }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e' + i })) },
       d => d.versiones.asis.actividades.a_cuadre.eventos.length],
-    ['eventos de una versión', 2000, (d, n) => {
+    ['eventos de una versión', 50, (d, n) => {
       const m = d.versiones.asis
       Object.values(m.actividades).forEach(a => { a.eventos = [] })
       for (let i = 0; i < Math.ceil(n / 50); i++) { const k = 'a_e' + i; m.actividades[k] = M.nuevaActividad('E', { clave: k, eventos: Array.from({ length: Math.min(50, n - i * 50) }, (_, j) => ({ ...M.nuevoEvento('aviso'), id: 'e' + j })) }); m.sinFase.push(k) }
     }, d => Object.values(d.versiones.asis.actividades).reduce((t, a) => t + a.eventos.length, 0)],
     ['formatos de una actividad', 50, (d, n) => { d.versiones.asis.actividades.a_cuadre.formatos = Array.from({ length: n }, (_, i) => M.nuevoFormato({ id: 'fm' + i, nombre: 'F' + i })) },
       d => d.versiones.asis.actividades.a_cuadre.formatos.length],
-    ['decisiones', 500, (d, n) => { d.versiones.asis.decisiones = Array.from({ length: n }, (_, i) => M.nuevaDecision({ clave: 'd' + i, origen: 'a_cuadre' })) },
+    ['decisiones', 50, (d, n) => { d.versiones.asis.decisiones = Array.from({ length: n }, (_, i) => M.nuevaDecision({ clave: 'd' + i, origen: 'a_cuadre' })) },
       d => d.versiones.asis.decisiones.length],
-    ['salidas de una decisión', 20, (d, n) => { d.versiones.asis.decisiones[0].salidas = Array.from({ length: n }, () => ({ condicion: 'c', destino: null, porDefecto: false, clase: null })) },
+    ['salidas de una decisión', 4, (d, n) => { d.versiones.asis.decisiones[0].salidas = Array.from({ length: n }, () => ({ condicion: 'c', destino: null, porDefecto: false, clase: null })) },
       d => d.versiones.asis.decisiones[0].salidas.length],
+    ['notas del diagrama', 10, (d, n) => { d.versiones.asis.diagrama = { notas: Array.from({ length: n }, (_, i) => ({ id: 'TextAnnotation_' + i, texto: 'Nota ' + i })) } },
+      d => (d.versiones.asis.diagrama.notas ?? []).length],
     ['fases', 1000, (d, n) => { const m = d.versiones.asis; for (let i = m.fases.length; i < n; i++) m.fases.push({ ...M.nuevaFase(M.nuevoModelo()), id: 'f' + i }) },
       d => d.versiones.asis.fases.length],
     ['contactos', 1000, (d, n) => { d.participantes = Array.from({ length: n }, (_, i) => ({ ...M.nuevoContacto(d), id: 'u' + i, num: i + 1 })); d.numSiguiente = n + 1 },
@@ -642,6 +647,44 @@ describe('las cantidades tienen tope', () => {
     const r = leerDocumento(malo)
     expect(r.descartes.join(' | ')).toMatch(/fuera de tope/)
     expect(contar(r.documento)).toBe(tope)
+  })
+})
+
+/** Task 7.4b: los topes bajaron (de 500 a 250 actividades, de 500 a 50 decisiones, de 20 a 4 salidas, de 2000 a 50 eventos
+ *  por versión y de 500 a 10 notas). Un proceso guardado con los de antes, legítimo entonces, se abre igual: el lector lo
+ *  recorta a los primeros, como a cualquier documento fuera de tope; el diagrama y su revisión se calculan, y lo cargado se
+ *  puede guardar (seguir editando). Una versión en revisión o aprobada no se recorta en la base: se escribe en crudo (§5.4). */
+describe('un documento guardado con los topes de antes (Task 7.4b)', () => {
+  const conTopesDeAntes = (): ProcesoDoc => {
+    const d = procesoRealista(300)                       // 300 actividades, 60 decisiones y 50 eventos
+    const m = d.versiones.asis
+    Object.values(m.actividades).slice(0, 30).forEach((a, i) => a.eventos.push({ ...M.nuevoEvento('hito'), id: 'e_h' + i }))
+    m.decisiones[0].salidas = Array.from({ length: 6 }, (_, j) => ({ condicion: 'Caso ' + j, destino: 'a_' + String(j + 1).padStart(4, '0'), porDefecto: j === 0, clase: null }))
+    m.diagrama = { v: 2, notas: Array.from({ length: 15 }, (_, i) => ({ id: 'TextAnnotation_' + i, texto: 'Nota ' + i, x: 100 + i * 10, y: 100 })) }
+    return d
+  }
+  const eventos = (m: Version) => Object.values(m.actividades).reduce((t, a) => t + a.eventos.length, 0)
+
+  it('se abre con los primeros de cada lista, hasta los topes de ahora', () => {
+    const d = conTopesDeAntes()
+    const r = leerDocumento(JSON.parse(JSON.stringify(d)))
+    const m = r.documento.versiones.asis
+    expect(Object.keys(m.actividades)).toEqual(Object.keys(d.versiones.asis.actividades).slice(0, TOPES.actividades))
+    expect(m.decisiones.map(x => x.clave)).toEqual(d.versiones.asis.decisiones.slice(0, TOPES.decisiones).map(x => x.clave))
+    expect(m.decisiones[0].salidas.map(s => s.condicion)).toEqual(['Caso 0', 'Caso 1', 'Caso 2', 'Caso 3'].slice(0, TOPES.salidasPorDecision))
+    expect(eventos(m)).toBe(TOPES.eventosPorVersion)
+    expect((m.diagrama.notas ?? []).map(n => n.id)).toEqual(Array.from({ length: TOPES.notas }, (_, i) => 'TextAnnotation_' + i))
+    // Lo único que se pierde es lo que pasa de un tope (y, en las fases, las actividades que ya no están).
+    expect(r.descartes.length).toBeGreaterThan(0)
+    expect(r.descartes.filter(x => !/fuera de tope|actividad que no existe/.test(x))).toEqual([])
+  })
+
+  it('se pinta (diagrama y revisión) y lo cargado se guarda', () => {
+    const { documento } = leerDocumento(JSON.parse(JSON.stringify(conTopesDeAntes())))
+    const g = generarBPMN(documento, documento.versiones.asis)
+    expect(g.xml).not.toBeNull()
+    expect(() => revisarDiagrama(documento, documento.versiones.asis, g)).not.toThrow()
+    expect(documentoParaGuardar(documento)).toMatchObject({ ok: true })
   })
 })
 

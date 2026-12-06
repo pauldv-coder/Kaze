@@ -3,7 +3,7 @@ import * as C from '@/lib/captura/cambios-pedidos'
 import { TOPES } from '@/lib/captura/documento'
 import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 
-/* Task 7.4 · «Cambios pedidos en la aprobación» (spec §6.9): de qué solicitud salen los comentarios que el Resumen
+/* Task 7.4 · «Cambios pedidos en la aprobación» (spec §6.9): de qué solicitudes salen los comentarios que el Resumen
    enseña, el texto de la pregunta que deja «Copiar a preguntas» (el de `registrarRespuesta` del prototipo,
    aprobacion.js:85) y por qué el botón no se puede pulsar. Lógica pura. */
 
@@ -20,41 +20,55 @@ const marta = (x: Partial<PersonaVista> = {}) => persona('m', 'vobo', 'Marta Rí
 const carlos = (x: Partial<PersonaVista> = {}) => persona('c', 'vobo', 'Carlos Méndez', { cargo: 'Jefe de tesorería', ...x })
 const rosa = (x: Partial<PersonaVista> = {}) => persona('r', 'final', 'Rosa Álvarez', { cargo: 'Jefe de contabilidad', ...x })
 
-describe('cambiosPedidos: los de la última solicitud de la versión, si está en cambios', () => {
-  it('quién (nombre y cargo), cuándo (el día de Bogotá) y qué, en el orden de la solicitud; solo quien pidió cambios', () => {
-    const s = solicitud('s1', [marta(pide('Falta el paso de conciliación', '2026-12-03T03:00:00Z')), carlos({ decision: 'aprobado' }), rosa(pide('Revisar el plazo'))])
-    expect(C.cambiosPedidos([s], 'asis', 1, 'cambios')).toEqual([
-      { id: 'm', nombre: 'Marta Ríos', cargo: 'Analista contable', dia: '2026-12-02', comentario: 'Falta el paso de conciliación' },
-      { id: 'r', nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', dia: '2026-12-02', comentario: 'Revisar el plazo' },
-    ])
+/* Task 7.4b (spec §6.9 enmendado, decisión del usuario 2026-12-06): la sección guarda el historial. Todas las rondas de
+   la versión (su número vigente) que terminaron en cambios, la más reciente primero, cada una con su número y su fecha (el
+   día de Bogotá en que se cerró), y, de cada una, quién pidió qué y cuándo. Es la traza de los ajustes: se ve en cualquier
+   estado de la versión, también después de reenviarla o de aprobarla. */
+describe('rondasConCambios: el historial de las rondas de la versión que terminaron en cambios', () => {
+  it('cada ronda con su número, su fecha y quién pidió qué (en el orden de la solicitud), la más reciente primero', () => {
+    const r1 = solicitud('s1', [marta(pide('Falta el paso de conciliación', '2026-12-03T03:00:00Z')), carlos({ decision: 'aprobado' }), rosa(pide('Revisar el plazo'))],
+      { cerrada_at: '2026-12-03T03:00:00Z' })
+    const r2 = solicitud('s2', [marta({ decision: 'aprobado' }), rosa(pide('Ahora falta el anexo', '2026-12-05T14:00:00Z'))],
+      { ronda: 2, enviada_at: '2026-12-04T15:00:00Z', cerrada_at: '2026-12-05T14:00:00Z' })
+    const esperado = [
+      { id: 's2', ronda: 2, dia: '2026-12-05', cambios: [{ id: 'r', nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', dia: '2026-12-05', comentario: 'Ahora falta el anexo' }] },
+      { id: 's1', ronda: 1, dia: '2026-12-02', cambios: [
+        { id: 'm', nombre: 'Marta Ríos', cargo: 'Analista contable', dia: '2026-12-02', comentario: 'Falta el paso de conciliación' },
+        { id: 'r', nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', dia: '2026-12-02', comentario: 'Revisar el plazo' },
+      ] },
+    ]
+    expect(C.rondasConCambios([r1, r2], 'asis', 1)).toEqual(esperado)
+    // El orden de la lista no importa.
+    expect(C.rondasConCambios([r2, r1], 'asis', 1)).toEqual(esperado)
   })
 
-  it('con la versión en otro estado, nada (también si la lista trae una solicitud en cambios)', () => {
-    const s = solicitud('s1', [marta(pide('Falta un paso'))])
-    for (const estado of ['borrador', 'revision', 'aprobado'] as const) expect(C.cambiosPedidos([s], 'asis', 1, estado), estado).toEqual([])
-  })
-
-  it('la última ronda manda: si ya no está en cambios (se reenvió, se retiró), nada; los de rondas viejas no salen', () => {
-    const vieja = solicitud('s1', [marta(pide('De la ronda 1'))])
-    const nueva = solicitud('s2', [marta(), rosa(pide('De la ronda 2'))], { ronda: 2 })
-    expect(C.cambiosPedidos([vieja, nueva], 'asis', 1, 'cambios').map(c => c.comentario)).toEqual(['De la ronda 2'])
-    // El orden de la lista no importa: la de ronda más alta.
-    expect(C.cambiosPedidos([nueva, vieja], 'asis', 1, 'cambios').map(c => c.comentario)).toEqual(['De la ronda 2'])
-    for (const estado of ['revision', 'retirada', 'aprobada'] as const) {
-      expect(C.cambiosPedidos([vieja, { ...nueva, estado }], 'asis', 1, 'cambios'), estado).toEqual([])
+  it('se ve en cualquier estado de la versión: reenviada (la última en revisión), aprobada o con la última retirada', () => {
+    const r1 = solicitud('s1', [marta(pide('De la ronda 1'))], { cerrada_at: '2026-12-02T17:00:00Z' })
+    for (const estado of ['revision', 'aprobada', 'retirada'] as const) {
+      const r2 = solicitud('s2', [marta(), rosa()], { ronda: 2, estado })
+      expect(C.rondasConCambios([r1, r2], 'asis', 1).map(r => [r.ronda, r.cambios.map(c => c.comentario)]), estado).toEqual([[1, ['De la ronda 1']]])
     }
+  })
+
+  it('las rondas que no terminaron en cambios no salen; sin ninguna, la lista vacía', () => {
+    const enRevision = solicitud('s1', [marta(), rosa()], { estado: 'revision' })
+    const aprobada = solicitud('s2', [marta({ decision: 'aprobado' }), rosa({ decision: 'aprobado' })], { ronda: 2, estado: 'aprobada' })
+    expect(C.rondasConCambios([enRevision, aprobada], 'asis', 1)).toEqual([])
+    expect(C.rondasConCambios([], 'asis', 1)).toEqual([])
   })
 
   it('solo de esta versión y este número', () => {
     const otraVersion = solicitud('s1', [marta(pide('Del To-Be'))], { version: 'tobe' })
     const otroNumero = solicitud('s2', [marta(pide('De la v1'))], { ronda: 5 })
-    expect(C.cambiosPedidos([otraVersion, otroNumero], 'asis', 2, 'cambios')).toEqual([])
-    expect(C.cambiosPedidos([otraVersion, otroNumero], 'tobe', 1, 'cambios').map(c => c.comentario)).toEqual(['Del To-Be'])
+    expect(C.rondasConCambios([otraVersion, otroNumero], 'asis', 2)).toEqual([])
+    expect(C.rondasConCambios([otraVersion, otroNumero], 'tobe', 1).map(r => r.cambios.map(c => c.comentario))).toEqual([['Del To-Be']])
   })
 
-  it('sin fecha de respuesta, sin día', () => {
-    const s = solicitud('s1', [marta({ ...pide('Falta un paso'), respondida_at: null })])
-    expect(C.cambiosPedidos([s], 'asis', 1, 'cambios')[0].dia).toBeNull()
+  it('sin fecha de cierre, la ronda sin día; sin fecha de respuesta, la persona sin día', () => {
+    const s = solicitud('s1', [marta({ ...pide('Falta un paso'), respondida_at: null })], { cerrada_at: null })
+    const [r] = C.rondasConCambios([s], 'asis', 1)
+    expect(r.dia).toBeNull()
+    expect(r.cambios[0].dia).toBeNull()
   })
 })
 
