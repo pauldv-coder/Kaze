@@ -3429,6 +3429,10 @@ export async function retirarAction(solicitudId: string) {
 
 ### Task 7.6: Página `/aprobar/[token]` y sus acciones
 
+> **De la revisión de la 7.6 (2026-12-06):** testigo de identidad en «Tu respuesta» y «¿No eres …?», todas las cookies
+> `kz_aprobar` leídas (vale la que verifica), acciones reenviadas rechazadas, formulario del código sin `name`, y un
+> `error.tsx` de la ruta con copy para el aprobador (spec §6.5).
+
 > **De la 4.6c (2026-11-25):** `contenidoPublico` corre en el servidor en **cada** vista de `/aprobar`, y con un documento
 > hostil tarda ~1,2 s. La fotografía de una solicitud es inmutable: calcular su contenido una vez por solicitud y
 > reutilizarlo (caché por id de solicitud, o guardado al enviar) en vez de recalcularlo en cada visita de un aprobador.
