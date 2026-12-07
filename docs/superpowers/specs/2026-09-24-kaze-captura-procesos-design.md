@@ -104,7 +104,8 @@ Supabase (esquema `kaze`) y el shell existente.
 ### 1.3 Decisiones de este spec (propuestas al empaquetar; confirmar al planificar)
 
 > **2026-12-06 (usuario):** (a) correos automáticos con Resend (ver §6.8; deja de valer «sin SMTP»); (b) los topes de §5
-> se ajustan para que todo documento dentro de ellos dé un SVG de envío ≤ 2 MB con margen (§6.5); (c) la fecha de
+> se ajustan para que el documento con todas sus cantidades al tope dé un SVG de envío ≤ 2 MB con margen (§6.5; los topes
+> acotan cuántas formas hay, no el largo de los textos ni las rutas guardadas: para eso sigue `MAX_SVG` en el cliente); (c) la fecha de
 > aprobación que se muestra es la de registro (`cerrada_at`); (d) el copy nuevo de F3–F7 queda aprobado.
 
 - **Sin SMTP en v1**, igual que las invitaciones de `/admin`. «Enviar correo» abre el mensaje ya armado
@@ -568,13 +569,18 @@ copia, cambia, apila para deshacer y programa el guardado.
       construye **una vez** por generación (no por cada flujo de mensaje). En los casos normales el resultado no cambia;
     - **el editor no calcula el diagrama en el render del servidor**: solo en el cliente y diferido, para no bloquear
       el event loop del servidor ni congelar la escritura;
-    - las cantidades llevan **topes contra el abuso** (250 actividades, 50 decisiones de hasta 4 salidas, 50 eventos por
-      versión, 50 eventos y 50 formatos por actividad, 10 notas en el diagrama, 1000 en las demás listas), por encima de un
-      proceso realista de 200 pasos (40 decisiones de 2 salidas, 34 eventos). Bajados el 2026-12-06 (decisión del usuario,
-      §1.3 (b); Task 7.4b) para que el SVG de envío del documento con todo al tope y nombres largos quepa bajo los 2 MB de
-      §6.5 con un 10 % de margen (medido: 1,78 MB); antes eran 500 actividades, 500 decisiones de 20 salidas, 2000 eventos
-      por versión y 500 notas. Fuera de tope es `estructura` al guardar y
-      se recorta al cargar, y el aviso dice que es un tope (no «otro tipo»);
+    - las cantidades llevan **topes contra el abuso** (290 actividades, 30 decisiones de hasta 4 salidas, 30 eventos por
+      versión y 10 por actividad, 50 formatos por actividad, 10 notas en el diagrama, 1000 en las demás listas). Con la
+      densidad del ejemplo real más grande (`reference/captura/ejemplos/grande.json`: 35 actividades, 15 eventos, 4
+      decisiones de 2 salidas) el primero que se alcanza es el de **eventos, hacia las 70 actividades**; el de decisiones,
+      hacia las 260. Puestos el 2026-12-06 (decisión del usuario, §1.3 (b); Task 7.4b y el punto medio medido en su fix
+      round 1) para que el SVG de envío del documento con todo al tope y los nombres de actividad de 70 caracteres pese
+      ≤ 1,8 MB (los 2 MB de §6.5 con un 10 % de margen; medido: 1,79 MB) y, con todos los textos del dibujo de 70, ≤ 2 MB
+      (medido: 1,90 MB); antes eran 500 actividades, 500 decisiones de 20 salidas, 2000 eventos por versión y 500 notas.
+      **Los topes acotan cuántas formas hay, no cuánto pesan**: textos largos y rutas guardadas a mano pueden pasar de
+      2 MB dentro de los topes, y para eso sigue la comprobación de `MAX_SVG` en el cliente antes de enviar (§6.5). Fuera
+      de tope es `estructura` al guardar y se recorta al cargar (lo que apuntaba a una actividad recortada se suelta), y
+      el aviso dice que es un tope (no «otro tipo»);
     - objetivo medido: cualquier documento dentro de los topes genera el diagrama en **menos de 1 s**.
   - **Todo lo que consume el documento es lineal en su tamaño, o está acotado**, no solo el enrutado: el diagrama
     (`generarBPMN`, `revisarDiagrama`), el relato y el SIPOC (`narrarProceso`, `sipocDe`), la fotografía y su contenido
