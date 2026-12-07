@@ -963,8 +963,8 @@ test.describe('topes', () => {
     if (op.eventos) {
       const [k, n] = op.eventos
       const a = m.actividades[k]
-      // Task 7.4b: el tope de la versión (50) es el de una actividad. Los eventos que la semilla trae en otras se quitan:
-      // si no, la versión pasaría de su tope (y se abriría recortada) antes de que esta llegue al suyo.
+      // Task 7.4b: los eventos que la semilla trae en otras actividades se quitan, para que cuenten solo los de esta (los
+      // topes de la actividad, 10, y de la versión, 30, están cerca: así la prueba es del de la actividad).
       for (const x of Object.values(m.actividades)) if (x !== a) x.eventos = []
       for (let i = a.eventos.length; i < n; i++) a.eventos.push({ id: 'ex' + i, tipo: 'hito', momento: 'despues', texto: 'Hito ' + i, n: null, unidad: 'h', quien: null, externo: false, destino: null, interrumpe: true } satisfies Evento)
     }
@@ -1011,33 +1011,33 @@ test.describe('topes', () => {
     await expect.poll(async () => (await act('a_investigar')).departamento).toBe('Tesorería')
   })
 
-  test('con 50 eventos en la actividad, los «agregar» de eventos se apagan y dicen por qué', async ({ page }) => {
-    await semillaCon({ eventos: ['a_cuadre', 50] })
+  test('con 10 eventos en la actividad, los «agregar» de eventos se apagan y dicen por qué', async ({ page }) => {
+    await semillaCon({ eventos: ['a_cuadre', 10] })
     await abrirCaracterizar(page)
     await irA(page, 'ACT-03 · Ejecutar cuadre automático')
     const eventos = seccion(page, 'Eventos y ciclo')
-    for (const b of ['+ Límite de tiempo', '+ Error', '+ Aviso', '+ Hito']) await apagado(eventos.getByRole('button', { name: b }), 'Hasta 50 eventos por actividad')
-    for (const b of await eventos.getByRole('button', { name: '+ Espera' }).all()) await apagado(b, 'Hasta 50 eventos por actividad')
+    for (const b of ['+ Límite de tiempo', '+ Error', '+ Aviso', '+ Hito']) await apagado(eventos.getByRole('button', { name: b }), 'Hasta 10 eventos por actividad')
+    for (const b of await eventos.getByRole('button', { name: '+ Espera' }).all()) await apagado(b, 'Hasta 10 eventos por actividad')
     await eventos.getByRole('button', { name: '+ Hito' }).click({ force: true })
     await eventos.getByRole('button', { name: '+ Espera' }).first().click({ force: true })
     await expect(eventos.getByRole('group', { name: '¿Qué espera?' })).toHaveCount(0)
-    await expect.poll(async () => (await act('a_cuadre')).eventos.length).toBe(50)
-    await expect(eventos.locator('.ev')).toHaveCount(50)
+    await expect.poll(async () => (await act('a_cuadre')).eventos.length).toBe(10)
+    await expect(eventos.locator('.ev')).toHaveCount(10)
   })
 
-  test('con 49 eventos, el que llena el tope deja el foco en su botón, que ya no agrega más', async ({ page }) => {
-    await semillaCon({ eventos: ['a_cuadre', 49] })
+  test('con 9 eventos, el que llena el tope deja el foco en su botón, que ya no agrega más', async ({ page }) => {
+    await semillaCon({ eventos: ['a_cuadre', 9] })
     await abrirCaracterizar(page)
     await irA(page, 'ACT-03 · Ejecutar cuadre automático')
     const eventos = seccion(page, 'Eventos y ciclo')
     const limite = eventos.getByRole('button', { name: '+ Límite de tiempo' })
     await limite.click()
-    await expect(eventos.locator('.ev')).toHaveCount(50)
+    await expect(eventos.locator('.ev')).toHaveCount(10)
     await expect(limite).toBeFocused()
-    await apagado(limite, 'Hasta 50 eventos por actividad')
+    await apagado(limite, 'Hasta 10 eventos por actividad')
     await page.keyboard.press('Enter')
-    await expect(eventos.locator('.ev')).toHaveCount(50)
-    await expect.poll(async () => (await act('a_cuadre')).eventos.length).toBe(50)
+    await expect(eventos.locator('.ev')).toHaveCount(10)
+    await expect.poll(async () => (await act('a_cuadre')).eventos.length).toBe(10)
   })
 
   test('con 50 formatos, «+ Adjuntar formato» y «Usar uno ya registrado» se apagan y dicen por qué', async ({ page }) => {
@@ -1065,12 +1065,12 @@ test.describe('topes', () => {
     expect(n).toEqual({ puts: 0, firmas: 0 })
   })
 
-  test('con 50 decisiones, «+ Agregar decisión» se apaga; con 4 salidas, «+ Salida» también, sin soltar el foco', async ({ page }) => {
-    await semillaCon({ decisiones: 50 })
+  test('con 30 decisiones, «+ Agregar decisión» se apaga; con 4 salidas, «+ Salida» también, sin soltar el foco', async ({ page }) => {
+    await semillaCon({ decisiones: 30 })
     await abrirCaracterizar(page)
     await irA(page, 'ACT-05 · Registrar partidas conciliatorias')
     const agregar = seccion(page, 'Decisión').getByRole('button', { name: '+ Agregar decisión' })
-    await apagado(agregar, 'Hasta 50 decisiones')
+    await apagado(agregar, 'Hasta 30 decisiones')
     await agregar.click({ force: true })
     await expect(page.getByRole('form', { name: 'Editar decisión' })).toHaveCount(0)
 

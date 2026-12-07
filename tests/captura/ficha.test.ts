@@ -80,9 +80,9 @@ describe('topes de la ficha (spec §5.3)', () => {
   }
   it('eventos: por actividad y por versión', () => {
     expect(topeEventos(conEventos([TOPES.eventosPorActividad - 1]), 'a0')).toBeNull()
-    expect(topeEventos(conEventos([TOPES.eventosPorActividad]), 'a0')).toBe('Hasta 50 eventos por actividad')
+    expect(topeEventos(conEventos([TOPES.eventosPorActividad]), 'a0')).toBe('Hasta 10 eventos por actividad')
     const llena = conEventos(Array.from({ length: TOPES.eventosPorVersion / TOPES.eventosPorActividad }, (): number => TOPES.eventosPorActividad).concat([0]))
-    expect(topeEventos(llena, 'a' + (TOPES.eventosPorVersion / TOPES.eventosPorActividad))).toBe('Hasta 50 eventos por versión')
+    expect(topeEventos(llena, 'a' + (TOPES.eventosPorVersion / TOPES.eventosPorActividad))).toBe('Hasta 30 eventos por versión')
     const casi = conEventos([TOPES.eventosPorActividad - 1, 0])
     expect(topeEventos(casi, 'a1')).toBeNull()
   })
@@ -92,7 +92,7 @@ describe('topes de la ficha (spec §5.3)', () => {
     for (let i = 0; i < TOPES.formatosPorActividad; i++) a.formatos.push(nuevoFormato({ nombre: 'F' + i }))
     expect(topeFormatos(a)).toBe('Hasta 50 formatos por actividad')
     expect(topeDecisiones({ decisiones: Array.from({ length: TOPES.decisiones - 1 }, () => nuevaDecision()) })).toBeNull()
-    expect(topeDecisiones({ decisiones: Array.from({ length: TOPES.decisiones }, () => nuevaDecision()) })).toBe('Hasta 50 decisiones')
+    expect(topeDecisiones({ decisiones: Array.from({ length: TOPES.decisiones }, () => nuevaDecision()) })).toBe('Hasta 30 decisiones')
     const d = nuevaDecision()
     expect(topeSalidas(d)).toBeNull()
     while (d.salidas.length < TOPES.salidasPorDecision) d.salidas.push({ condicion: '', destino: null, porDefecto: false, clase: null })

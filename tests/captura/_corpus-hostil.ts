@@ -165,8 +165,9 @@ export function diagramaAlTope(d: ProcesoDoc): ProcesoDoc['versiones']['asis']['
  *  de la versión repartidos en las primeras actividades, cada una con TOPES.eventosPorActividad), formatos,
  *  fases (con sus entregables), cada lista de la ficha y de las sesiones, y el diagrama (diagramaAlTope).
  *  Cada actividad entrega a un receptor externo distinto (los pools, hasta TOPE_POOLS).
- *  Los textos miden `largo`; los de las primeras `conTextoAlTope` actividades, TOPES.texto (todo al tope a
- *  la vez serían cientos de MB, que no caben en la base ni en la prueba). Con `nombres`, las actividades se llaman
+ *  Los textos miden `largo` (las organizaciones de los eventos, al menos 60); los de las primeras `conTextoAlTope`
+ *  actividades, TOPES.texto (todo al tope a la vez serían cientos de MB, que no caben en la base ni en la
+ *  prueba). Con `nombres`, las actividades se llaman
  *  con nombres de ese largo, casi iguales (Task 7.4b: el peor caso del SVG de envío, e2e/svg-al-tope.spec.ts). */
 export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number; nombres?: number } = {}): ProcesoDoc {
   const largo = o.largo ?? 40, conTexto = o.conTextoAlTope ?? 0
@@ -186,7 +187,7 @@ export function documentoAlTope(o: { largo?: number; conTextoAlTope?: number; no
       'documentos', 'reglas', 'problemas', 'relato', 'fuente', 'evidencia'] as const) a[c] = texto(c, i, i)
     const n = Math.min(TOPES.eventosPorActividad, TOPES.eventosPorVersion - eventos)
     a.eventos = Array.from({ length: n }, (_, j) => ({ ...M.nuevoEvento(tipos[j % tipos.length]), id: 'e_' + i + '_' + j, externo: j % 2 === 0,
-      quien: casiIgual('Organización', 60, (i * 50 + j) % 40), texto: texto('Evento', i, j), n: 1,
+      quien: casiIgual('Organización', Math.max(60, largo), (i * 50 + j) % 40), texto: texto('Evento', i, j), n: 1,
       destino: j % 8 === 1 || j % 8 === 4 ? claves[(i * 37 + j) % claves.length] : null }))
     eventos += n
     a.formatos = Array.from({ length: TOPES.formatosPorActividad }, (_, j) => M.nuevoFormato({ id: 'fm_' + i + '_' + j, nombre: texto('Formato', i, i * 50 + j),

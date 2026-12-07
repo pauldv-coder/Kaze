@@ -413,12 +413,12 @@ test('con la versión bloqueada el diagrama se ve pero no se edita', async ({ pa
 })
 
 test('en el tope de actividades, una tarea nueva del lienzo no entra: avisa y no se queda en el dibujo', async ({ page }) => {
-  // La semilla con 250 actividades: las de más, sin fase (no se dibujan, así el diagrama es el de siempre).
+  // La semilla con 290 actividades: las de más, sin fase (no se dibujan, así el diagrama es el de siempre).
   const crudo = JSON.parse(readFileSync(path.resolve(process.cwd(), 'reference/captura/ejemplos/semilla.json'), 'utf8'))
   const doc = documentoDesdePrototipo(crudo, {})
   doc.nombre = 'E2E · Diagrama tope'
   const m = doc.versiones.asis
-  for (let i = Object.keys(m.actividades).length; i < 250; i++) { const a = nuevaActividad('Relleno ' + i); m.actividades[a.clave] = a; m.sinFase.push(a.clave) }
+  for (let i = Object.keys(m.actividades).length; i < 290; i++) { const a = nuevaActividad('Relleno ' + i); m.actividades[a.clave] = a; m.sinFase.push(a.clave) }
   id = await crearProcesoE2E('E2E · Diagrama tope')
   await escribirDocumentoE2E(id, doc)
   await abrirDiagrama(page)
@@ -433,11 +433,11 @@ test('en el tope de actividades, una tarea nueva del lienzo no entra: avisa y no
   await expect(editando(page)).toBeVisible()
   await page.keyboard.type('Una más')
   await page.keyboard.press('Enter')
-  await expect(brindis(page)).toContainText('Hasta 250 actividades.')
-  // El lienzo vuelve a lo que la captura tiene, y la versión sigue con sus 250.
+  await expect(brindis(page)).toContainText('Hasta 290 actividades.')
+  // El lienzo vuelve a lo que la captura tiene, y la versión sigue con sus 290.
   await expect(page.locator('.djs-element[data-element-id^="Act_"]')).toHaveCount(tareas)
   await expect(page.locator('.djs-element').filter({ hasText: 'Una más' })).toHaveCount(0)
-  expect(Object.keys((await asis()).actividades)).toHaveLength(250)
+  expect(Object.keys((await asis()).actividades)).toHaveLength(290)
   await expect(page.getByRole('button', { name: /^Deshacer/ })).toHaveAttribute('aria-disabled', 'true')
 })
 

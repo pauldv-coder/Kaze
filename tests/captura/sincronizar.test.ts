@@ -235,15 +235,15 @@ describe('topeDelLienzo', () => {
     }
     const antes = llena(TOPES.actividades), despues = clonar(antes)
     const a = nuevaActividad('Una más'); despues.actividades[a.clave] = a; despues.sinFase.push(a.clave)
-    expect(topeDelLienzo(antes, despues)).toBe('Hasta 250 actividades')
+    expect(topeDelLienzo(antes, despues)).toBe('Hasta 290 actividades')
 
     const d0 = base(); while (d0.decisiones.length < TOPES.decisiones) d0.decisiones.push(nuevaDecision({ origen: 'a_cargar' }))
     const d1 = clonar(d0); d1.decisiones.push(nuevaDecision({ origen: 'a_cargar' }))
-    expect(topeDelLienzo(d0, d1)).toBe('Hasta 50 decisiones')
+    expect(topeDelLienzo(d0, d1)).toBe('Hasta 30 decisiones')
 
     const e0 = base(); e0.actividades.a_cargar.eventos = Array.from({ length: TOPES.eventosPorActividad }, () => nuevoEvento('hito'))
     const e1 = clonar(e0); e1.actividades.a_cargar.eventos.push(nuevoEvento('hito'))
-    expect(topeDelLienzo(e0, e1)).toBe('Hasta 50 eventos por actividad')
+    expect(topeDelLienzo(e0, e1)).toBe('Hasta 10 eventos por actividad')
 
     const s0 = base(); s0.decisiones[0].salidas = Array.from({ length: TOPES.salidasPorDecision }, () => ({ condicion: '', destino: 'a_cargar', porDefecto: false, clase: null }))
     const s1 = clonar(s0); s1.decisiones[0].salidas.push({ condicion: '', destino: 'a_revisar', porDefecto: false, clase: null })
@@ -259,7 +259,7 @@ describe('topeDelLienzo', () => {
     // La semilla trae un evento propio: se quita para quedar justo en el tope.
     for (const a of Object.values(antes.actividades)) if (!claves.includes(a.clave)) a.eventos = []
     const despues = clonar(antes); despues.actividades.a_cargar.eventos.push(nuevoEvento('hito'))
-    expect(topeDelLienzo(antes, despues)).toBe('Hasta 50 eventos por versión')
+    expect(topeDelLienzo(antes, despues)).toBe('Hasta 30 eventos por versión')
   })
   // Task 7.4b: con 10 notas (antes 500) el tope se alcanza de verdad: el aviso lo nombra, como los demás.
   it('pasar de las notas del diagrama da su tope', () => {
