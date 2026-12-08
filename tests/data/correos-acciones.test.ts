@@ -56,8 +56,12 @@ beforeEach(() => {
   vi.stubEnv('KAZE_CORREO_BUZON', buzon)
   vi.stubEnv('RESEND_API_KEY', '')
   vi.stubEnv('KAZE_URL', 'https://kaze.prueba.test')
+  // Los fallos de estas pruebas anotan «[correos] …» y «[procesos] …» a propósito: en silencio.
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })

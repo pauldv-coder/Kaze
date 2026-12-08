@@ -35,6 +35,8 @@ beforeEach(() => {
   vi.stubEnv('KAZE_CORREO_BUZON', buzon)
   vi.stubEnv('RESEND_API_KEY', '')
   vi.stubEnv('KAZE_URL', KAZE)
+  // Las vueltas con fallos anotan «[correos] …» a propósito: en silencio (la prueba de la consola pone su propio espía).
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(() => {
   vi.unstubAllEnvs()
