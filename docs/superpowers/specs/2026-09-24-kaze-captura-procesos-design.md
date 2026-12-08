@@ -859,6 +859,21 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 > persona y el menú manual (mailto/Gmail/Outlook/copiar) sigue como respaldo. En local y en las pruebas no sale ningún
 > correo real (transporte de prueba). El diseño fino (qué se reenvía, idempotencia, estado por persona) lo fija la tarea
 > 7.6b del plan antes de implementarse. Lo que sigue en esta sección es el diseño original, válido para el respaldo manual.
+>
+> **Diseño fijado (Task 7.6b del plan, 2026-12-06; el detalle está allí).**
+> - **Qué sale y cuándo** (siempre después de confirmar la transacción SQL): al enviar a revisión (también el reenvío, que
+>   es una ronda nueva), la invitación a cada persona de la etapa que se abre; al abrirse la etapa final, la de cada persona
+>   de la final; si la solicitud queda en `cambios`, un aviso al analista con quién pidió y qué; si queda `aprobada`, un
+>   aviso al analista y otro a los informados en CCO, sin adjunto («Avisar a los informados» con el Word sigue a mano). Los
+>   avisos al analista, solo si la respuesta que cerró llegó por enlace. Nada al retirar ni a la ronda vieja.
+> - **Un despachador idempotente por solicitud** (`lib/correo/`, `server-only`) calcula lo que se debe a partir del estado
+>   (no recibe eventos) y lo reclama en `kaze.aprobacion_correos` (una fila por solicitud y clave, con un reclamo atómico
+>   en `aprobacion_correo_reclamar`): cada correo sale una vez de forma automática y solo un miembro puede forzar
+>   «Reenviar». Las acciones del analista lo esperan con un tope; `/aprobar` lo deja en `after()`. Un fallo de correo
+>   nunca cambia el resultado de la acción: queda visible por persona en el panel, con «Reenviar» y el menú manual.
+> - **Transporte:** Resend por `fetch` con `Idempotency-Key` (`<solicitud>/<clave>/<intento>`); `KAZE_CORREO_BUZON` (un
+>   archivo) lo reemplaza por un buzón de prueba en local y en los tests; sin clave, el envío falla como `config`, nunca
+>   como enviado. Las direcciones salen solo de datos del servidor.
 
 Texto base, adaptado de `correoInvitacion`:
 
