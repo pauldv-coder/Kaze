@@ -63,6 +63,7 @@ cada una: no todas van en Preview.
 > - `KAZE_CORREO_BUZON` — **NUNCA en Vercel.** Es el buzón de prueba (la ruta de un archivo):
 >   si está definida, gana sobre `RESEND_API_KEY` y los correos se escriben ahí en vez de salir.
 >   La fijan `vitest.config.ts` y `playwright.config.ts` para que ninguna prueba llegue a Resend.
+>   Red de seguridad: con `VERCEL` en el entorno (Vercel la define siempre) se ignora aunque esté.
 
 El cliente del navegador lee las tres variables `NEXT_PUBLIC_*` de la tabla
 (ver `lib/supabase/server.ts`, `client.ts` y `lib/supabase/middleware.ts`: las tres

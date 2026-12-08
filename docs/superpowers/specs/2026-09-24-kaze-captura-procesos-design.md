@@ -872,8 +872,13 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 >   «Reenviar». Las acciones del analista lo esperan con un tope; `/aprobar` lo deja en `after()`. Un fallo de correo
 >   nunca cambia el resultado de la acción: queda visible por persona en el panel, con «Reenviar» y el menú manual.
 > - **Transporte:** Resend por `fetch` con `Idempotency-Key` (`<solicitud>/<clave>/<intento>`); `KAZE_CORREO_BUZON` (un
->   archivo) lo reemplaza por un buzón de prueba en local y en los tests; sin clave, el envío falla como `config`, nunca
->   como enviado. Las direcciones salen solo de datos del servidor.
+>   archivo) lo reemplaza por un buzón de prueba en local y en los tests (en Vercel se ignora); sin clave, el envío falla
+>   como `config`, nunca como enviado. Las direcciones salen solo de datos del servidor.
+> - **Reintentos (fix round 1):** tras un error dudoso (tiempo agotado, corte, 5xx, 409) o un 429, el reintento usa el
+>   MISMO intento (misma clave: si sí salió, Resend no lo manda otra vez); tras un rechazo seguro (400/422, 401/403, sin
+>   configurar), el siguiente. Forzar lo enviado («Reenviar») sube el intento, pero solo si salió hace más de un minuto.
+>   Ninguna petición tiene menos de 5 s: con menos por delante, lo que falta queda debido. El aviso a los informados lleva
+>   hasta 49 en CCO (50 destinatarios con el analista); el panel dice cuántos quedan fuera.
 
 Texto base, adaptado de `correoInvitacion`:
 
