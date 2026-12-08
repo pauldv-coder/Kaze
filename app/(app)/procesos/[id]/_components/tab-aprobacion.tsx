@@ -42,24 +42,31 @@
      al enlace que lo abrió; tras registrar o retirar, al título de la vista.
    - Task 7.4 (§6.9): el aviso de cambios pedidos lleva, con «Ver en el Resumen», a la sección «Cambios pedidos en la
      aprobación» del Resumen (con el foco en su título): allí se pasan a las preguntas. Desde la 7.4b esa sección es el
-     historial de todas las rondas con cambios; el aviso sigue siendo solo de la versión en cambios. */
+     historial de todas las rondas con cambios; el aviso sigue siendo solo de la versión en cambios.
+   - Task 7.6b (§6.8 enmendado): los correos salen solos (invitaciones de la etapa que se abre, avisos del cierre). Bajo
+     cada persona pendiente con correo, la línea de su invitación (enviado, el motivo de un fallo, enviando o sin
+     enviar) y, si hace falta, «Reenviar»; los avisos del cierre, en el pie del panel. El menú «Enviar correo» queda de
+     respaldo. «Reenviar» va como registrar a mano (`reenviarCorreo` del editor): el contenido `inert` mientras viaja,
+     luego la recarga y un aviso con lo que pasó; el foco vuelve a «Reenviar» (o al título, si ya no está). */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Boton, PanelAprobacion, type EtapaAprobacion } from '@/components/kaze'
 import {
-  ETAPAS, MAX_COMENTARIO, NOMBRE_PAPEL, correoDePersona, correoInformados, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, informadosDe,
+  ETAPAS, MAX_COMENTARIO, NOMBRE_PAPEL, correoDePersona, correoInformados, correoValido, estadoVersion, etapasDeSolicitud, etiquetaVersion, iniciales, informadosDe,
   seleccionInicial, type Etapa, type Seleccion,
 } from '@/lib/captura/aprobacion'
 import { ENVIANDO, estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, textoRepetidos, type DiagramaDeCopia, type RevisionEnvio } from '@/lib/captura/envio'
 import {
-  avisoRegistro, avisoRetiro, avisoSinRecarga, motivoRegistro, REGISTRANDO, RETIRANDO, ventanaRegistro, type Ventana,
+  avisoReenvio, avisoRegistro, avisoRetiro, avisoSinRecarga, motivoRegistro, REENVIANDO, REGISTRANDO, RETIRANDO, ventanaRegistro, type Ventana,
 } from '@/lib/captura/seguimiento'
+import { correosDebidos } from '@/lib/correo/debidos'
+import { lineaCorreo } from '@/lib/correo/estado'
 import { avisos, fechaCorta, tieneValor } from '@/lib/captura/modelo'
 import { lista } from '@/lib/captura/lengua'
 import { aprobacionesDe } from '@/lib/captura/word'
 import type { DiagramaLienzo } from '@/lib/captura/bpmn/revision'
 import type { ResultadoRevision } from '@/lib/captura/bpmn/validar'
 import type { Contacto, ProcesoVista, VersionId, VersionVista } from '@/lib/captura/tipos'
-import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
+import type { CorreoVista, PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 import type { ComunPestana, Ir } from '../editor'
 import { calcularDiagramaDocumento } from './diagrama-documento'
 import { apagadoPorTope, Aviso, BotonTope, Confirmar } from './ui'
@@ -79,6 +86,48 @@ const SIN_CORREO_ENVIO = 'Sin correo en el envío: escribe su dirección en el m
  *  fuera del contenido `inert` (revisión de la 7.1, n1). */
 function Viajando({ texto }: { texto: string }) {
   return <span className="pensando" aria-hidden="true"><span className="pensando__punto" />{texto}</span>
+}
+
+/** Los avisos del cierre (Task 7.6b): a quién van y cómo se nombran en «Reenviar» y en sus avisos. Copy nuevo. */
+const AVISO_CIERRE = {
+  cambios: { linea: (a: string) => 'Aviso de los cambios a ' + a, correo: 'el aviso de los cambios' },
+  aprobada: { linea: (a: string) => 'Aviso de la aprobación a ' + a, correo: 'el aviso de la aprobación' },
+  informados: { linea: () => 'Aviso a los informados', correo: 'el aviso a los informados' },
+} as const
+const correoDeInvitacion = (nombre: string) => 'la invitación de ' + nombre
+type AvisoCierre = { tipo: keyof typeof AVISO_CIERRE; clave: string }
+/** Los avisos del cierre que el estado de la solicitud debe (`correosDebidos`, la misma regla que el despachador). */
+const avisosDeCierre = (s: SolicitudVista, informados: string[]): AvisoCierre[] =>
+  correosDebidos({ estado: s.estado, remitente_correo: s.remitente_correo, personas: s.personas, informados })
+    .flatMap(d => (d.tipo === 'invitacion' ? [] : [{ tipo: d.tipo, clave: d.clave }]))
+
+/** El pie de los avisos del cierre: una línea por aviso, a nombre de su destinatario. */
+function CierreCorreos({ s, debidos, reenvio, idReenviar, onReenviar }: {
+  s: SolicitudVista; debidos: AvisoCierre[]; reenvio: string | null; idReenviar: (clave: string) => string
+  onReenviar: (clave: string, correo: string) => void
+}) {
+  return (
+    <div className="aprob-cierre">{debidos.map(d => (
+      <LineaCorreo key={d.clave} etiqueta={AVISO_CIERRE[d.tipo].linea(s.remitente_correo)} fila={s.correos.find(c => c.clave === d.clave) ?? null}
+        idReenviar={idReenviar(d.clave)} correo={AVISO_CIERRE[d.tipo].correo} viajando={reenvio === d.clave}
+        onReenviar={() => onReenviar(d.clave, AVISO_CIERRE[d.tipo].correo)} />
+    ))}</div>
+  )
+}
+
+/** La línea de un correo automático (Task 7.6b): enviado (con su fecha), el motivo de un fallo, enviando o sin enviar;
+ *  con «Reenviar» si hace falta. `etiqueta`: de qué correo es (los del cierre; la invitación va bajo su persona). */
+function LineaCorreo({ etiqueta, fila, idReenviar, correo, viajando, onReenviar }: {
+  etiqueta?: string; fila: CorreoVista | null; idReenviar: string; correo: string; viajando: boolean; onReenviar: () => void
+}) {
+  const l = lineaCorreo(fila, new Date())
+  return (
+    <span className={'aprob-correo aprob-correo--' + l.tipo}>
+      <span>{etiqueta ? etiqueta + ': ' : ''}{l.texto}</span>
+      {l.reenviar && <button type="button" id={idReenviar} className="kz-link" aria-label={'Reenviar ' + correo} onClick={onReenviar}>Reenviar</button>}
+      {viajando && <Viajando texto={REENVIANDO} />}
+    </span>
+  )
 }
 
 /** El título de la vista, a donde va el foco tras enviar, registrar o retirar (lo que se pulsó ya no está). */
@@ -329,7 +378,7 @@ function Historial({ solicitudes, version, numero }: { solicitudes: SolicitudVis
 }
 
 export function TabAprobacion({
-  proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud, ocupado, conciliando, yo, origen, avisar,
+  proc, modelo, version, ir, solicitudes, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud, reenviarCorreo, ocupado, conciliando, yo, origen, avisar,
 }: ComunPestana) {
   const etiqueta = etiquetaVersion(version, modelo.numero)
   const idEnviar = useId()
@@ -338,6 +387,7 @@ export function TabAprobacion({
   const idRegistrar = idBase + '-registrar'
   const idRetirar = idBase + '-retirar'
   const idAMano = (x: PersonaVista) => idBase + '-amano-' + x.id
+  const idReenviar = (clave: string) => idBase + '-reenviar-' + clave.replace(/[^a-z0-9-]/g, '-')
   // El título de la vista que se ve (uno solo a la vez: ver cada vista). Un ref de función: unas vistas lo ponen en un
   // h2 y otras en el título del panel.
   const titulo = useRef<HTMLElement | null>(null)
@@ -356,6 +406,8 @@ export function TabAprobacion({
   const [errRegistro, setErrRegistro] = useState<{ solicitud: string; persona: string; error: string } | null>(null)
   const [errRetiro, setErrRetiro] = useState<{ solicitud: string; error: string } | null>(null)
   const [viaje, setViaje] = useState<'registro' | 'retiro' | null>(null)
+  // El correo que se está reenviando (Task 7.6b): su clave, para el indicador junto a su «Reenviar».
+  const [reenvio, setReenvio] = useState<string | null>(null)
 
   // Al volver a la pestaña (se monta cada vez), lo del servidor: las respuestas que llegaron y el estado de la versión.
   // Restaurado de la caché, después de conciliar: antes, el rev propio más nuevo se tomaría por ajeno (A-M1).
@@ -443,6 +495,21 @@ export function TabAprobacion({
     repintar(n => n + 1)
   }
 
+  /** «Reenviar» (Task 7.6b). Con el ok, el aviso dice si salió (con lo que trajo la recarga); si no, el error de la
+   *  acción. El foco vuelve a su «Reenviar» o, si ya no está (salió), al título de la vista. */
+  const reenviar = async (s: SolicitudVista, clave: string, correo: string) => {
+    if (viaje || reenvio) return
+    setReenvio(clave)
+    const r = await reenviarCorreo({ solicitudId: s.id, clave, correo })
+    setReenvio(null)
+    if (r.ok) avisar(avisoReenvio({ solicitudes: r.solicitudes, solicitudId: s.id, clave, correo }))
+    foco.current = [idReenviar(clave), TITULO]
+    repintar(n => n + 1)
+  }
+  /** Los avisos del cierre que el estado de la solicitud debe (con cambios, aprobada). */
+  const informadosDeAhora = informadosDe(proc.participantes)
+  const cierreDe = (s: SolicitudVista) => avisosDeCierre(s, informadosDeAhora.map(c => c.correo.trim()))
+
   if (modelo.estado === 'borrador') return <div className="aprobacion">{preparar(null)}{historial}</div>
 
   if (modelo.estado === 'cambios') {
@@ -455,7 +522,10 @@ export function TabAprobacion({
             {lista(pidieron)} {pidieron.length === 1 ? 'pidió' : 'pidieron'} cambios: edita esta versión y vuelve a enviarla.
           </Aviso>
         )}
-        {ap && <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} refTitulo={refTitulo} />}
+        {ap && <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} refTitulo={refTitulo} pie={cierreDe(ap).length > 0 ? (
+          <CierreCorreos s={ap} debidos={cierreDe(ap)} reenvio={reenvio} idReenviar={idReenviar}
+            onReenviar={(clave, correo) => { void reenviar(ap, clave, correo) }} />
+        ) : undefined} />}
         {preparar(ap)}
         {historial}
       </div>
@@ -485,7 +555,7 @@ export function TabAprobacion({
         <section className="tarjeta aprob-pasos" aria-labelledby={idEnviar + '-pasos'}>
           <h2 className="tarjeta__t" id={idEnviar + '-pasos'} tabIndex={-1} ref={refTitulo}>{enCurso}</h2>
           <ol className="aprob-pasos__l">
-            <li><span>Con <b>Enviar correo</b>, prepara el mensaje de cada persona (lleva su enlace y su código).</span></li>
+            <li><span>Kaze le manda a cada persona un correo con su enlace y su código; bajo su nombre ves si salió. Si no salió, usa <b>Reenviar</b>, o prepáralo tú con <b>Enviar correo</b>.</span></li>
             <li><span>Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.</span></li>
           </ol>
           <div className="kz-row">{botonActualizar}</div>
@@ -500,6 +570,11 @@ export function TabAprobacion({
             <MenuCorreo nombre={'Enviar correo a ' + x.nombre} avisar={avisar} copiado={COPIADO_INVITACION}
               correo={correoDePersona({ proceso: proc.nombre, codigoDoc: proc.codigoDoc, solicitud: ap, persona: x, origen, remitente: yo.nombre })} />
             {!x.correo && <span className="nota">{SIN_CORREO_ENVIO}</span>}
+            {correoValido(x.correo) && (
+              <LineaCorreo fila={ap.correos.find(c => c.clave === 'invitacion:' + x.id) ?? null} idReenviar={idReenviar('invitacion:' + x.id)}
+                correo={correoDeInvitacion(x.nombre)} viajando={reenvio === 'invitacion:' + x.id}
+                onReenviar={() => { void reenviar(ap, 'invitacion:' + x.id, correoDeInvitacion(x.nombre)) }} />
+            )}
             <button type="button" id={idAMano(x)} className="kz-link" aria-label={'Registrar a mano la respuesta de ' + x.nombre}
               onClick={() => { setErrRegistro(null); setManual(x.id) }}>Registrar a mano</button>
           </>
@@ -521,13 +596,17 @@ export function TabAprobacion({
     )
   }
 
-  // Aprobada: «Avisar a los informados» (aprobar.jsx:275-283), de los contactos de ahora con correo válido.
-  const informados = informadosDe(proc.participantes)
-  const pie = informados.length > 0 && (
-    <div className="kz-row aprob-inf"><span className="texto">Avisa a los informados ({informados.map(c => c.nombre).join(', ')}) y adjunta el documento Word.</span>
+  // Aprobada: «Avisar a los informados» (aprobar.jsx:275-283), de los contactos de ahora con correo válido; antes, las
+  // líneas de los avisos automáticos del cierre (Task 7.6b).
+  const informados = informadosDeAhora
+  const cierre = cierreDe(ap)
+  const pie = (cierre.length > 0 || informados.length > 0) && (<>
+    {cierre.length > 0 && <CierreCorreos s={ap} debidos={cierre} reenvio={reenvio} idReenviar={idReenviar}
+      onReenviar={(clave, correo) => { void reenviar(ap, clave, correo) }} />}
+    {informados.length > 0 && <div className="kz-row aprob-inf"><span className="texto">Avisa a los informados ({informados.map(c => c.nombre).join(', ')}) y adjunta el documento Word.</span>
       <MenuCorreo etiqueta="Avisar a los informados" avisar={avisar} copiado={COPIADO_INFORMADOS}
-        correo={correoInformados(proc.nombre, proc.codigoDoc, version, ap.numero, informados.map(c => c.correo.trim()), yo.nombre)} /></div>
-  )
+        correo={correoInformados(proc.nombre, proc.codigoDoc, version, ap.numero, informados.map(c => c.correo.trim()), yo.nombre)} /></div>}
+  </>)
   return (
     <div className="aprobacion">
       <PanelDeSolicitud ap={ap} modelo={modelo} etiqueta={etiqueta} pie={pie || undefined} refTitulo={refTitulo} />

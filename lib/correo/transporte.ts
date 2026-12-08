@@ -44,7 +44,6 @@ export function espaciadoMs(): number {
 /** Manda un correo. `clave` es la clave de idempotencia (solicitud/clave/intento). Nunca lanza. */
 export async function enviar(m: Mensaje, op: { clave: string; plazoMs?: number }): Promise<ResultadoEnvio> {
   const remitente = env('KAZE_CORREO_REMITENTE') || REMITENTE
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(remitente)) return { ok: false, error: 'config' }
   if (!m.para.length) return { ok: false, error: 'rechazado' }
   const buzon = env('KAZE_CORREO_BUZON')

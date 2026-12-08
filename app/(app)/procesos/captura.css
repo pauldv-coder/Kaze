@@ -519,6 +519,10 @@
   .aprob-lectura blockquote { margin: 0 0 var(--kz-spacing-2); padding: 6px 10px; background: var(--color-blanco); border-radius: var(--kz-radius-sm); font-size: 13px; }
   .aprob-retirar { margin: var(--kz-spacing-3) 0; }
   .aprob-inf { justify-content: space-between; }
+  /* Task 7.6b · La línea de un correo automático: bajo la persona y en el pie del panel. */
+  .aprob-correo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--kz-spacing-2); font-size: 12px; line-height: 1.5; color: var(--color-apagado); }
+  .aprob-correo--error { color: var(--color-estado-mal); }
+  .aprob-cierre { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--kz-spacing-2); }
 }
 
 /* @keyframes no se anida dentro de una regla de estilo: va al nivel superior y es global por

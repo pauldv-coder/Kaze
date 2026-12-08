@@ -40,7 +40,7 @@ import { etiquetaVersion, type Seleccion } from '@/lib/captura/aprobacion'
 import { ENVIANDO, enviarCopia, excepcionEnvio, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
 import { conPunto } from '@/lib/captura/formato'
 import {
-  leerRegistro, leerRetiro, REGISTRANDO, RETIRANDO, seguirAccion, type RespuestaSeguimiento, type SeguimientoHecho, type SeguimientoLeido, type VueltaSeguimiento,
+  leerRegistro, leerReenvio, leerRetiro, REENVIANDO, REGISTRANDO, RETIRANDO, seguirAccion, type RespuestaSeguimiento, type SeguimientoHecho, type SeguimientoLeido, type VueltaSeguimiento,
 } from '@/lib/captura/seguimiento'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { alertaDiagrama, type EstadoRevision, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
@@ -55,7 +55,7 @@ import type { ProcesoCargado, ProyectoVinculable } from '@/lib/data/procesos'
 import type { SolicitudVista } from '@/lib/data/aprobaciones'
 import {
   cambiarPrefijoAction, cambiarVinculosAction, crearTobeAction, crearVersionSiguienteAction, enviarARevisionAction, guardarProcesoAction, recargarProcesoAction,
-  registrarManualAction, retirarAction, revisionProcesoAction,
+  reenviarCorreoAction, registrarManualAction, retirarAction, revisionProcesoAction,
 } from '../actions'
 import { Cabecera } from './_components/cabecera'
 import { PanelHistorial } from './_components/historial'
@@ -104,6 +104,8 @@ export type EnvioHecho = { ok: true } | { ok: false; error: string | null; dudos
 export interface RegistroPestana { solicitudId: string; personaId: string; decision: 'aprobado' | 'cambios'; comentario: string | null; fecha: string; nombre: string }
 /** Lo que retira de revisión. `etiqueta`: «As-Is v1». */
 export interface RetiroPestana { solicitudId: string; version: VersionId; etiqueta: string }
+/** «Reenviar» un correo automático (Task 7.6b). `correo`: «la invitación de Marta Ríos», para los avisos. */
+export interface ReenvioPestana { solicitudId: string; clave: string; correo: string }
 /** Cómo terminó un registro o un retiro: `SeguimientoHecho` (lib/captura/seguimiento.ts). */
 export type { SeguimientoHecho }
 
@@ -144,6 +146,9 @@ export interface ComunPestana {
    *  mientras viajan (`ocupado`) y luego traen el proceso y sus solicitudes. No rechazan nunca. */
   registrarRespuesta: (r: RegistroPestana) => Promise<SeguimientoHecho>
   retirarSolicitud: (r: RetiroPestana) => Promise<SeguimientoHecho>
+  /** «Reenviar» un correo automático (Task 7.6b): como registrar a mano (no sube el rev, contenido `inert` mientras viaja,
+   *  luego la recarga). Que el correo no salga no es un error: lo dice su línea tras la recarga. No rechaza nunca. */
+  reenviarCorreo: (r: ReenvioPestana) => Promise<SeguimientoHecho>
   /** Una acción está en vuelo (crear una versión, enviar a revisión, registrar a mano, retirar): el contenido está `inert`. */
   ocupado: boolean
   /** Restaurado de la caché del router y aún sin conciliar (4.7b): lo del servidor llega con la conciliación. */
@@ -776,7 +781,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       esCorteDeRed,
       esNavegacion: esNavegacionDeNext,
       relanzar,
-      registrarError: e => { console.error('[procesos] el registro a mano o el retiro lanzó', e) },
+      registrarError: e => { console.error('[procesos] el registro a mano, el retiro o el reenvío lanzó', e) },
       recargar: async () => {
         const vuelta: { solicitudes: SolicitudVista[] | null } = { solicitudes: null }
         await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: x => { vuelta.solicitudes = x } })
@@ -795,6 +800,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
       const v = info[d.version]
       if (v) fijarHist(conInfo(histRef.current, { ...info, [d.version]: { ...v, estado: 'borrador' } }))
     }), [seguir, fijarHist])
+  const reenviarCorreo = useCallback((d: ReenvioPestana): Promise<SeguimientoHecho> =>
+    seguir(REENVIANDO, () => reenviarCorreoAction(d.solicitudId, d.clave), r => leerReenvio(r, d.correo)), [seguir])
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -875,7 +882,7 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const comun: ComunPestana = { proc: local, modelo, version, bloq, cambiar, seleccion, setSeleccion, ir, extRev,
     sub: vista.sub, focoFase: vista.fase, focoAncla: vista.ancla, avisar: setAviso, abrirModal: setModal, revision, deshacer, rehacer, diagrama, pedirDiagrama: setOpLienzo,
     solicitudes, clientes, proyectos, yo, origen,
-    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud,
+    prefijo, haySolicitudes, vinculos, cambiarVinculos, cambiarPrefijo, enviarARevision, actualizarAprobacion, registrarRespuesta, retirarSolicitud, reenviarCorreo,
     ocupado: creando, conciliando }
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.

@@ -12,7 +12,6 @@ export interface CorreoAuto { asunto: string; texto: string; html: string }
  *  espacio, y los blancos seguidos, uno. Resend recibe JSON (no hay cabeceras que inyectar), pero un asunto con saltos
  *  se ve roto y el buzón de prueba lo escribe tal cual: se limpia siempre. */
 export const limpiarAsunto = (s: string): string =>
-  // eslint-disable-next-line no-control-regex
   String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()
 
 const escapar = (s: string): string =>

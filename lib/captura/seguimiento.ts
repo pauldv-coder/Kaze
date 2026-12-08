@@ -17,6 +17,7 @@ import { conPunto, DIA } from './formato'
 import { lista } from './lengua'
 import { fechaCorta } from './modelo'
 import { diaDelNegocio } from '@/lib/data/metrics'
+import { lineaCorreo, MOTIVO_ERROR, esErrorCorreo } from '@/lib/correo/estado'
 import type { ResultadoRegistro, ResultadoRetiro, SolicitudVista } from '@/lib/data/aprobaciones'
 
 /** El trabajo en curso que dicen la región viva del editor (fuera del contenido `inert`) y, solo a la vista, la
@@ -106,6 +107,17 @@ export function leerRetiro(r: VueltaSeguimiento, etiqueta: string): SeguimientoL
  *  correo no saliera no es un error de la acción: lo dice la línea del panel tras la recarga. */
 export function leerReenvio(r: VueltaSeguimiento, correo: string): SeguimientoLeido {
   return leer(r, ' si se reenvió ' + correo, NO_SE_PUDO_REENVIAR, ERROR_REENVIO, correo)
+}
+
+/** El aviso de un reenvío que entró (Task 7.6b), con lo que trajo la recarga: si salió, si no salió (con su motivo) o, si
+ *  la recarga no trajo nada o la fila no se ve, que se pidió. `correo`: «la invitación de Marta Ríos». Copy nuevo. */
+export function avisoReenvio(a: { solicitudes: SolicitudVista[] | null; solicitudId: string; clave: string; correo: string }): string {
+  const fila = a.solicitudes?.find(s => s.id === a.solicitudId)?.correos.find(c => c.clave === a.clave) ?? null
+  if (!fila) return 'Se pidió reenviar ' + a.correo + ', pero no pudimos traer su estado: pulsa «Actualizar».'
+  const l = lineaCorreo(fila)
+  if (l.tipo === 'enviado') return 'Se reenvió ' + a.correo + '.'
+  if (l.tipo === 'error') return 'No se pudo reenviar ' + a.correo + ': ' + MOTIVO_ERROR[esErrorCorreo(fila.error) ? fila.error : 'red'] + '.'
+  return 'Se está reenviando ' + a.correo + ': pulsa «Actualizar» en unos segundos.'
 }
 
 /** El texto de un error tras la recarga que pidió: con `conEstado`, «Ves el estado actual» solo si la recarga trajo y
