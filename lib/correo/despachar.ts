@@ -3,17 +3,18 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllRows } from '@/lib/data/query'
 import { correoDePersona, correoValido, type Decision, type Etapa, type EstadoSolicitud } from '@/lib/captura/aprobacion'
 import type { VersionId } from '@/lib/captura/tipos'
-import { correosDebidos, esClaveCorreo, laQueCerro, type Debido } from './debidos'
+import { correosDebidos, esClaveCorreo, informadosDelAviso, laQueCerro, type Debido } from './debidos'
 import { correoAprobada, correoAuto, correoAvisoInformados, correoCambios } from './plantillas'
-import { enviar, espaciadoMs, type Mensaje } from './transporte'
+import { enviar, espaciadoMs, MINIMO_PETICION_MS, type Mensaje } from './transporte'
 import type { ErrorCorreo } from './estado'
 
 /* Correos automáticos de la aprobación (§6.8, Task 7.6b) · el despachador. Solo del servidor (clave de servicio).
    Recibe SOLO el id de la solicitud (quien llama lo saca de lo que ya verificó: la sesión del miembro o el acceso de
    /aprobar); todo lo demás —estado, personas, direcciones, códigos, el enlace— sale de la base y de KAZE_URL.
    Calcula lo que el estado debe (debidos.ts) y, de a una clave, la reclama (aprobacion_correo_reclamar) JUSTO antes
-   de mandarla y anota el resultado. Lo enviado no sale dos veces sin forzar; un error se reintenta en la vuelta
-   siguiente con otra clave de idempotencia; un reclamo vencido, con la misma.
+   de mandarla y anota el resultado. Lo enviado no sale dos veces sin forzar (y forzando, solo pasado un minuto); un
+   error se reintenta en la vuelta siguiente —con la MISMA clave de idempotencia si fue dudoso o un 429, con la
+   siguiente si fue un rechazo seguro (lo decide el reclamo)—; un reclamo vencido, con la misma.
    Nunca lanza: un correo que no sale se ve en el panel (con «Reenviar») y no cambia el resultado de quien llamó.
    A la consola va solo el id de la solicitud, la clave y el código del error: nunca direcciones, códigos ni tokens. */
 
@@ -24,6 +25,11 @@ export interface ResultadoDespacho {
   errores: { clave: string; error: ErrorCorreo }[]
   /** Se acabó el plazo: lo que faltaba queda debido (sin reclamar) para la vuelta siguiente. */
   agotado: boolean
+  /** La vuelta falló por dentro (leer la solicitud o sus personas, o reclamar la clave forzada) antes de intentar lo
+   *  que se forzaba: no es «ya no corresponde» (fix round 1, C-M2). */
+  fallo: boolean
+  /** La clave forzada salió hace menos de un minuto: no se mandó otra vez (fix round 1, A-M2). */
+  espera: boolean
 }
 export interface OpcionesDespacho {
   /** Reenviar esa clave aunque ya haya salido (el intento siguiente), si el estado la debe; si no, la vuelta no hace
@@ -35,8 +41,9 @@ export interface OpcionesDespacho {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLAZO_MS = 10_000
-/** Con menos que esto por delante no se reclama otro correo: queda para la vuelta siguiente. */
-const MINIMO_RESTANTE_MS = 1000
+/** Con menos que esto por delante no se reclama otro correo: queda para la vuelta siguiente. Es el piso de una petición
+ *  (fix round 1): no se empieza un envío que se cortaría aunque el proveedor lo recibiera. */
+const MINIMO_RESTANTE_MS = MINIMO_PETICION_MS
 const ORIGEN_VALIDO = /^https?:\/\/[^\s"'<>\\]+$/i
 const dormir = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 const anotar = (solicitud: string, clave: string, codigo: string) => console.warn('[correos]', solicitud, clave, codigo)
@@ -47,10 +54,12 @@ type Persona = {
 }
 
 export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho = {}): Promise<ResultadoDespacho> {
-  const r: ResultadoDespacho = { forzado: false, enviados: [], errores: [], agotado: false }
+  const r: ResultadoDespacho = { forzado: false, enviados: [], errores: [], agotado: false, fallo: false, espera: false }
   if (typeof solicitudId !== 'string' || !UUID.test(solicitudId)) return r
   const inicio = Date.now()
   const plazo = op.plazoMs ?? PLAZO_MS
+  /** Si ya se intentó (o se descartó) la clave forzada: un fallo después no es un fallo del reenvío. */
+  let forzadaVista = false
   try {
     const admin = createAdminClient()
     const { data: sol, error: e1 } = await admin.from('aprobacion_solicitudes')
@@ -117,7 +126,8 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
       }
       // Los informados, en copia oculta, a nombre de quien envió (Resend exige un `to`; la dirección de notificaciones
       // no recibe correo).
-      return { para: [analista], cco: informados, responderA, ...correoAvisoInformados({ ...base, remitente: sol.remitente_nombre }) }
+      // Hasta 49 en copia oculta (50 destinatarios con quien envió); el panel dice cuántos quedan fuera.
+      return { para: [analista], cco: informadosDelAviso(informados).van, responderA, ...correoAvisoInformados({ ...base, remitente: sol.remitente_nombre }) }
     }
 
     let mandoAlgo = false
@@ -126,15 +136,24 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
       const restante = plazo - (Date.now() - inicio)
       if (restante < MINIMO_RESTANTE_MS) { r.agotado = true; break }
 
+      const esForzada = r.forzado && d.clave === op.forzar
       const { data: rec, error: e3 } = await admin.rpc('aprobacion_correo_reclamar', {
         p_solicitud: solicitudId, p_clave: d.clave,
         p_persona: (d.tipo === 'invitacion' ? d.personaId : null) as never,
-        p_forzar: r.forzado && d.clave === op.forzar,
+        p_forzar: esForzada,
       })
-      if (e3) { anotar(solicitudId, d.clave, 'reclamo:' + (e3.code ?? 'error')); continue }
+      if (esForzada) forzadaVista = true
+      if (e3) {
+        anotar(solicitudId, d.clave, 'reclamo:' + (e3.code ?? 'error'))
+        if (esForzada) r.fallo = true
+        continue
+      }
       const fila = rec as { id?: unknown; intentos?: unknown; reclamado_at?: unknown; error?: unknown } | null
       if (fila === null) continue                                   // ya enviado, o otro lo está mandando
       if (typeof fila.id !== 'string' || typeof fila.intentos !== 'number' || typeof fila.reclamado_at !== 'string') {
+        // `espera`: forzar lo que salió hace menos de un minuto. Otro código (invalido, no_existe): la vuelta no lo manda.
+        if (esForzada && fila.error === 'espera') r.espera = true
+        else if (esForzada) r.fallo = true
         anotar(solicitudId, d.clave, 'reclamo:' + String(fila.error ?? 'respuesta'))
         continue
       }
@@ -165,6 +184,7 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
     }
   } catch (e) {
     anotar(solicitudId, '-', 'despacho:' + String((e as { code?: unknown })?.code ?? 'error'))
+    if (!forzadaVista) r.fallo = true
   }
   return r
 }

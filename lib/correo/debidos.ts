@@ -69,3 +69,28 @@ export function correosDebidos(s: EstadoParaCorreos): Debido[] {
   }
   return []
 }
+
+/** Destinatarios del aviso a los informados (fix round 1): Resend documenta un máximo de 50 en `to` y no dice nada de
+ *  `bcc`; por las dudas, 50 en total: quien envió en `to` y hasta 49 informados en copia oculta. */
+export const TOPE_INFORMADOS = 49
+
+/** Los informados del aviso automático: recortados, sin repetir (sin distinguir mayúsculas), los primeros
+ *  TOPE_INFORMADOS; `fuera`, cuántos no caben (el panel lo dice: notaTopeInformados). */
+export function informadosDelAviso(correos: string[]): { van: string[]; fuera: number } {
+  const vistos = new Set<string>()
+  const unicos: string[] = []
+  for (const c of correos) {
+    const limpio = c.trim()
+    if (vistos.has(limpio.toLowerCase())) continue
+    vistos.add(limpio.toLowerCase())
+    unicos.push(limpio)
+  }
+  return { van: unicos.slice(0, TOPE_INFORMADOS), fuera: Math.max(0, unicos.length - TOPE_INFORMADOS) }
+}
+
+/** La nota del panel cuando hay informados que no caben en el aviso automático; null si caben todos. Copy nuevo. */
+export function notaTopeInformados(fuera: number): string | null {
+  if (fuera <= 0) return null
+  return 'El aviso automático va a los primeros ' + TOPE_INFORMADOS + ' informados; '
+    + (fuera === 1 ? 'al que falta, avísale' : 'a los otros ' + fuera + ', avísales') + ' tú con «Avisar a los informados».'
+}

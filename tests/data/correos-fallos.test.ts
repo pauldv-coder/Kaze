@@ -56,19 +56,20 @@ afterEach(() => {
 })
 const lineas = () => (existsSync(buzon) ? readFileSync(buzon, 'utf8').trim().split('\n').filter(Boolean) : [])
 
-/** En revisión con una persona del visto bueno (Marta Ríos, con correo). */
+/** En revisión con una persona de la aprobación final (Rosa Álvarez, con correo). */
 async function enviada() {
   const p = await crearProcesoPrueba(admin)
-  const codigo = 'CBM-01-P3GM'
+  const codigo = 'CBM-03-R4TN'
   const { data, error } = await admin.rpc('aprobacion_enviar', {
-    p_proceso: p.id, p_version: 'asis', p_rev: p.rev, p_con_vobo: true, p_token: nuevoToken(),
+    p_proceso: p.id, p_version: 'asis', p_rev: p.rev, p_con_vobo: false, p_token: nuevoToken(),
     p_fotografia: armarFotografia(docSemilla(), 'asis', 1) as never, p_svg: null as never,
     p_remitente_nombre: 'Carmen Vidal', p_remitente_correo: 'carmen@cota.test', p_enviada_por: null as never,
-    p_personas: [{ etapa: 'vobo', orden: 1, contacto_num: 1, nombre: 'Marta Ríos', cargo: 'Analista', area: 'Contabilidad',
-      correo: 'marta.rios@ejemplo.co', codigo, codigo_hash: hashCodigo(codigo) }] as never,
+    p_personas: [{ etapa: 'final', orden: 1, contacto_num: 3, nombre: 'Rosa Álvarez', cargo: 'Jefa', area: 'Contabilidad',
+      correo: 'rosa.alvarez@ejemplo.co', codigo, codigo_hash: hashCodigo(codigo) }] as never,
   })
   if (error) throw error
-  const sol = (data as { solicitud: string }).solicitud
+  const sol = (data as { solicitud?: string }).solicitud
+  if (!sol) throw new Error('aprobacion_enviar: ' + JSON.stringify(data))
   const pers = await admin.from('aprobacion_personas').select('id').eq('solicitud_id', sol).single()
   if (pers.error) throw pers.error
   return { sol, clave: 'invitacion:' + pers.data.id }

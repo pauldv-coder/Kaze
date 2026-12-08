@@ -277,18 +277,23 @@ export async function enviarARevisionAction(id: unknown, version: unknown, revEs
 
 /** El tope de la vuelta de correos dentro de una acción del analista. */
 const PLAZO_CORREOS_MS = 10_000
+/** De un error, solo su código (PostgREST/Postgres) o su nombre: nunca el mensaje (fix round 1, C-M8). */
+const causa = (e: unknown): string => {
+  const x = e as { code?: unknown; name?: unknown } | null
+  return String((typeof x?.code === 'string' && x.code) || (typeof x?.name === 'string' && x.name) || 'error').slice(0, 40)
+}
 
 /**
  * Los correos que el estado nuevo debe (invitaciones de la etapa que se abre, avisos del cierre), ya confirmada la
  * transacción. La acción los ESPERA (con su tope): al volver, la recarga del editor ya trae su estado al panel. Un
  * fallo nunca cambia el resultado de la acción: el despachador no lanza, y si lanzara, se anota y sigue. A la consola,
- * sin el error (podría llevar datos): solo que pasó.
+ * sin el mensaje del error (podría llevar datos): solo que pasó y su código o su nombre (`causa`).
  */
 async function correosTras(solicitudId: string): Promise<void> {
   try {
     await despacharCorreos(solicitudId, { plazoMs: PLAZO_CORREOS_MS })
-  } catch {
-    console.error('[procesos] el despacho de los correos lanzó', solicitudId)
+  } catch (e) {
+    console.error('[procesos] el despacho de los correos lanzó', solicitudId, causa(e))
   }
 }
 
@@ -296,8 +301,9 @@ async function correosTras(solicitudId: string): Promise<void> {
  * «Reenviar» un correo de la solicitud (el panel de la pestaña Aprobación): fuerza ESA clave (el intento siguiente,
  * aunque ya hubiera salido) y, en la misma vuelta, lo demás que se deba. Antes comprueba con la sesión que la solicitud
  * es visible (la clave de servicio no se usa a ciegas). Códigos: `no_existe` (la sesión no la ve), `no_debido` (el
- * estado ya no debe esa clave: el panel estaba viejo). Que el correo no salga NO es un error de la acción: responde ok y
- * el panel dice el motivo. Si algo lanza, el genérico `NO_SE_PUDO_REENVIAR`.
+ * estado ya no debe esa clave: el panel estaba viejo), `espera` (salió hace menos de un minuto: no se manda otra vez) y
+ * `fallo` (el despachador falló por dentro antes de intentarlo; fix round 1). Que el correo no salga NO es un error de
+ * la acción: responde ok y el panel dice el motivo. Si algo lanza, el genérico `NO_SE_PUDO_REENVIAR`.
  */
 export async function reenviarCorreoAction(solicitudId: unknown, clave: unknown): Promise<{ ok: true } | ErrorAccion> {
   const { supabase } = await requireMiembro()
@@ -305,9 +311,11 @@ export async function reenviarCorreoAction(solicitudId: unknown, clave: unknown)
   try {
     if (!(await solicitudVisible(supabase, solicitudId))) return { ok: false, error: 'no_existe' }
     const r = await despacharCorreos(solicitudId, { forzar: clave, plazoMs: PLAZO_CORREOS_MS })
+    if (r.fallo) return { ok: false, error: 'fallo' }
     if (!r.forzado) return { ok: false, error: 'no_debido' }
-  } catch {
-    console.error('[procesos] reenviarCorreo lanzó', solicitudId)
+    if (r.espera) return { ok: false, error: 'espera' }
+  } catch (e) {
+    console.error('[procesos] reenviarCorreo lanzó', solicitudId, causa(e))
     return { ok: false, error: NO_SE_PUDO_REENVIAR }
   }
   return { ok: true }

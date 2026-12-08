@@ -11,6 +11,7 @@ import { docSemilla } from './_captura'
 vi.mock('server-only', () => ({}))
 const hook = vi.hoisted(() => ({ durante: null as null | (() => Promise<void>) }))
 vi.mock('@/lib/correo/transporte', () => ({
+  MINIMO_PETICION_MS: 5000,
   espaciadoMs: () => 0,
   enviar: async () => { await hook.durante?.(); return { ok: true, id: 're_doble' } },
 }))

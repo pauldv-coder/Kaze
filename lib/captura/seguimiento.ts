@@ -73,11 +73,15 @@ const ERROR_RETIRO: Record<Exclude<ResultadoRetiro, 'ok'>, (e: string) => Texto>
   no_abierta: e => conRecarga('No se retiró ' + e + ' de revisión: esa ronda ya se había cerrado.'),
 }
 
-/** Los códigos de `reenviarCorreoAction` (Task 7.6b). `c`: qué correo («la invitación de Marta Ríos»). */
-type ResultadoReenvio = 'no_existe' | 'no_debido'
+/** Los códigos de `reenviarCorreoAction` (Task 7.6b). `c`: qué correo («la invitación de Marta Ríos»). Fix round 1:
+ *  `espera`, salió hace menos de un minuto (A-M2: el panel estaba viejo); `fallo`, el despachador falló por dentro y no
+ *  lo intentó (C-M2: no es «ya no corresponde»; no cambió nada, así que no recarga). */
+type ResultadoReenvio = 'no_existe' | 'no_debido' | 'espera' | 'fallo'
 const ERROR_REENVIO: Record<ResultadoReenvio, (c: string) => Texto> = {
   no_existe: c => conRecarga('No se reenvió ' + c + ': la solicitud ya no existe.'),
   no_debido: c => conRecarga('No se reenvió ' + c + ': ya no corresponde enviarlo.'),
+  espera: c => conRecarga('No se reenvió ' + c + ': salió hace menos de un minuto.'),
+  fallo: c => ({ error: 'No se pudo reenviar ' + c + '. Vuelve a intentarlo.', recargar: false }),
 }
 
 /** Lo común de leer una vuelta: el corte, la excepción, los códigos de la capa (`codigos`, con `x`: el nombre o la
