@@ -86,6 +86,8 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
     }
     const enlaceAnalista = origen + '/procesos/' + sol.proceso_id + '?tab=aprobacion'
     const analista = (sol.remitente_correo ?? '').trim()
+    // «Responder a» solo con un correo válido (sale de la sesión de quien envió; sin él, el campo no viaja).
+    const responderA = correoValido(analista) ? analista : undefined
 
     const armar = (d: Debido): Mensaje | null => {
       if (d.tipo === 'invitacion') {
@@ -98,24 +100,24 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
           persona: { etapa: p.etapa, nombre: p.nombre, correo: p.correo, codigo: p.codigo },
           origen, remitente: sol.remitente_nombre,
         })
-        return { para: [p.correo!.trim()], responderA: analista, ...correoAuto(c, [enlace]) }
+        return { para: [p.correo!.trim()], responderA, ...correoAuto(c, [enlace]) }
       }
       if (d.tipo === 'cambios') {
         const pidieron = personas.filter(p => p.decision === 'cambios')
           .sort((a, b) => String(a.registrada_at ?? '').localeCompare(String(b.registrada_at ?? '')) || a.id.localeCompare(b.id))
           .map(p => ({ nombre: p.nombre, comentario: p.comentario }))
-        return { para: [analista], responderA: analista, ...correoCambios({ ...base, analista: sol.remitente_nombre, pidieron, enlace: enlaceAnalista }) }
+        return { para: [analista], responderA, ...correoCambios({ ...base, analista: sol.remitente_nombre, pidieron, enlace: enlaceAnalista }) }
       }
       if (d.tipo === 'aprobada') {
         const ultima = laQueCerro(personas)?.nombre ?? ''
         return {
-          para: [analista], responderA: analista,
+          para: [analista], responderA,
           ...correoAprobada({ ...base, analista: sol.remitente_nombre, ultima, hayInformados: informados.length > 0, enlace: enlaceAnalista }),
         }
       }
       // Los informados, en copia oculta, a nombre de quien envió (Resend exige un `to`; la dirección de notificaciones
       // no recibe correo).
-      return { para: [analista], cco: informados, responderA: analista, ...correoAvisoInformados({ ...base, remitente: sol.remitente_nombre }) }
+      return { para: [analista], cco: informados, responderA, ...correoAvisoInformados({ ...base, remitente: sol.remitente_nombre }) }
     }
 
     let mandoAlgo = false
