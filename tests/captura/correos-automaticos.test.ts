@@ -198,7 +198,7 @@ describe('correosDebidos: lo que el estado debe (no un evento)', () => {
 describe('esClaveCorreo', () => {
   it('solo las cuatro formas, con el uuid canónico', () => {
     for (const ok of ['cambios', 'aprobada', 'informados', 'invitacion:' + UUIDS.m]) expect(D.esClaveCorreo(ok), ok).toBe(true)
-    for (const malo of ['', 'invitacion:', 'invitacion:' + UUIDS.m.toUpperCase(), 'invitacion:' + '-'.repeat(36), 'Cambios', 'cambios ', 'otro', 42, null, undefined, {}])
+    for (const malo of ['', 'invitacion:', 'invitacion:' + 'abcdef01-2345-4abc-8def-0123456789ab'.toUpperCase(), 'invitacion:' + '-'.repeat(36), 'Cambios', 'cambios ', 'otro', 42, null, undefined, {}])
       expect(D.esClaveCorreo(malo), String(malo)).toBe(false)
   })
 })
