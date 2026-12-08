@@ -58,7 +58,7 @@ import { ENVIANDO, estadoEnvio, SIN_CONTACTOS, SIN_REVISION, textoErrores, texto
 import {
   avisoReenvio, avisoRegistro, avisoRetiro, avisoSinRecarga, motivoRegistro, REENVIANDO, REGISTRANDO, RETIRANDO, ventanaRegistro, type Ventana,
 } from '@/lib/captura/seguimiento'
-import { correosDebidos } from '@/lib/correo/debidos'
+import { correosDebidos, informadosDelAviso, notaTopeInformados } from '@/lib/correo/debidos'
 import { lineaCorreo } from '@/lib/correo/estado'
 import { avisos, fechaCorta, tieneValor } from '@/lib/captura/modelo'
 import { lista } from '@/lib/captura/lengua'
@@ -569,7 +569,8 @@ export function TabAprobacion({
           <>
             <MenuCorreo nombre={'Enviar correo a ' + x.nombre} avisar={avisar} copiado={COPIADO_INVITACION}
               correo={correoDePersona({ proceso: proc.nombre, codigoDoc: proc.codigoDoc, solicitud: ap, persona: x, origen, remitente: yo.nombre })} />
-            {!x.correo && <span className="nota">{SIN_CORREO_ENVIO}</span>}
+            {/* Sin correo o con uno no válido (fix round 1, C-M3): no le sale la invitación automática. */}
+            {!correoValido(x.correo) && <span className="nota">{SIN_CORREO_ENVIO}</span>}
             {correoValido(x.correo) && (
               <LineaCorreo fila={ap.correos.find(c => c.clave === 'invitacion:' + x.id) ?? null} idReenviar={idReenviar('invitacion:' + x.id)}
                 correo={correoDeInvitacion(x.nombre)} viajando={reenvio === 'invitacion:' + x.id}
@@ -600,9 +601,12 @@ export function TabAprobacion({
   // líneas de los avisos automáticos del cierre (Task 7.6b).
   const informados = informadosDeAhora
   const cierre = cierreDe(ap)
+  // Más de 49 informados (fix round 1): el aviso automático va a los primeros; el panel dice cuántos quedan fuera.
+  const notaTope = cierre.some(d => d.tipo === 'informados') ? notaTopeInformados(informadosDelAviso(informados.map(c => c.correo)).fuera) : null
   const pie = (cierre.length > 0 || informados.length > 0) && (<>
     {cierre.length > 0 && <CierreCorreos s={ap} debidos={cierre} reenvio={reenvio} idReenviar={idReenviar}
       onReenviar={(clave, correo) => { void reenviar(ap, clave, correo) }} />}
+    {notaTope && <p className="nota">{notaTope}</p>}
     {informados.length > 0 && <div className="kz-row aprob-inf"><span className="texto">Avisa a los informados ({informados.map(c => c.nombre).join(', ')}) y adjunta el documento Word.</span>
       <MenuCorreo etiqueta="Avisar a los informados" avisar={avisar} copiado={COPIADO_INFORMADOS}
         correo={correoInformados(proc.nombre, proc.codigoDoc, version, ap.numero, informados.map(c => c.correo.trim()), yo.nombre)} /></div>}
