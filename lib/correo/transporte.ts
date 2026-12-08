@@ -7,7 +7,8 @@ import { esErrorCorreo, type ErrorCorreo } from './estado'
 /* Correos automáticos de la aprobación (§6.8, Task 7.6b) · el transporte. Solo del servidor (RESEND_API_KEY).
    Selección, en este orden:
    · KAZE_CORREO_BUZON (la ruta de un archivo): el buzón de prueba. Gana aunque haya clave: ningún entorno local ni de
-     pruebas manda un correo de verdad. NUNCA se define en Vercel.
+     pruebas manda un correo de verdad. NUNCA se define en Vercel, y si se definiera, no cuenta: con VERCEL en el entorno
+     (Vercel la define en build y en ejecución) el buzón se ignora y se elige como si no estuviera (fix round 1, A-M3).
    · RESEND_API_KEY: Resend, por fetch (sin SDK).
    · ninguno: `config` (en producción sin clave se ve como un fallo, nunca como enviado).
    Hechos de Resend que esto usa (verificados en su documentación, ver el informe de la Task 7.6b):
@@ -31,13 +32,18 @@ const ENDPOINT = 'https://api.resend.com/emails'
 const REMITENTE = 'Kaze <notificaciones@ventosolutions.ca>'
 /** El tope de una petición: el despachador corre dentro de una acción y no espera más que esto por un correo. */
 const TOPE_PETICION_MS = 8000
+/** El piso de una petición: con menos, se cortaría aunque Resend la recibiera (un «no respondió» que sí salió). El
+ *  despachador no empieza un envío con menos tiempo que esto por delante (fix round 1, C-M1/A-M1). */
+export const MINIMO_PETICION_MS = 5000
 /** Entre envíos a Resend: 5 por segundo, la mitad del límite del equipo (otras aplicaciones pueden compartirlo). */
 const ESPACIADO_RESEND_MS = 200
 
 const env = (k: string): string => (process.env[k] ?? '').trim()
+/** El buzón de prueba, salvo en Vercel. */
+const buzonDePrueba = (): string => (env('VERCEL') ? '' : env('KAZE_CORREO_BUZON'))
 
 export function espaciadoMs(): number {
-  if (env('KAZE_CORREO_BUZON')) return 0
+  if (buzonDePrueba()) return 0
   return env('RESEND_API_KEY') ? ESPACIADO_RESEND_MS : 0
 }
 
@@ -46,7 +52,7 @@ export async function enviar(m: Mensaje, op: { clave: string; plazoMs?: number }
   const remitente = env('KAZE_CORREO_REMITENTE') || REMITENTE
   if (/[\u0000-\u001f\u007f]/.test(remitente)) return { ok: false, error: 'config' }
   if (!m.para.length) return { ok: false, error: 'rechazado' }
-  const buzon = env('KAZE_CORREO_BUZON')
+  const buzon = buzonDePrueba()
   if (buzon) return alBuzon(buzon, remitente, m, op.clave)
   const clave = env('RESEND_API_KEY')
   if (clave) return aResend(clave, remitente, m, op)
@@ -69,7 +75,7 @@ async function aResend(clave: string, de: string, m: Mensaje, op: { clave: strin
         'Idempotency-Key': op.clave, 'User-Agent': 'kaze/1.0',
       },
       body: JSON.stringify(cuerpo),
-      signal: AbortSignal.timeout(Math.max(1, Math.min(op.plazoMs ?? TOPE_PETICION_MS, TOPE_PETICION_MS))),
+      signal: AbortSignal.timeout(Math.max(MINIMO_PETICION_MS, Math.min(op.plazoMs ?? TOPE_PETICION_MS, TOPE_PETICION_MS))),
     })
   } catch {
     return { ok: false, error: 'red' }        // corte de red o tiempo agotado
