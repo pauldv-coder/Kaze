@@ -50,9 +50,10 @@ test('en revisión, «Enviar correo» lleva el enlace de la solicitud, el códig
   await expect(resumen(m)).toHaveText('Enviar correo')
   // Fix round 1 (C-m2): cada «Enviar correo» lleva en su nombre a quién va, como «Registrar a mano».
   await expect(resumen(m)).toHaveAccessibleName('Enviar correo a Marta Ríos')
-  // Fix round 1 (C-m1): los pasos de la revisión dicen que los correos los prepara quien envía (no salen solos).
+  // Task 7.6b: los correos salen solos y «Enviar correo» queda de respaldo (antes, fix round 1 C-m1: los preparaba
+  // quien envía).
   await expect(page.locator('.aprob-pasos__l > li')).toHaveText([
-    'Con Enviar correo, prepara el mensaje de cada persona (lleva su enlace y su código).',
+    'Kaze le manda a cada persona un correo con su enlace y su código; bajo su nombre ves si salió. Si no salió, usa Reenviar, o prepáralo tú con Enviar correo.',
     'Cada persona responde desde el enlace de su correo y su respuesta llega a esta pestaña.',
   ])
   // La aprobación final está en espera: nadie de ella tiene correo que enviar todavía.

@@ -49,6 +49,21 @@ cada una: no todas van en Preview.
 > roles. **Nunca** debe quedar como variable pública ni importarse desde código
 > de cliente.
 
+> ✉️ **Correos automáticos de la aprobación (Task 7.6b)**, enviados con [Resend](https://resend.com/docs/api-reference/emails/send-email)
+> desde el servidor (`lib/correo/transporte.ts`, `server-only`):
+>
+> - `RESEND_API_KEY` — **Secret**, **solo Production**. Variable de SERVIDOR (sin `NEXT_PUBLIC_`).
+>   Sin ella (los previews) los correos no salen: el panel de la pestaña Aprobación muestra
+>   «No se pudo enviar el correo: el envío de correos no está configurado.» y el menú
+>   «Enviar correo» sigue sirviendo de respaldo. El dominio del remitente tiene que estar
+>   verificado en Resend (si no, Resend responde 403 y el panel lo dice igual).
+> - `KAZE_CORREO_REMITENTE` — Config, opcional. Por defecto `Kaze <notificaciones@ventosolutions.ca>`.
+> - `KAZE_URL` — el origen de los enlaces de los correos (`https://kaze.ventosolutions.ca`). Sin
+>   ella el despachador no arma enlaces y anota `config` (no manda nada).
+> - `KAZE_CORREO_BUZON` — **NUNCA en Vercel.** Es el buzón de prueba (la ruta de un archivo):
+>   si está definida, gana sobre `RESEND_API_KEY` y los correos se escriben ahí en vez de salir.
+>   La fijan `vitest.config.ts` y `playwright.config.ts` para que ninguna prueba llegue a Resend.
+
 El cliente del navegador lee las tres variables `NEXT_PUBLIC_*` de la tabla
 (ver `lib/supabase/server.ts`, `client.ts` y `lib/supabase/middleware.ts`: las tres
 instanciaciones pasan las mismas `cookieOptions`). La service key es la única variable de
