@@ -29,7 +29,7 @@
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
-| F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6** (`814db12`…`4dac0b5`) revisadas: ronda de arreglos 1 en curso/hecha (`task-7.5-7.6-findings-r1.md`: testigo de identidad, todas las cookies, sin acciones reenviadas…), **falta su re-revisión adversarial**. Nuevas: **7.4b** (topes 2 MB + historial de cambios) y **7.6b** (correos con Resend) |
+| F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 ✅** (`814db12`…`e86b7f5`, ronda de seguridad re-revisada); **7.4b ✅** (`abe44a1`…`8b9b369`: topes elegidos por el usuario 285 actividades / 30 decisiones / 40 eventos por versión → SVG de envío 1,79 MB; historial de cambios pedidos); **7.6b ✅** (`635f70e`…`1ad9cd9`: correos automáticos con Resend, tabla `aprobacion_correos`, migraciones `2026120…` nuevas — ver ledger). Falta **7.7, 7.8**. **Para ti antes de la 8.4:** verificar `ventosolutions.ca` en Resend, `RESEND_API_KEY` (Secret, solo Production) y `KAZE_URL` en Vercel; `KAZE_CORREO_BUZON` jamás en Vercel; copy nuevo de la 7.6b en `task-7.6b-report.md` |
 | F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
 
 **Dónde va F2:**
@@ -708,15 +708,11 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.4 están cerradas
-(HEAD esperado: el commit que deja este prompt, o posterior). Mira el final del ledger: la ronda de
-arreglos 1 de la 7.5 + 7.6 (seguridad de /aprobar) está hecha o en curso; despacha la RE-REVISIÓN
-ADVERSARIAL acotada (revisor nuevo con `task-7.5-7.6-findings-r1.md`, el informe y el diff desde
-9cbd8e9) y, si quedan hallazgos, la ronda 2 con un implementador nuevo. Luego, en este orden: 7.4b
-(R2), 7.6b (R1; primero escribe su diseño en el plan — puntos listados en la tarea — y consúltame lo
-que sea mío), 7.7 (R2: e2e, incluye los correos automáticos con transporte de prueba), 7.8
-(revisión de seguridad de F7), 8.1–8.3. Los encargos de 7.7–8.3 están extraídos en la carpeta del
-ledger: re-extráelos (el plan cambió). Mira en el ledger los
+ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.6b están cerradas
+(HEAD esperado: el commit que deja este prompt, o posterior). Siguiente: 7.7 (R2: e2e de aprobación K y
+L, incluye los correos automáticos con el buzón de prueba `KAZE_CORREO_BUZON`), 7.8 (revisión de
+seguridad de F7: lleva los «carry» N1–N4 de la 7.6b y N1/N2 de la 7.6 que están en el ledger), 8.1–8.3.
+Re-extrae los encargos con el script task-brief (el plan cambió). Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
 Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
