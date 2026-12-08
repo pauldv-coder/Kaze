@@ -11,7 +11,7 @@ import { anexosDe } from '@/lib/captura/anexos'
 import { armarFotografia } from '@/lib/captura/fotografia'
 import { personasDeSeleccion, reglasEnvio, seleccionInicial } from '@/lib/captura/aprobacion'
 import { semillaPrototipo, grandePrototipo } from './_fixtures'
-import { procesoRealista } from './_procesos-grandes'
+import { dentroDeTopes, procesoRealista } from './_procesos-grandes'
 import { documentoParaGuardar } from '@/lib/data/procesos'
 
 /* El documento de un proceso tal como llega a guardarProceso o sale de la base (§4.3). Un documento con
@@ -706,9 +706,12 @@ describe('un documento guardado con los topes de antes (Task 7.4b)', () => {
       m.decisiones[1].origen = fuera                                         // una decisión que se queda, desde la recortada
       m.decisiones[2].salidas[0].destino = fuera                             // y una salida hacia ella
       m.actividades[dentro].eventos.unshift({ ...M.nuevoEvento('limite'), id: 'e_va', destino: fuera })
+      // La primera actividad, con un evento más que su tope: el último (e_x9) se recorta.
+      m.actividades[claves[0]].eventos.push(...Array.from({ length: TOPES.eventosPorActividad }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e_x' + i })))
       // e_m0283: el mensaje de a_0283, que se queda, pero sus eventos pasan del tope de la versión; e_m0293, el de la recortada.
       const anclas: Record<string, string> = {
         tarea: 'Act_' + fuera, entregable: 'Entregable_' + fuera, eventoDeLaRecortada: 'Ev_e_m0293', eventoDeMas: 'Ev_e_m0283',
+        eventoDeMasEnLaActividad: 'Ev_e_x' + (TOPES.eventosPorActividad - 1),
         decisionDeMas: 'Dec_' + decFuera, decisionSuelta: 'Dec_' + m.decisiones[1].clave, queda: 'Act_' + dentro,
       }
       m.diagrama = { v: 2, notas: Object.entries(anclas).map(([id, ancla], i) => ({ id: 'Nota_' + id, texto: 'Ojo', ancla, rx: 10, ry: -40, x: 100 + i * 10, y: 80 })) }
@@ -751,8 +754,23 @@ describe('un documento guardado con los topes de antes (Task 7.4b)', () => {
       expect([t.t_1.origenClave, t.t_2.origenClave]).toEqual([null, dentro])
       // Cada cosa soltada queda anotada como consecuencia de un tope.
       const sueltas = r.descartes.filter(x => /se suelta/.test(x))
-      expect(sueltas.length).toBe(3 + 6 + 1)                                // origen, salida, evento; 6 anclas; el To-Be
+      expect(sueltas.length).toBe(3 + 7 + 1)                                // origen, salida, evento; 7 anclas; el To-Be
       expect(r.descartes.filter(x => !/fuera de tope|actividad que no existe/.test(x))).toEqual([])
+    })
+
+    it('el id de la forma es el de generarBPMN: lo que sigue dibujándose con ese id conserva su nota', () => {
+      // c_1 se queda (la última dentro del tope); c-1 y b-1 se recortan. generarBPMN dibuja c_1 y c-1 como Act_c_1, y b-1
+      // como Act_b_1: la nota de Act_c_1 sigue anclada (la dibuja c_1); la de Act_b_1 se suelta.
+      const d = dentroDeTopes(procesoRealista(TOPES.actividades - 1))
+      const m = d.versiones.asis
+      for (const k of ['c_1', 'c-1', 'b-1']) m.actividades[k] = M.nuevaActividad('Paso ' + k, { clave: k })
+      m.fases[m.fases.length - 1].actividades.push('c_1', 'c-1', 'b-1')
+      m.diagrama = { v: 2, notas: [{ id: 'Nota_c', texto: 'c', ancla: 'Act_c_1', rx: 0, ry: -60 }, { id: 'Nota_b', texto: 'b', ancla: 'Act_b_1', rx: 0, ry: -60, x: 50, y: 50 }] }
+      const r = leerDocumento(JSON.parse(JSON.stringify(d)))
+      const v = r.documento.versiones.asis
+      expect(Object.keys(v.actividades).slice(-1)).toEqual(['c_1'])
+      expect(notasDe(v).map(n => [n.id, n.ancla])).toEqual([['Nota_c', 'Act_c_1'], ['Nota_b', undefined]])
+      expect(generarBPMN(r.documento, v).xml).toContain('targetRef="Act_c_1"')
     })
 
     it('lo cargado se pinta, se revisa y se guarda', () => {

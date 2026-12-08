@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { procesoRealista } from '../tests/captura/_procesos-grandes'
+import { dentroDeTopes, procesoRealista } from '../tests/captura/_procesos-grandes'
 import { crearProcesoE2E, borrarProcesoE2E, escribirDocumentoE2E, guardarComoOtroE2E, leerProcesoE2E } from './_datos'
 
 /* Task 4.7b (de la 4.6c) · El diagrama no congela la escritura. En un proceso realista de 200 pasos,
@@ -12,7 +12,8 @@ const SIN_NOMBRE = 'a_0042'
 let id: string
 test.beforeEach(async ({}, info) => {
   id = await crearProcesoE2E(`${NOMBRE} ${info.project.name}`)
-  const doc = procesoRealista(200)
+  // Dentro de los topes (Task 7.4b, fix round 1: 30 decisiones y 30 eventos; el realista de 200 trae 40 y 33).
+  const doc = dentroDeTopes(procesoRealista(200))
   doc.nombre = `${NOMBRE} ${info.project.name}`
   doc.versiones.asis.actividades[SIN_NOMBRE].nombre = ''   // un error del diagrama, para ver que la revisión llega
   await escribirDocumentoE2E(id, doc)

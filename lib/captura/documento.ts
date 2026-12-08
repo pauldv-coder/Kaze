@@ -68,23 +68,27 @@ export const TOPES = {
   texto: 50_000, id: 200, desplazamiento: 1e5, tamano: 1e4, notas: 10, puntosRuta: 100, numContacto: 1_000_000,
   /** Entradas de cada mapa del diagrama (formas, etiquetas, rutas): una por forma, etiqueta o conector que
    *  la persona movió. El diagrama más grande posible dentro de los topes tenía unas 4500 formas; con los de la
-   *  Task 7.4b, unas 640. Se deja en 5000: una entrada que no es de una forma del diagrama no dibuja nada. */
+   *  Task 7.4b, unas 660. Se deja en 5000: una entrada que no es de una forma del diagrama no dibuja nada. */
   ajustes: 5000,
   /** Rutas guardadas: solo las que la persona retocó a mano (las demás las traza Kaze). */
   rutas: 1000,
   /** Listas dentro de un elemento (entregables de una fase, participantes de una sesión, aceptados de una
    *  decisión): con 1000 elementos de 1000 cada uno, el documento pasaba de decenas de MB. */
   listaInterna: 100,
-  /** Cantidades (spec §5.3): por encima de un proceso realista de 200 pasos (40 decisiones de 2 salidas, 34
-   *  eventos; el ejemplo más grande, grande.json, tiene 35 actividades) y puestas por el SVG de envío (§6.5,
-   *  Task 7.4b): las que suman formas al diagrama (actividades, decisiones y sus salidas, eventos de la
-   *  versión, notas) están para que el documento con TODO al tope y nombres largos dibuje un SVG de como
-   *  mucho el 90 % de MAX_SVG (medido: 1,78 MB de 2; e2e/svg-al-tope.spec.ts). Con los de antes (500
-   *  actividades, 500 decisiones de 20 salidas, 2000 eventos, 500 notas) pesaba 22 MB y no se podía enviar.
-   *  Un documento guardado con topes de antes se abre recortado a estos (los primeros de cada lista).
-   *  Toda lista sin tope propio (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el
-   *  de `lista`. */
-  lista: 1000, actividades: 250, decisiones: 50, eventosPorActividad: 50, eventosPorVersion: 50, formatosPorActividad: 50, salidasPorDecision: 4,
+  /** Cantidades (spec §5.3), puestas por el SVG de envío (§6.5; Task 7.4b y el punto medio medido en su fix
+   *  round 1): las que suman formas al diagrama (actividades, decisiones y sus salidas, eventos, notas) están
+   *  para que el documento con TODO al tope dibuje un SVG de como mucho el 90 % de MAX_SVG con los nombres de
+   *  actividad de 70 caracteres (medido: 1,79 MB de 2) y de como mucho MAX_SVG con todos los textos del dibujo
+   *  de 70 (1,90 MB); e2e/svg-al-tope.spec.ts. Con los de antes (500 actividades, 500 decisiones de 20
+   *  salidas, 2000 eventos, 500 notas) pesaba 22 MB y no se podía enviar. Con la densidad del ejemplo real más
+   *  grande (grande.json: 35 actividades, 15 eventos, 4 decisiones) el primero que se alcanza es el de los
+   *  eventos de la versión, hacia las 70 actividades; el de decisiones, hacia las 260. Los de una actividad
+   *  (10: diez veces el máximo de grande.json) quedan por debajo de los de la versión, así que ese tope muerde
+   *  solo. Acotan cuántas formas hay, no cuánto pesan: los textos largos y las rutas guardadas los vigila
+   *  MAX_SVG en el cliente. Un documento guardado con topes de antes se abre recortado a estos (los primeros de
+   *  cada lista; lo que apuntaba a algo recortado se suelta: `soltarLoRecortado`). Toda lista sin tope propio
+   *  (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
+  lista: 1000, actividades: 290, decisiones: 30, eventosPorActividad: 10, eventosPorVersion: 30, formatosPorActividad: 50, salidasPorDecision: 4,
 } as const
 
 /** Los nombres de Object.prototype (con `__proto__`): ni claves ni ids, en ningún nivel. */
@@ -98,6 +102,14 @@ export const esClaveActividad = (k: unknown): k is string => esId(k) && k !== DE
 /** Lo que apunta a una actividad (destinos, origen, origenClave): null o un id. Que no exista se
  *  tolera: la revisión del diagrama lo marca para corregir. `__fin` vale como destino. */
 const esReferencia = (v: unknown): v is string | null => v === null || esId(v)
+/** El id de una forma del diagrama, como lo arma generarBPMN (`limpio` de bpmn/generar.ts): para soltar la nota
+ *  anclada a una forma que el recorte quitó (`soltarLoRecortado`). */
+const forma = (prefijo: string, id: string): string => prefijo + id.replace(/[^A-Za-z0-9_]/g, '_')
+/** Los `campo` válidos de una lista tal como viene, sin leerla: los ids de lo que el recorte deja fuera. */
+const idsCrudos = (xs: unknown, campo: string): string[] =>
+  Array.isArray(xs) ? xs.flatMap(x => { const v = esObj(x) ? x[campo] : undefined; return esId(v) ? [v] : [] }) : []
+/** Lo que se anota al soltar una referencia a algo recortado (es consecuencia de un tope). */
+const SE_SUELTA = 'fuera de tope (apuntaba a algo recortado: se suelta)'
 /** Un predicado de rango numérico lleva la marca `rango`: un número que no lo cumple está «fuera de tope». */
 type Rango = ((v: unknown) => v is number) & { rango: true }
 const entre = (min: number, max: number): Rango => Object.assign((v: unknown): v is number => finito(v) && v >= min && v <= max, { rango: true as const })
@@ -341,12 +353,16 @@ const ESTRUCTURA = ['fases', 'sinFase', 'actividades', 'decisiones'] as const
 const esIdFase = (v: unknown): v is string => esId(v) && v !== '__sin'
 const CAMPOS_FASE = ['id', 'nombre', 'objetivo', 'entrada', 'entregables', 'salida', 'actividades'] as const
 
-function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
+/** `fuera` recoge las claves de las actividades que el tope recorta (leerDocumento suelta con ellas el origen del
+ *  To-Be). */
+function leerVersionCon(L: Lector, v: unknown, ruta: string, fuera: Set<string> = new Set()): Version {
   const o = L.objeto(v, ruta, [...ESTRUCTURA, 'diagrama'])
   if (!o) return nuevoModelo()
   // Sin estas cuatro no hay versión que pintar: faltar no es «un campo nuevo», es otra cosa.
   for (const k of ESTRUCTURA) if (o[k] === undefined) L.mal(ruta + '.' + k, 'falta')
 
+  // Las formas del diagrama que el recorte de los topes quita (para soltar las notas ancladas a ellas).
+  const quitadas = new Set<string>()
   const actividades: Record<string, Actividad> = {}
   if (o.actividades !== undefined) {
     if (!esObj(o.actividades)) L.mal(ruta + '.actividades', 'no es un objeto')
@@ -356,14 +372,23 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
       for (const k of Object.keys(acts)) {
         const r = ruta + '.actividades.' + (k.length > 40 ? k.slice(0, 40) + '…' : k)
         if (!esClaveActividad(k)) { L.mal(r, 'clave reservada'); continue }
-        if (n >= TOPES.actividades) { L.mal(r, 'fuera de tope (más de ' + TOPES.actividades + ' actividades)'); continue }
         const a = acts[k]
+        if (n >= TOPES.actividades) {
+          L.mal(r, 'fuera de tope (más de ' + TOPES.actividades + ' actividades)')
+          fuera.add(k)
+          quitadas.add(forma('Act_', k)).add(forma('Entregable_', k))
+          for (const e of idsCrudos(esObj(a) ? a.eventos : undefined, 'id')) quitadas.add(forma('Ev_', e))
+          continue
+        }
         if (!esObj(a)) { L.mal(r, 'no es un objeto'); continue }
         const leida = leerActividad(L, k, a, r)
+        if (Array.isArray(a.eventos)) for (const e of idsCrudos(a.eventos.slice(TOPES.eventosPorActividad), 'id')) quitadas.add(forma('Ev_', e))
         // También los eventos de toda la versión (cada uno es una forma más del diagrama).
         if (eventos + leida.eventos.length > TOPES.eventosPorVersion) {
           L.mal(r + '.eventos', 'fuera de tope (más de ' + TOPES.eventosPorVersion + ' eventos en la versión)')
-          leida.eventos = leida.eventos.slice(0, Math.max(0, TOPES.eventosPorVersion - eventos))
+          const cupo = Math.max(0, TOPES.eventosPorVersion - eventos)
+          for (const e of leida.eventos.slice(cupo)) quitadas.add(forma('Ev_', e.id))
+          leida.eventos = leida.eventos.slice(0, cupo)
         }
         eventos += leida.eventos.length
         actividades[k] = leida
@@ -371,6 +396,7 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
       }
     }
   }
+  if (Array.isArray(o.decisiones)) for (const c of idsCrudos(o.decisiones.slice(TOPES.decisiones), 'clave')) quitadas.add(forma('Dec_', c)).add(forma('Union_', c))
   // Cada actividad, una sola vez y solo si existe: generarBPMN y el narrador leen
   // `m.actividades[k]` de cada clave de una fase, y una repetida también los rompe.
   const ubicadas = new Set<string>()
@@ -391,11 +417,46 @@ function leerVersionCon(L: Lector, v: unknown, ruta: string): Version {
       actividades: claves(f.actividades, r + '.actividades'),
     }
   })
-  return {
+  const version: Version = {
     fases, sinFase: claves(o.sinFase, ruta + '.sinFase'), actividades,
     decisiones: L.lista(o.decisiones, ruta + '.decisiones', (x, r, i) => leerDecision(L, x, r, i), TOPES.decisiones),
     diagrama: leerDiagrama(L, o.diagrama, ruta + '.diagrama'),
   }
+  soltarLoRecortado(L, ruta, version, fuera, quitadas)
+  return version
+}
+
+/** Lo que apuntaba a algo que el recorte de los topes quitó se suelta (spec §5.3), para que no quede colgando: el origen
+ *  de una decisión y el destino de una salida o de un evento que iban a una actividad recortada quedan en null (la
+ *  decisión sigue, «sin actividad de origen», como al borrar una actividad: `eliminarActividad`), y la nota anclada a una
+ *  forma que ya no se dibuja (la tarea, el entregable o un evento de una actividad recortada, un evento o una decisión de
+ *  más, la decisión que se quedó sin origen) pierde el ancla y queda en su posición guardada. Solo lo que quitó un tope:
+ *  una referencia que ya colgaba se tolera, como siempre (`esReferencia`). Cada cosa soltada se anota. */
+function soltarLoRecortado(L: Lector, ruta: string, m: Version, fuera: ReadonlySet<string>, quitadas: Set<string>): void {
+  if (!fuera.size && !quitadas.size) return
+  m.decisiones.forEach((d, i) => {
+    const r = ruta + '.decisiones[' + i + ']'
+    if (d.origen !== null && fuera.has(d.origen)) {
+      L.mal(r + '.origen', SE_SUELTA); d.origen = null
+      quitadas.add(forma('Dec_', d.clave)).add(forma('Union_', d.clave))
+    }
+    d.salidas.forEach((s, j) => { if (s.destino !== null && fuera.has(s.destino)) { L.mal(r + '.salidas[' + j + '].destino', SE_SUELTA); s.destino = null } })
+  })
+  for (const [k, a] of Object.entries(m.actividades)) a.eventos.forEach((e, j) => {
+    if (e.destino !== null && fuera.has(e.destino)) { L.mal(ruta + '.actividades.' + (k.length > 40 ? k.slice(0, 40) + '…' : k) + '.eventos[' + j + '].destino', SE_SUELTA); e.destino = null }
+  })
+  const notas = (m.diagrama.notas ?? []) as Obj[]
+  if (!notas.length || !quitadas.size) return
+  // Lo que sigue dibujándose con el mismo id (dos claves que `forma` deja iguales) conserva sus notas.
+  const quedan = new Set<string>()
+  for (const [k, a] of Object.entries(m.actividades)) {
+    quedan.add(forma('Act_', k)).add(forma('Entregable_', k))
+    a.eventos.forEach(e => quedan.add(forma('Ev_', e.id)))
+  }
+  m.decisiones.forEach(d => { if (d.origen !== null) quedan.add(forma('Dec_', d.clave)).add(forma('Union_', d.clave)) })
+  notas.forEach((n, i) => {
+    if (typeof n.ancla === 'string' && quitadas.has(n.ancla) && !quedan.has(n.ancla)) { L.mal(ruta + '.diagrama.notas[' + i + '].ancla', SE_SUELTA); delete n.ancla }
+  })
 }
 
 /** Una versión guardada (o la que llega), con la misma lectura que `leerDocumento`. No la modifica. */
@@ -466,12 +527,17 @@ export function leerDocumento(x: unknown, conTobe?: boolean): LecturaDocumento {
   const inicio = o.inicio === undefined ? {} : (L.objeto(o.inicio, 'inicio', ['tipo', 'detalle']) ?? {})
   const participantes = L.lista(o.participantes, 'participantes', (c, r, i) => leerContacto(L, c, r, i))
   const versiones = L.objeto(o.versiones, 'versiones', ['asis', 'tobe']) ?? {}
-  const asis = leerVersionCon(L, versiones.asis, 'versiones.asis')
+  const fueraAsis = new Set<string>()
+  const asis = leerVersionCon(L, versiones.asis, 'versiones.asis', fueraAsis)
   const t = versiones.tobe
   let tobe: Version | null = null
   if (conTobe === undefined) { if (t !== undefined && t !== null) tobe = leerVersionCon(L, t, 'versiones.tobe') }
   else if (conTobe) tobe = leerVersionCon(L, t, 'versiones.tobe')
   else if (t !== undefined && t !== null) L.mal('versiones.tobe', 'sin To-Be en las columnas')
+  // La actividad del To-Be que venía de una del As-Is recortada se suelta de ella (soltarLoRecortado): queda «nueva».
+  if (tobe && fueraAsis.size) for (const [k, a] of Object.entries(tobe.actividades)) {
+    if (a.origenClave !== null && fueraAsis.has(a.origenClave)) { L.mal('versiones.tobe.actividades.' + (k.length > 40 ? k.slice(0, 40) + '…' : k) + '.origenClave', SE_SUELTA); a.origenClave = null }
+  }
   const mayor = participantes.reduce((mx, c) => Math.max(mx, c.num), 0)
   const documento: ProcesoDoc = {
     nombre: s('nombre'), objetivo: s('objetivo'), alcance: s('alcance'), exclusiones: s('exclusiones'), disparador: s('disparador'),

@@ -70,8 +70,8 @@ describe('presupuesto agotado (forzado con presupuestoRutas)', () => {
   })
 })
 
-// Desde la Task 7.4b, con los números de la tabla de TOPES (250 actividades, 50 decisiones de 4 salidas, 50 eventos por
-// versión): antes eran 500, 500 de 20 y 2000, que ya no están dentro de los topes.
+// Desde la Task 7.4b, con los números de la tabla de TOPES (en su fix round 1: 290 actividades, 30 decisiones de 4 salidas,
+// 30 eventos por versión y 10 por actividad): antes eran 500, 500 de 20 y 2000, que ya no están dentro de los topes.
 describe('el documento más hostil dentro de los topes genera el diagrama en menos de 1 s (spec §5.3)', () => {
   const T = { actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVersion: TOPES.eventosPorVersion, decisiones: TOPES.decisiones,
     salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades }
@@ -79,7 +79,7 @@ describe('el documento más hostil dentro de los topes genera el diagrama en men
     [T.actividades + ' actividades en ' + T.actividades + ' fases, ' + T.roles + ' carriles, ' + T.eventosPorVersion + ' eventos, ' + T.decisiones + ' decisiones de ' +
       T.salidasPorDecision + ' salidas lejanas', { ...T, actividadesPorFase: 1 }],
     [T.actividades + ' actividades en una sola fase', { ...T, actividadesPorFase: T.actividades }],
-    ['40 actividades, una con los ' + TOPES.eventosPorVersion + ' eventos de la versión',
+    ['40 actividades, ' + Math.ceil(TOPES.eventosPorVersion / TOPES.eventosPorActividad) + ' con ' + TOPES.eventosPorActividad + ' eventos cada una (los ' + TOPES.eventosPorVersion + ' de la versión)',
       { ...T, actividades: 40, eventosPorActividad: TOPES.eventosPorActividad, roles: 40, actividadesPorFase: 1 }],
   ]
   it.each(casos)('%s', (_, c) => {
