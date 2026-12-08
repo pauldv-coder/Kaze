@@ -9,11 +9,11 @@ import type { PersonaVista, SolicitudVista } from '@/lib/data/aprobaciones'
 
 const persona = (id: string, etapa: 'vobo' | 'final', nombre: string, extra: Partial<PersonaVista> = {}): PersonaVista => ({
   id, etapa, orden: 1, contacto_num: 1, nombre, cargo: null, area: null, correo: null, codigo: 'CBM-01-P3GM',
-  decision: 'pendiente', comentario: null, respondida_at: null, via: null, ...extra,
+  decision: 'pendiente', comentario: null, respondida_at: null, via: null, registrada_at: null, ...extra,
 })
 const solicitud = (id: string, personas: PersonaVista[], extra: Partial<SolicitudVista> = {}): SolicitudVista => ({
   id, version: 'asis', numero: 1, ronda: 1, enlace_token: 't', estado: 'cambios', con_vobo: personas.some(p => p.etapa === 'vobo'),
-  remitente_nombre: 'Carmen Vidal', enviada_at: '2026-12-01T15:00:00Z', cerrada_at: null, personas, ...extra,
+  remitente_nombre: 'Carmen Vidal', remitente_correo: 'carmen@cota.test', enviada_at: '2026-12-01T15:00:00Z', cerrada_at: null, personas, correos: [], ...extra,
 })
 const pide = (comentario: string | null, respondida_at = '2026-12-02T17:00:00Z') => ({ decision: 'cambios' as const, comentario, respondida_at, via: 'enlace' as const })
 const marta = (x: Partial<PersonaVista> = {}) => persona('m', 'vobo', 'Marta Ríos', { cargo: 'Analista contable', ...x })

@@ -137,6 +137,7 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
   it('sin pasar el gate no reenvía nada (y el gate va antes de mirar los datos)', async () => {
     const { sol, de } = await enviada()
     comoIntruso()
+    gate.llamadas = 0                    // la de enviarARevisionAction, de la preparación
     expect((await capturar(() => reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))))?.message).toMatch(/miembro/)
     expect((await capturar(() => reenviarCorreoAction('no-es-un-uuid', 42)))?.message).toMatch(/miembro/)
     expect(gate.llamadas).toBe(2)

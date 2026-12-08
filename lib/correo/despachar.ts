@@ -26,7 +26,8 @@ export interface ResultadoDespacho {
   agotado: boolean
 }
 export interface OpcionesDespacho {
-  /** Reenviar esa clave aunque ya haya salido (el intento siguiente). Solo esa clave, y solo si el estado la debe. */
+  /** Reenviar esa clave aunque ya haya salido (el intento siguiente), si el estado la debe; si no, la vuelta no hace
+   *  nada (forzado: false). Lo demás que se deba sale en la misma vuelta, sin forzar. */
   forzar?: string
   /** Tiempo total de la vuelta (10 s por defecto). */
   plazoMs?: number
@@ -68,11 +69,12 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
     const informados = informadosDelDocumento(proc?.participantes)
 
     let debidos = correosDebidos({ estado: sol.estado as EstadoSolicitud, remitente_correo: sol.remitente_correo, personas, informados })
+    // Forzar: esa clave primero y solo ella con p_forzar; lo demás que se deba sale en la misma vuelta (sin forzar).
     if (op.forzar !== undefined) {
       const uno = esClaveCorreo(op.forzar) ? debidos.find(d => d.clave === op.forzar) : undefined
       if (!uno) return r
       r.forzado = true
-      debidos = [uno]
+      debidos = [uno, ...debidos.filter(d => d !== uno)]
     }
     if (!debidos.length) return r
 
@@ -125,7 +127,7 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
       const { data: rec, error: e3 } = await admin.rpc('aprobacion_correo_reclamar', {
         p_solicitud: solicitudId, p_clave: d.clave,
         p_persona: (d.tipo === 'invitacion' ? d.personaId : null) as never,
-        p_forzar: r.forzado,
+        p_forzar: r.forzado && d.clave === op.forzar,
       })
       if (e3) { anotar(solicitudId, d.clave, 'reclamo:' + (e3.code ?? 'error')); continue }
       const fila = rec as { id?: unknown; intentos?: unknown; reclamado_at?: unknown; error?: unknown } | null

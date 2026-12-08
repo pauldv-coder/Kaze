@@ -8,7 +8,7 @@ import {
 } from '@/lib/data/procesos'
 import {
   crearTobe, crearVersionSiguiente, enviarARevision, leerAprobaciones, leerFotografiaSolicitud, registrarManual, retirar,
-  type ResultadoEnvio, type ResultadoVersion, type SolicitudVista,
+  solicitudVisible, type ResultadoEnvio, type ResultadoVersion, type SolicitudVista,
 } from '@/lib/data/aprobaciones'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { urlDescarga, urlSubida, nombreDeDescarga } from '@/lib/data/procesos-archivos'
@@ -16,7 +16,9 @@ import { avisoTamano, errorDeDescarga, errorDeSubida, MAX_ARCHIVO } from '@/lib/
 import { TOPES } from '@/lib/captura/documento'
 import { MAX_COMENTARIO, type Seleccion } from '@/lib/captura/aprobacion'
 import { DIA } from '@/lib/captura/formato'
-import { NO_SE_PUDO_REGISTRAR, NO_SE_PUDO_RETIRAR } from '@/lib/captura/seguimiento'
+import { NO_SE_PUDO_REENVIAR, NO_SE_PUDO_REGISTRAR, NO_SE_PUDO_RETIRAR } from '@/lib/captura/seguimiento'
+import { despacharCorreos } from '@/lib/correo/despachar'
+import { esClaveCorreo } from '@/lib/correo/debidos'
 import type { ProcesoDoc } from '@/lib/captura/tipos'
 import type { Fotografia } from '@/lib/captura/fotografia'
 
@@ -264,8 +266,51 @@ export async function enviarARevisionAction(id: unknown, version: unknown, revEs
     console.error('[procesos] enviarARevision falló', e)
     return { ok: false, error: 'No se pudo enviar a revisión' }
   }
-  if (r.ok) revalidatePath('/procesos')   // la lista muestra el estado de cada versión
+  if (r.ok) {
+    revalidatePath('/procesos')   // la lista muestra el estado de cada versión
+    await correosTras(r.solicitudId)
+  }
   return r
+}
+
+/* ---------- correos automáticos (Task 7.6b, §6.8) ---------- */
+
+/** El tope de la vuelta de correos dentro de una acción del analista. */
+const PLAZO_CORREOS_MS = 10_000
+
+/**
+ * Los correos que el estado nuevo debe (invitaciones de la etapa que se abre, avisos del cierre), ya confirmada la
+ * transacción. La acción los ESPERA (con su tope): al volver, la recarga del editor ya trae su estado al panel. Un
+ * fallo nunca cambia el resultado de la acción: el despachador no lanza, y si lanzara, se anota y sigue. A la consola,
+ * sin el error (podría llevar datos): solo que pasó.
+ */
+async function correosTras(solicitudId: string): Promise<void> {
+  try {
+    await despacharCorreos(solicitudId, { plazoMs: PLAZO_CORREOS_MS })
+  } catch {
+    console.error('[procesos] el despacho de los correos lanzó', solicitudId)
+  }
+}
+
+/**
+ * «Reenviar» un correo de la solicitud (el panel de la pestaña Aprobación): fuerza ESA clave (el intento siguiente,
+ * aunque ya hubiera salido) y, en la misma vuelta, lo demás que se deba. Antes comprueba con la sesión que la solicitud
+ * es visible (la clave de servicio no se usa a ciegas). Códigos: `no_existe` (la sesión no la ve), `no_debido` (el
+ * estado ya no debe esa clave: el panel estaba viejo). Que el correo no salga NO es un error de la acción: responde ok y
+ * el panel dice el motivo. Si algo lanza, el genérico `NO_SE_PUDO_REENVIAR`.
+ */
+export async function reenviarCorreoAction(solicitudId: unknown, clave: unknown): Promise<{ ok: true } | ErrorAccion> {
+  const { supabase } = await requireMiembro()
+  if (typeof solicitudId !== 'string' || !UUID.test(solicitudId) || !esClaveCorreo(clave)) return { ok: false, error: 'Datos inválidos' }
+  try {
+    if (!(await solicitudVisible(supabase, solicitudId))) return { ok: false, error: 'no_existe' }
+    const r = await despacharCorreos(solicitudId, { forzar: clave, plazoMs: PLAZO_CORREOS_MS })
+    if (!r.forzado) return { ok: false, error: 'no_debido' }
+  } catch {
+    console.error('[procesos] reenviarCorreo lanzó', solicitudId)
+    return { ok: false, error: NO_SE_PUDO_REENVIAR }
+  }
+  return { ok: true }
 }
 
 /* ---------- seguimiento: registro a mano y retiro (Task 7.3, §6.6) ---------- */
@@ -302,6 +347,7 @@ export async function registrarManualAction(solicitudId: unknown, personaId: unk
   }
   if (r !== 'ok') return { ok: false, error: r }
   revalidatePath('/procesos')   // la lista muestra el estado de cada versión
+  await correosTras(solicitudId)
   return { ok: true }
 }
 

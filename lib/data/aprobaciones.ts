@@ -29,6 +29,7 @@ import { crearTobe as crearTobeModelo } from '@/lib/captura/modelo'
 import { armarFotografia, leerFotografia, type Fotografia } from '@/lib/captura/fotografia'
 import { sanearSvg } from '@/lib/captura/svg'
 import { hashCodigo, nuevoToken } from '@/lib/aprobar/hash'
+import { ERRORES_CORREO, type ErrorCorreo, type EstadoCorreo } from '@/lib/correo/estado'
 
 type DB = SupabaseClient<Database>
 export type { Bloqueo, Seleccion }
@@ -52,6 +53,8 @@ async function puedeLeer(db: DB, tabla: 'procesos' | 'aprobacion_solicitudes', i
   if (error) throw error
   return data !== null
 }
+/** Si la sesión de `db` ve la solicitud (RLS): lo que se comprueba antes de usar la clave de servicio sobre ella. */
+export const solicitudVisible = (db: DB, solicitudId: string): Promise<boolean> => puedeLeer(db, 'aprobacion_solicitudes', solicitudId)
 
 /** El usuario de la sesión de `db`, o null si no hay sesión válida. Un fallo que no sea «sin sesión»
  *  o un rechazo del servidor de auth (p. ej. la red) lanza: no es lo mismo que no tener sesión. */
@@ -204,13 +207,24 @@ export type PersonaVista = {
   /** El código tal como se envió: el correo se rearma con él (§6.8). El hash nunca sale de la base. */
   codigo: string
   decision: DecisionPersona; comentario: string | null; respondida_at: string | null; via: 'enlace' | 'manual' | null
+  /** Cuándo se cargó la respuesta (ordena quién cerró la ronda; respondida_at puede ser un día declarado). */
+  registrada_at: string | null
+}
+/** Un correo automático de la solicitud (Task 7.6b): la fila de kaze.aprobacion_correos, sin el id del proveedor. */
+export type CorreoVista = {
+  clave: string; persona_id: string | null; estado: EstadoCorreo; error: ErrorCorreo | null
+  reclamado_at: string; enviado_at: string | null; intentos: number
 }
 export type SolicitudVista = {
   id: string; version: VersionId; numero: number; ronda: number
   /** Para rearmar el enlace del correo (§6.8). */
   enlace_token: string
-  estado: EstadoSolicitud; con_vobo: boolean; remitente_nombre: string; enviada_at: string; cerrada_at: string | null
+  estado: EstadoSolicitud; con_vobo: boolean; remitente_nombre: string
+  /** A quien van los avisos del cierre (Task 7.6b): el panel lo nombra. */
+  remitente_correo: string
+  enviada_at: string; cerrada_at: string | null
   personas: PersonaVista[]
+  correos: CorreoVista[]
 }
 
 const ETAPAS = ['vobo', 'final'] as const
@@ -218,29 +232,40 @@ const DECISIONES = ['pendiente', 'aprobado', 'cambios'] as const
 const VIAS = ['enlace', 'manual'] as const
 const VERSIONES = ['asis', 'tobe'] as const
 const ESTADOS = ['revision', 'aprobada', 'cambios', 'retirada'] as const
+const ESTADOS_CORREO = ['reclamado', 'enviado', 'error'] as const
 
 /** Las solicitudes del proceso con sus personas. Orden: As-Is antes que To-Be y, en cada versión, de
  *  la más nueva a la más vieja (número desc, ronda desc): así la primera de una versión es la última
  *  enviada, también cuando hay más de un número. Las personas, visto bueno primero y por `orden`. */
 export async function leerAprobaciones(db: DB, procesoId: string): Promise<SolicitudVista[]> {
   const sols = await selectAllRows('aprobacion_solicitudes', db.from('aprobacion_solicitudes')
-    .select('id, version, numero, ronda, enlace_token, estado, con_vobo, remitente_nombre, enviada_at, cerrada_at', { count: 'exact' })
+    .select('id, version, numero, ronda, enlace_token, estado, con_vobo, remitente_nombre, remitente_correo, enviada_at, cerrada_at', { count: 'exact' })
     .eq('proceso_id', procesoId)
     .order('version').order('numero', { ascending: false }).order('ronda', { ascending: false }).order('id'))
   if (!sols.length) return []
   const pers = await selectAllRows('aprobacion_personas', db.from('aprobacion_personas')
-    .select('id, solicitud_id, etapa, orden, contacto_num, nombre, cargo, area, correo, codigo, decision, comentario, respondida_at, via', { count: 'exact' })
+    .select('id, solicitud_id, etapa, orden, contacto_num, nombre, cargo, area, correo, codigo, decision, comentario, respondida_at, via, registrada_at', { count: 'exact' })
     .in('solicitud_id', sols.map(s => s.id))
     .order('etapa', { ascending: false }).order('orden').order('id'))
+  const cors = await selectAllRows('aprobacion_correos', db.from('aprobacion_correos')
+    .select('solicitud_id, clave, persona_id, estado, error, reclamado_at, enviado_at, intentos', { count: 'exact' })
+    .in('solicitud_id', sols.map(s => s.id))
+    .order('clave').order('id'))
   const fn = 'leerAprobaciones'
   return sols.map(s => ({
     id: s.id, version: codigoDe(s.version, VERSIONES, fn), numero: s.numero, ronda: s.ronda, enlace_token: s.enlace_token,
     estado: codigoDe(s.estado, ESTADOS, fn), con_vobo: s.con_vobo, remitente_nombre: s.remitente_nombre,
-    enviada_at: s.enviada_at, cerrada_at: s.cerrada_at,
+    remitente_correo: s.remitente_correo, enviada_at: s.enviada_at, cerrada_at: s.cerrada_at,
     personas: pers.filter(x => x.solicitud_id === s.id).map(x => ({
       id: x.id, etapa: codigoDe(x.etapa, ETAPAS, fn), orden: x.orden, contacto_num: x.contacto_num, nombre: x.nombre,
       cargo: x.cargo, area: x.area, correo: x.correo, codigo: x.codigo, decision: codigoDe(x.decision, DECISIONES, fn),
       comentario: x.comentario, respondida_at: x.respondida_at, via: x.via === null ? null : codigoDe(x.via, VIAS, fn),
+      registrada_at: x.registrada_at,
+    })),
+    correos: cors.filter(c => c.solicitud_id === s.id).map(c => ({
+      clave: c.clave, persona_id: c.persona_id, estado: codigoDe(c.estado, ESTADOS_CORREO, fn),
+      error: c.error === null ? null : codigoDe(c.error, ERRORES_CORREO, fn),
+      reclamado_at: c.reclamado_at, enviado_at: c.enviado_at, intentos: c.intentos,
     })),
   }))
 }

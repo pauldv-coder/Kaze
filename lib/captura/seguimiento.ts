@@ -23,6 +23,7 @@ import type { ResultadoRegistro, ResultadoRetiro, SolicitudVista } from '@/lib/d
  *  pestaña junto al control. Copy nuevo. */
 export const REGISTRANDO = 'Registrando la respuesta…'
 export const RETIRANDO = 'Retirando de revisión…'
+export const REENVIANDO = 'Reenviando el correo…'
 
 /** Lo que devuelven `registrarManualAction` y `retirarAction`: `error` es un código de la capa o un mensaje. */
 export type RespuestaSeguimiento = { ok: true } | { ok: false; error: string }
@@ -38,6 +39,7 @@ export type SeguimientoLeido = { ok: true } | { ok: false; error: string; recarg
  *  después de que el RPC entrara (fetch failed, un 5xx de PostgREST): no son un «no» (A-M1). */
 export const NO_SE_PUDO_REGISTRAR = 'No se pudo registrar la respuesta'
 export const NO_SE_PUDO_RETIRAR = 'No se pudo retirar de revisión'
+export const NO_SE_PUDO_REENVIAR = 'No se pudo reenviar el correo'
 
 const noSeRegistro = (n: string) => 'No se registró la respuesta de ' + n
 /** Para «Actualizar» tras un corte (el mismo cierre que el del envío, lib/captura/envio.ts). */
@@ -70,6 +72,13 @@ const ERROR_RETIRO: Record<Exclude<ResultadoRetiro, 'ok'>, (e: string) => Texto>
   no_abierta: e => conRecarga('No se retiró ' + e + ' de revisión: esa ronda ya se había cerrado.'),
 }
 
+/** Los códigos de `reenviarCorreoAction` (Task 7.6b). `c`: qué correo («la invitación de Marta Ríos»). */
+type ResultadoReenvio = 'no_existe' | 'no_debido'
+const ERROR_REENVIO: Record<ResultadoReenvio, (c: string) => Texto> = {
+  no_existe: c => conRecarga('No se reenvió ' + c + ': la solicitud ya no existe.'),
+  no_debido: c => conRecarga('No se reenvió ' + c + ': ya no corresponde enviarlo.'),
+}
+
 /** Lo común de leer una vuelta: el corte, la excepción, los códigos de la capa (`codigos`, con `x`: el nombre o la
  *  etiqueta), el genérico de la acción y un mensaje cualquiera. `noSabemos`: «… si se registró la respuesta de Marta
  *  Ríos». */
@@ -91,6 +100,12 @@ export function leerRegistro(r: VueltaSeguimiento, nombre: string): SeguimientoL
 /** Lo que se dice de `retirarAction`. `etiqueta`: «As-Is v1». */
 export function leerRetiro(r: VueltaSeguimiento, etiqueta: string): SeguimientoLeido {
   return leer(r, ' si ' + etiqueta + ' se retiró de revisión', NO_SE_PUDO_RETIRAR, ERROR_RETIRO, etiqueta)
+}
+
+/** Lo que se dice de `reenviarCorreoAction`. `correo`: «la invitación de Marta Ríos», «el aviso a los informados». Que el
+ *  correo no saliera no es un error de la acción: lo dice la línea del panel tras la recarga. */
+export function leerReenvio(r: VueltaSeguimiento, correo: string): SeguimientoLeido {
+  return leer(r, ' si se reenvió ' + correo, NO_SE_PUDO_REENVIAR, ERROR_REENVIO, correo)
 }
 
 /** El texto de un error tras la recarga que pidió: con `conEstado`, «Ves el estado actual» solo si la recarga trajo y
