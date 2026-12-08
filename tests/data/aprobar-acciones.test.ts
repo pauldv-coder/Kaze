@@ -1,4 +1,7 @@
 import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest'
+import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { adminDb, crearProcesoPrueba, docSemilla, limpiarProcesos } from './_captura'
 import { hashCodigo, hashIp, nuevoToken } from '@/lib/aprobar/hash'
 import { DURACION_ACCESO_MS, firmarAcceso, leerAcceso, testigoDe } from '@/lib/aprobar/firma'
@@ -24,8 +27,11 @@ const req = vi.hoisted(() => ({
   cabeceras: new Headers(),
   /** true: el cliente de servicio lanza ante cualquier uso (prueba que no se tocó la base). */
   sinBase: false,
+  /** Lo que la acción dejó con after() para después de responder (Task 7.6b): aquí no corre solo. */
+  despues: [] as (() => unknown)[],
 }))
 vi.mock('server-only', () => ({}))
+vi.mock('next/server', () => ({ after: (fn: () => unknown) => { req.despues.push(fn) } }))
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (nombre: string) => (req.cookies.has(nombre) ? { name: nombre, value: req.cookies.get(nombre) } : undefined),
@@ -57,7 +63,7 @@ const PERSONAS = [P('vobo', 1, 1, 'CBM-01-P3GM'), P('final', 1, 3, 'CBM-03-R4TN'
 
 const solicitudes: string[] = []
 beforeEach(() => {
-  req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers(); req.sinBase = false
+  req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers(); req.sinBase = false; req.despues.length = 0
   vi.unstubAllEnvs()
 })
 afterEach(async () => {
@@ -318,5 +324,59 @@ describe('una sola cookie por enlace, en las acciones', () => {
     // Sin la cabecera, lo mismo sí entra.
     req.cabeceras = new Headers()
     expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: true })
+  })
+})
+
+/* Task 7.6b · Tras una respuesta que entró, los correos que el estado deba (la invitación de la etapa que se abre, los
+   avisos del cierre) salen DESPUÉS de responder: responderAction lo deja con after() y no lo espera (quien aprueba no
+   espera ni se entera de un fallo de correo). El despacho es de la solicitud de la cookie verificada (la del token): de la
+   petición no sale ni un id ni una dirección. Sin respuesta registrada, no se deja nada. */
+describe('responderAction: los correos, después (after)', () => {
+  let dir: string, buzon: string
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'kaze-aprobar-correos-'))
+    buzon = path.join(dir, 'buzon.jsonl')
+    vi.stubEnv('KAZE_CORREO_BUZON', buzon)
+    vi.stubEnv('RESEND_API_KEY', '')
+    vi.stubEnv('KAZE_URL', 'https://kaze.prueba.test')
+  })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+  const lineas = () => (existsSync(buzon) ? readFileSync(buzon, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as { para: string[]; texto: string }) : [])
+
+  it('con ok: deja UN despacho para después y no lo espera; al correr, la invitación de la final de ESA solicitud', async () => {
+    const { token } = await enviar()
+    const otra = await enviar()
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    // Un argumento de más (otra solicitud) no cambia de qué solicitud es el despacho.
+    const conDeMas = responderAction as unknown as (...a: unknown[]) => Promise<unknown>
+    expect(await conDeMas(token, t, 'aprobado', '', otra.solicitud)).toStrictEqual({ ok: true })
+    expect(req.despues).toHaveLength(1)
+    expect(lineas()).toEqual([])
+    await req.despues[0]()
+    const ls = lineas()
+    expect(ls.map(l => l.para)).toEqual([['n3@ejemplo.co']])
+    expect(ls[0].texto).toContain('/aprobar/' + token + '\n')
+  })
+
+  it('sin una respuesta registrada (sesión, etapa, ya respondió, token malo): nada para después', async () => {
+    const { token } = await enviar()
+    expect(await responderAction(token, TESTIGO_NINGUNO, 'aprobado', '')).toStrictEqual({ ok: false, error: 'sesion' })
+    const tr = testigoDe(SECRETO, await entrar(token, 'CBM-03-R4TN'))
+    expect(await responderAction(token, tr, 'aprobado', '')).toStrictEqual({ ok: false, error: 'etapa' })
+    const tm = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    expect(await responderAction(token, tm, 'aprobado', '')).toStrictEqual({ ok: true })
+    req.despues.length = 0
+    expect(await responderAction(token, tm, 'aprobado', '')).toStrictEqual({ ok: false, error: 'ya_respondio' })
+    expect(await responderAction('no-es-token', tm, 'aprobado', '')).toStrictEqual({ ok: false, error: 'enlace' })
+    expect(req.despues).toEqual([])
+  })
+
+  it('pedir cambios: el despacho deja el aviso a quien envió', async () => {
+    const { token } = await enviar()
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    expect(await responderAction(token, t, 'cambios', 'Falta el paso 4')).toStrictEqual({ ok: true })
+    await req.despues[0]()
+    expect(lineas().map(l => l.para)).toEqual([['carmen@cota.test']])
+    expect(lineas()[0].texto).toContain('«Falta el paso 4»')
   })
 })
