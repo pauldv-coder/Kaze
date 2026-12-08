@@ -198,6 +198,20 @@ describe('aprobacion_correo_reclamar', () => {
     expect((await correos(sol)).map(c => c.clave)).toEqual(['cambios'])
   })
 
+  it('una invitación solo a quien sigue pendiente y solo en revisión, aunque su etapa siga abierta (ni forzando)', async () => {
+    const a = await enviar([MARTA, CARLOS, ROSA])
+    const marta = a.de('Marta Ríos'), carlos = a.de('Carlos Méndez')
+    await responder(a.sol, marta, 'aprobado')   // sigue en revisión: Carlos no ha respondido
+    expect((await reclamar(admin, a.sol, 'invitacion:' + marta, marta, true)).data).toBeNull()
+    expect((await reclamar(admin, a.sol, 'invitacion:' + carlos, carlos)).data).toMatchObject({ intentos: 1 })
+    expect((await correos(a.sol)).map(c => c.clave)).toEqual(['invitacion:' + carlos])
+
+    const b = await enviar([MARTA, CARLOS, ROSA])
+    await responder(b.sol, b.de('Carlos Méndez'), 'cambios', 'enlace', 'Falta un paso')   // Marta sigue pendiente, en cambios
+    expect((await reclamar(admin, b.sol, 'invitacion:' + b.de('Marta Ríos'), b.de('Marta Ríos'), true)).data).toBeNull()
+    expect(await correos(b.sol)).toEqual([])
+  })
+
   it('argumentos mal formados → invalido, sin escribir nada', async () => {
     const { sol, de } = await enviar()
     const otra = await enviar()
