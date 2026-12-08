@@ -3710,7 +3710,7 @@ hace la tarea es un commit `docs(spec)` que resume esto en §6.8 (una nota corta
   la sección 0 de este plan como criterio. Corregir lo confirmado con test primero.
 - [ ] **Step 2:** Escaneo del bundle de cliente (`npm run build` y luego):
 ```bash
-cd /c/Users/pauld/dev/cota && grep -rlE "SUPABASE_SERVICE_ROLE_KEY|KAZE_APROBAR_SECRETO|sb_secret_|createAdminClient" .next/static || echo "limpio"
+cd /c/Users/pauld/dev/cota && grep -rlE "SUPABASE_SERVICE_ROLE_KEY|KAZE_APROBAR_SECRETO|RESEND_API_KEY|KAZE_CORREO_BUZON|sb_secret_|createAdminClient" .next/static || echo "limpio"
 ```
 Expected: `limpio`.
 - [ ] **Step 3: Commit** (si hubo cambios) · START-HERE: F7 ✅.
