@@ -11,7 +11,7 @@ import { armarFotografia } from '@/lib/captura/fotografia'
    Vuelve a intentarlo.». Aquí la consulta de las personas y el RPC del reclamo son los de verdad, envueltos para poder
    romperlos; el transporte es el buzón de prueba (KAZE_CORREO_BUZON): nada sale. */
 vi.mock('server-only', () => ({}))
-const ctl = vi.hoisted(() => ({ romperPersonas: false, romperReclamo: false }))
+const ctl = vi.hoisted(() => ({ romperPersonas: false, romperReclamo: false, romperAnotar: false }))
 vi.mock('@/lib/data/query', async orig => {
   const real = await orig<typeof import('@/lib/data/query')>()
   const selectAllRows = ((...a: Parameters<typeof real.selectAllRows>) => (ctl.romperPersonas
@@ -28,6 +28,11 @@ vi.mock('@/lib/supabase/admin', async orig => {
       return new Proxy(c, {
         get(t, k) {
           if (k === 'rpc' && ctl.romperReclamo) return async () => ({ data: null, error: { code: '55P03', message: 'lock_timeout' } })
+          // Anotar el resultado lanza: DESPUÉS de mandar (el despachador lo atrapa).
+          if (k === 'from' && ctl.romperAnotar) return (tabla: string) => {
+            if (tabla === 'aprobacion_correos') throw Object.assign(new Error('roto'), { code: 'XX000' })
+            return t.from(tabla as Parameters<typeof t.from>[0])
+          }
           const v = Reflect.get(t, k)
           return typeof v === 'function' ? v.bind(t) : v
         },
@@ -41,7 +46,7 @@ const admin = adminDb()
 let dir: string, buzon: string
 afterAll(() => limpiarProcesos(admin))
 beforeEach(() => {
-  ctl.romperPersonas = false; ctl.romperReclamo = false
+  ctl.romperPersonas = false; ctl.romperReclamo = false; ctl.romperAnotar = false
   dir = mkdtempSync(path.join(tmpdir(), 'kaze-correos-fallos-'))
   buzon = path.join(dir, 'buzon.jsonl')
   vi.stubEnv('KAZE_CORREO_BUZON', buzon)
@@ -95,6 +100,13 @@ describe('despacharCorreos: un fallo por dentro es `fallo`, no «ya no correspon
     ctl.romperReclamo = true
     expect(await despacharCorreos(sol, { forzar: clave })).toMatchObject({ fallo: true, forzado: true, enviados: [] })
     expect(lineas()).toEqual([])
+  })
+
+  it('si algo falla DESPUÉS de mandar la clave forzada, no es fallo del reenvío (salió)', async () => {
+    const { sol, clave } = await enviada()
+    ctl.romperAnotar = true
+    expect(await despacharCorreos(sol, { forzar: clave })).toMatchObject({ fallo: false, forzado: true })
+    expect(lineas()).toHaveLength(1)
   })
 
   it('sin fallos: fallo false (y la vuelta forzada manda)', async () => {
