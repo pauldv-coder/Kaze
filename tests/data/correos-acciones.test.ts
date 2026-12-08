@@ -14,15 +14,21 @@ import { diaDelNegocio } from '@/lib/data/metrics'
    El gate y el entorno de Next se moquean como en procesos-acciones.test.ts; la base y el despachador son los de verdad,
    con el buzón de prueba (KAZE_CORREO_BUZON): ningún correo real. */
 const gate = vi.hoisted(() => ({ llamadas: 0, responder: (() => { throw new Error('gate sin configurar') }) as () => unknown }))
-const ctl = vi.hoisted(() => ({ romper: false }))
+const ctl = vi.hoisted(() => ({ romper: false, resultado: null as null | Record<string, unknown> }))
 vi.mock('@/lib/auth/guards', () => ({ requireMiembro: async () => { gate.llamadas++; return gate.responder() } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('server-only', () => ({}))
 vi.mock('next/navigation', () => ({ redirect: vi.fn((url: string) => { throw new Error(`NEXT_REDIRECT_SIMULADO:${url}`) }) }))
-// `romper`: el despachador lanza (no debería: atrapa todo; esto prueba que la acción tampoco depende de eso).
+// `romper`: el despachador lanza (no debería: atrapa todo; esto prueba que la acción tampoco depende de eso). `resultado`:
+// responde eso sin despachar (los casos `fallo` y `espera`, que la base no da a pedido).
 vi.mock('@/lib/correo/despachar', async orig => {
   const real = await orig<typeof import('@/lib/correo/despachar')>()
-  return { ...real, despacharCorreos: (...a: Parameters<typeof real.despacharCorreos>) => (ctl.romper ? Promise.reject(new Error('roto')) : real.despacharCorreos(...a)) }
+  return {
+    ...real,
+    despacharCorreos: (...a: Parameters<typeof real.despacharCorreos>) => (ctl.romper
+      ? Promise.reject(new Error('roto'))
+      : ctl.resultado ? Promise.resolve(ctl.resultado as unknown as Awaited<ReturnType<typeof real.despacharCorreos>>) : real.despacharCorreos(...a)),
+  }
 })
 
 import { enviarARevisionAction, recargarProcesoAction, registrarManualAction, reenviarCorreoAction } from '@/app/(app)/procesos/actions'
@@ -44,7 +50,7 @@ beforeAll(async () => {
 })
 afterAll(() => limpiarProcesos(admin))
 beforeEach(() => {
-  gate.llamadas = 0; ctl.romper = false
+  gate.llamadas = 0; ctl.romper = false; ctl.resultado = null
   dir = mkdtempSync(path.join(tmpdir(), 'kaze-correos-acc-'))
   buzon = path.join(dir, 'buzon.jsonl')
   vi.stubEnv('KAZE_CORREO_BUZON', buzon)
@@ -162,18 +168,24 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
     expect(lineas()).toHaveLength(2)
   })
 
-  it('fuerza ESA clave: lo que falló sale (intento siguiente) y lo enviado sale otra vez; lo que el estado no debe es no_debido', async () => {
+  it('fuerza ESA clave: lo que falló sale y lo enviado sale otra vez (pasado un minuto: si no, espera); lo que el estado no debe es no_debido', async () => {
     writeFileSync(buzon + '.fallo', 'limite')
     const { sol, de } = await enviada()
     rmSync(buzon + '.fallo')
     expect((await correos(sol)).map(c => [c.clave, c.estado])).toEqual([['invitacion:' + de('Marta'), 'error']])
     comoMiembro()
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
-    // La vuelta forzada también manda lo demás que se debía (Carlos quedó sin reclamar tras el límite).
+    // La vuelta forzada también manda lo demás que se debía (Carlos quedó sin reclamar tras el límite). Un 429 no sube el
+    // intento (fix round 1): Marta sale con la clave 1.
     expect(lineas().map(l => l.para[0]).sort()).toEqual(['carlos.mendez@ejemplo.co', 'marta.rios@ejemplo.co'])
+    expect(lineas().map(l => l.idempotencia.split('/').pop())).toEqual(['1', '1'])
+    // Acaba de salir: otra vez enseguida es `espera`, sin mandar nada.
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'espera' })
+    expect(lineas()).toHaveLength(2)
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
     expect(lineas()).toHaveLength(3)
-    expect((await correos(sol)).find(c => c.clave === 'invitacion:' + de('Marta'))).toMatchObject({ estado: 'enviado', intentos: 3 })
+    expect((await correos(sol)).find(c => c.clave === 'invitacion:' + de('Marta'))).toMatchObject({ estado: 'enviado', intentos: 2 })
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Rosa'))).toEqual({ ok: false, error: 'no_debido' })
     expect(await reenviarCorreoAction(sol, 'cambios')).toEqual({ ok: false, error: 'no_debido' })
     expect(lineas()).toHaveLength(3)
@@ -181,10 +193,25 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
 
   it('un fallo del correo al reenviar tampoco es un error de la acción: responde ok y el panel dice el error', async () => {
     const { sol, de } = await enviada()
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
     writeFileSync(buzon + '.fallo', 'red')
     comoMiembro()
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
     expect((await correos(sol)).find(c => c.clave === 'invitacion:' + de('Marta'))).toMatchObject({ estado: 'error', error: 'red', intentos: 2 })
+  })
+
+  // Fix round 1 (C-M2): un fallo por dentro del despachador no es `no_debido`.
+  it('si el despachador falló por dentro: fallo (aunque la clave ya no se viera debida); si pide esperar: espera', async () => {
+    const { sol, de } = await enviada()
+    comoMiembro()
+    ctl.resultado = { forzado: false, fallo: true, espera: false, enviados: [], errores: [], agotado: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'fallo' })
+    ctl.resultado = { forzado: true, fallo: true, espera: false, enviados: [], errores: [], agotado: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'fallo' })
+    ctl.resultado = { forzado: true, fallo: false, espera: true, enviados: [], errores: [], agotado: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'espera' })
+    ctl.resultado = { forzado: false, fallo: false, espera: false, enviados: [], errores: [], agotado: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'no_debido' })
   })
 
   it('si el despachador lanzara: el genérico, devuelto (no lanzado)', async () => {

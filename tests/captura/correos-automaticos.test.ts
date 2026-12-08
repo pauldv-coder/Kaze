@@ -3,6 +3,7 @@ import * as P from '@/lib/correo/plantillas'
 import * as D from '@/lib/correo/debidos'
 import * as E from '@/lib/correo/estado'
 import { correoDePersona, correoInvitacion } from '@/lib/captura/aprobacion'
+import { leerReenvio } from '@/lib/captura/seguimiento'
 
 /* Task 7.6b · Correos automáticos (spec §6.8 enmendado; el diseño, en la Task 7.6b del plan). Lógica pura, sin el stack:
    - las plantillas: la invitación es `correoInvitacion` tal cual (asunto y texto) y su HTML es el mismo texto escapado, con
@@ -106,7 +107,8 @@ describe('las plantillas', () => {
     expect(con.texto).toBe([
       'Hola Carmen:', '',
       'El proceso «Conciliación bancaria mensual» (PR-CON-01 · To-Be v2) quedó aprobado. La última respuesta fue de Rosa Álvarez.', '',
-      'Los informados recibieron un aviso: compárteles el documento Word desde la pestaña Aprobación: ' + enlace, '',
+      // Fix round 1 (C-M4): no afirma lo que todavía no pasó (el aviso a los informados sale después, y puede fallar).
+      'Kaze les avisa a los informados por correo (en la pestaña Aprobación ves si salió). Compárteles el documento Word desde allí: ' + enlace, '',
       'Este es un aviso automático de Kaze.',
     ].join('\n'))
     const sin = P.correoAprobada({ ...base, analista: 'Carmen Vidal', ultima: 'Rosa Álvarez', hayInformados: false, enlace })
@@ -203,7 +205,39 @@ describe('esClaveCorreo', () => {
   })
 })
 
+/* Fix round 1 (bcc > 50): Resend documenta un máximo de 50 en `to` y nada de `bcc`; por las dudas, 50 destinatarios en
+   total: el analista en `to` y hasta 49 informados en copia oculta. Los demás no se pierden en silencio: el panel lo dice. */
+describe('informadosDelAviso y notaTopeInformados: hasta 49 en copia oculta', () => {
+  it('sin repetir (sin distinguir mayúsculas) y recortados; los que pasan del tope quedan fuera y se cuentan', () => {
+    const muchos = Array.from({ length: 52 }, (_, i) => `informado${i + 1}@ejemplo.co`)
+    expect(D.TOPE_INFORMADOS).toBe(49)
+    const r = D.informadosDelAviso([' Informado1@ejemplo.co ', ...muchos])
+    expect(r.van).toEqual(['Informado1@ejemplo.co', ...muchos.slice(1, 49)])
+    expect(r.fuera).toBe(3)
+    expect(D.informadosDelAviso(['a@b.co', 'A@B.co '])).toEqual({ van: ['a@b.co'], fuera: 0 })
+    expect(D.informadosDelAviso([])).toEqual({ van: [], fuera: 0 })
+  })
+  it('la nota del panel: nada si caben; si no, cuántos quedan fuera y cómo avisarles', () => {
+    expect(D.notaTopeInformados(0)).toBeNull()
+    expect(D.notaTopeInformados(1)).toBe('El aviso automático va a los primeros 49 informados; al que falta, avísale tú con «Avisar a los informados».')
+    expect(D.notaTopeInformados(3)).toBe('El aviso automático va a los primeros 49 informados; a los otros 3, avísales tú con «Avisar a los informados».')
+  })
+})
+
 /* ---------- el panel ---------- */
+
+/* Fix round 1: «Reenviar» dice cuándo hay que esperar (A-M2) y cuándo falló por dentro (C-M2), sin confundirlo con «ya no
+   corresponde». */
+describe('leerReenvio: espera y fallo', () => {
+  it('espera: salió hace menos de un minuto (recarga para verlo); fallo: no se pudo, que lo intente otra vez', () => {
+    expect(leerReenvio({ ok: false, error: 'espera' }, 'la invitación de Marta Ríos'))
+      .toEqual({ ok: false, recargar: true, conEstado: true, error: 'No se reenvió la invitación de Marta Ríos: salió hace menos de un minuto.' })
+    expect(leerReenvio({ ok: false, error: 'fallo' }, 'el aviso a los informados'))
+      .toEqual({ ok: false, recargar: false, error: 'No se pudo reenviar el aviso a los informados. Vuelve a intentarlo.' })
+    expect(leerReenvio({ ok: false, error: 'no_debido' }, 'el aviso a los informados'))
+      .toMatchObject({ error: 'No se reenvió el aviso a los informados: ya no corresponde enviarlo.' })
+  })
+})
 
 describe('lineaCorreo: lo que el panel dice de un correo', () => {
   const ahora = new Date('2026-12-07T15:00:00Z')

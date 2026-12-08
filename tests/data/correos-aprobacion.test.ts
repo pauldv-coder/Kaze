@@ -153,23 +153,38 @@ describe('aprobacion_correo_reclamar', () => {
     expect((await correos(sol)).map(c => [c.estado, c.intentos])).toEqual([['reclamado', 1], ['reclamado', 1]])
   })
 
-  it('lo enviado no se reclama sin forzar; forzando sí, con el intento siguiente', async () => {
+  // Fix round 1 (A-M2): forzar lo que ya salió es mandarlo otra vez; un miembro no puede hacerlo en bucle: solo si salió
+  // hace más de un minuto (si no, `espera`, sin tocar la fila).
+  it('lo enviado no se reclama sin forzar; forzando, solo si salió hace más de un minuto (si no, espera), con el intento siguiente', async () => {
     const { sol, de } = await enviar()
     const clave = 'invitacion:' + de('Marta Ríos')
+    const hace = (s: number) => new Date(Date.now() - s * 1000).toISOString()
     await reclamar(admin, sol, clave, de('Marta Ríos'))
-    await admin.from('aprobacion_correos').update({ estado: 'enviado', enviado_at: new Date().toISOString() }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update({ estado: 'enviado', enviado_at: hace(50) }).eq('solicitud_id', sol)
+    expect((await reclamar(admin, sol, clave, de('Marta Ríos'))).data).toBeNull()
+    expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toEqual({ error: 'espera' })
+    expect(await correos(sol)).toMatchObject([{ estado: 'enviado', intentos: 1 }])
+    await admin.from('aprobacion_correos').update({ enviado_at: hace(70) }).eq('solicitud_id', sol)
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'))).data).toBeNull()
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toMatchObject({ intentos: 2 })
     expect(await correos(sol)).toMatchObject([{ estado: 'reclamado', intentos: 2, enviado_at: expect.any(String) }])
   })
 
-  it('tras un error se reclama otra vez (sin forzar) con el intento siguiente, y el error se borra', async () => {
+  // Fix round 1 (C-M1/A-M1): la clave de idempotencia es solicitud/clave/intentos. Tras un error dudoso (`red`: tiempo
+  // agotado, corte, 5xx o 409, y el proveedor pudo haberlo aceptado) o un 429 (`limite`), el intento NO sube: si sí salió,
+  // la misma clave hace que el proveedor devuelva la respuesta original en vez de mandarlo otra vez. Solo un rechazo seguro
+  // (`rechazado`, `config`: no salió) sube el intento. Forzar no cambia eso (no hay enfriamiento sobre un error).
+  it('tras un error se reclama otra vez (forzando o no) y el error se borra: uno dudoso o un 429, con el MISMO intento; un rechazo seguro, con el siguiente', async () => {
     const { sol, de } = await enviar()
-    const clave = 'invitacion:' + de('Marta Ríos')
-    await reclamar(admin, sol, clave, de('Marta Ríos'))
-    await admin.from('aprobacion_correos').update({ estado: 'error', error: 'limite' }).eq('solicitud_id', sol)
-    expect((await reclamar(admin, sol, clave, de('Marta Ríos'))).data).toMatchObject({ intentos: 2 })
-    expect(await correos(sol)).toMatchObject([{ estado: 'reclamado', error: null, intentos: 2 }])
+    const m = de('Marta Ríos'), clave = 'invitacion:' + m
+    await reclamar(admin, sol, clave, m)
+    const casos: [string, boolean, number][] = [['red', false, 1], ['limite', true, 1], ['rechazado', false, 2], ['config', true, 3], ['red', true, 3], ['limite', false, 3]]
+    for (const [error, forzar, intentos] of casos) {
+      const u = await admin.from('aprobacion_correos').update({ estado: 'error', error }).eq('solicitud_id', sol)
+      if (u.error) throw u.error
+      expect((await reclamar(admin, sol, clave, m, forzar)).data, error + (forzar ? ' forzando' : '')).toMatchObject({ intentos })
+      expect(await correos(sol), error).toMatchObject([{ estado: 'reclamado', error: null, intentos }])
+    }
   })
 
   it('un reclamo de hace menos de 5 min no se reclama (ni forzando); uno vencido sí, CON EL MISMO intento', async () => {
@@ -306,7 +321,7 @@ describe('despacharCorreos', () => {
     expect((await despacharCorreos(a.sol)).enviados).toEqual(['aprobada'])
   })
 
-  it('un fallo del transporte deja el error y la solicitud intacta; la siguiente vuelta lo reintenta con otra clave de idempotencia', async () => {
+  it('un fallo del transporte deja el error y la solicitud intacta; la siguiente vuelta lo reintenta: si fue dudoso (red), con la MISMA clave de idempotencia', async () => {
     const { sol, de } = await enviar([MARTA, CARLOS, ROSA])
     writeFileSync(buzon + '.fallo', 'red')
     const r = await despacharCorreos(sol)
@@ -318,8 +333,17 @@ describe('despacharCorreos', () => {
 
     rmSync(buzon + '.fallo')
     expect((await despacharCorreos(sol)).enviados).toHaveLength(2)
-    expect(lineas().map(l => l.idempotencia).sort()).toEqual([`${sol}/invitacion:${de('Carlos Méndez')}/2`, `${sol}/invitacion:${de('Marta Ríos')}/2`].sort())
-    expect((await correos(sol)).map(c => [c.estado, c.error, c.intentos])).toEqual([['enviado', null, 2], ['enviado', null, 2]])
+    expect(lineas().map(l => l.idempotencia).sort()).toEqual([`${sol}/invitacion:${de('Carlos Méndez')}/1`, `${sol}/invitacion:${de('Marta Ríos')}/1`].sort())
+    expect((await correos(sol)).map(c => [c.estado, c.error, c.intentos])).toEqual([['enviado', null, 1], ['enviado', null, 1]])
+  })
+
+  it('un rechazo seguro (no salió) se reintenta con la clave siguiente', async () => {
+    const { sol, de } = await enviar()
+    writeFileSync(buzon + '.fallo', 'rechazado')
+    expect((await despacharCorreos(sol)).errores).toEqual([{ clave: 'invitacion:' + de('Marta Ríos'), error: 'rechazado' }])
+    rmSync(buzon + '.fallo')
+    expect((await despacharCorreos(sol)).enviados).toEqual(['invitacion:' + de('Marta Ríos')])
+    expect(lineas().map(l => l.idempotencia)).toEqual([`${sol}/invitacion:${de('Marta Ríos')}/2`])
   })
 
   it('un 429 (límite) se anota y corta la vuelta: lo demás queda debido, sin reclamar', async () => {
@@ -340,12 +364,15 @@ describe('despacharCorreos', () => {
     expect(await correos(sol)).toMatchObject([{ estado: 'enviado', intentos: 1, proveedor_id: antes.proveedor_id }])
   })
 
-  it('forzar: solo esa clave; lo enviado sale otra vez con el intento siguiente; una clave que el estado no debe, nada', async () => {
+  it('forzar: solo esa clave; lo enviado sale otra vez con el intento siguiente (si salió hace más de un minuto: si no, espera); una clave que el estado no debe, nada', async () => {
     const { sol, de } = await enviar([MARTA, CARLOS, ROSA])
     await despacharCorreos(sol)
     const marta = 'invitacion:' + de('Marta Ríos')
+    expect(await despacharCorreos(sol, { forzar: marta })).toMatchObject({ forzado: true, espera: true, fallo: false, enviados: [], errores: [] })
+    expect(lineas()).toHaveLength(2)
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol).eq('clave', marta)
     const r = await despacharCorreos(sol, { forzar: marta })
-    expect(r).toMatchObject({ forzado: true, enviados: [marta] })
+    expect(r).toMatchObject({ forzado: true, espera: false, fallo: false, enviados: [marta] })
     expect(lineas().map(l => l.idempotencia)).toContain(`${sol}/${marta}/2`)
     expect(lineas()).toHaveLength(3)
     for (const clave of ['invitacion:' + de('Rosa Álvarez'), 'cambios', 'informados', 'invitacion:00000000-0000-4000-8000-000000000000'] as const) {
@@ -367,10 +394,31 @@ describe('despacharCorreos', () => {
     expect(lineas()).toEqual([])
   })
 
-  it('el plazo: lo que no cabe queda debido, sin reclamar', async () => {
+  // Fix round 1 (C-M1/A-M1): no se empieza un envío con menos de 5 s por delante (cada petición tiene al menos 5 s; con
+  // menos, se cortaría aunque el proveedor la recibiera).
+  it('el plazo: con menos de 5 s por delante no se reclama nada; lo que no cabe queda debido, sin reclamar', async () => {
     const { sol } = await enviar([MARTA, CARLOS, ROSA])
     expect(await despacharCorreos(sol, { plazoMs: 0 })).toMatchObject({ enviados: [], agotado: true })
+    expect(await despacharCorreos(sol, { plazoMs: 4999 })).toMatchObject({ enviados: [], agotado: true })
     expect(await correos(sol)).toEqual([])
+    const r = await despacharCorreos(sol, { plazoMs: 8000 })
+    expect(r).toMatchObject({ agotado: false })
+    expect(r.enviados).toHaveLength(2)
+  })
+
+  // Fix round 1 (bcc > 50): 50 destinatarios en total (quien envió en `to`, hasta 49 en copia oculta); el panel dice cuántos
+  // quedan fuera (notaTopeInformados).
+  it('con más de 49 informados, el aviso va a los primeros 49 en copia oculta', async () => {
+    const doc = docSemilla()
+    const uno = doc.participantes.find(c => c.papel === 'informado')!
+    const extra = Array.from({ length: 52 }, (_, i) => ({ ...uno, id: 'inf-' + i, num: 100 + i, nombre: 'Informado ' + (i + 1), correo: `informado${i + 1}@ejemplo.co` }))
+    doc.participantes = [...doc.participantes.filter(c => c.papel !== 'informado'), ...extra]
+    const a = await enviar([ROSA], false, doc)
+    await responder(a.sol, a.de('Rosa Álvarez'), 'aprobado', 'manual')
+    expect((await despacharCorreos(a.sol)).enviados).toEqual(['informados'])
+    const [l] = lineas()
+    expect(l.para).toEqual(['carmen@cota.test'])
+    expect(l.cco).toEqual(extra.slice(0, 49).map(c => c.correo))
   })
 
   it('una solicitud que no existe, retirada o un id mal formado: nada, sin lanzar', async () => {

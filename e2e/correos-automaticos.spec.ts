@@ -166,3 +166,14 @@ test('un correo que no sale: el panel dice el motivo y «Reenviar» lo manda (y 
   // «Reenviar» ya no está: el foco, al título de la vista (no cae al body).
   await expect(page.getByRole('heading', { name: 'Etapa 1: Visto bueno de las áreas' })).toBeFocused()
 })
+
+// Fix round 1 (C-M3): un correo que no está vacío pero no es válido tampoco recibe la invitación automática; el panel lo
+// dice con el mismo aviso que sin correo (antes no decía nada).
+test('un correo no válido: el aviso de «sin correo» y ninguna línea de correo', async ({ page }) => {
+  id = await crearProcesoE2E('E2E · Correos automáticos con un correo no válido')
+  const sol = await enviarPersonasE2E(id, false, [{ etapa: 'final', contacto: 3, nombre: 'Rosa Álvarez', cargo: 'Jefe de contabilidad', correo: 'rosa.alvarez@', codigo: 'CBM-03-R4TN' }])
+  await abrirAprobacion(page, id)
+  await expect(fila(page, 'Rosa Álvarez').getByText('Sin correo en el envío: escribe su dirección en el mensaje, o registra su respuesta a mano.')).toBeVisible()
+  await expect(lineaCorreo(page, 'Rosa Álvarez')).toHaveCount(0)
+  expect(lineasDe(sol)).toEqual([])
+})

@@ -34,6 +34,7 @@ beforeEach(() => {
   vi.stubEnv('KAZE_CORREO_BUZON', '')
   vi.stubEnv('RESEND_API_KEY', '')
   vi.stubEnv('KAZE_CORREO_REMITENTE', '')
+  vi.stubEnv('VERCEL', '')
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -81,6 +82,20 @@ describe('selección del transporte', () => {
     expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: false, error: 'limite' })
     writeFileSync(buzon + '.fallo', 'cualquier cosa')
     expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: false, error: 'red' })
+    expect(existsSync(buzon)).toBe(false)
+  })
+
+  // Fix round 1 (A-M3): el buzón no puede quedar vivo en Vercel (marcaría «enviado» sin mandar nada).
+  it('en Vercel (VERCEL definida) el buzón no cuenta: con la clave, Resend; sin ella, config; no se escribe nada', async () => {
+    const buzon = path.join(dir, 'buzon.jsonl')
+    vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('KAZE_CORREO_BUZON', buzon)
+    expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: false, error: 'config' })
+    expect(T.espaciadoMs()).toBe(0)
+    vi.stubEnv('RESEND_API_KEY', 're_prueba')
+    expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: true, id: 're_123' })
+    expect(llamadas).toHaveLength(1)
+    expect(T.espaciadoMs()).toBe(200)
     expect(existsSync(buzon)).toBe(false)
   })
 
@@ -153,12 +168,17 @@ describe('Resend por fetch', () => {
     expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: true, id: null })
   })
 
-  it('el tope del tiempo de una petición es el que se le da (y nunca más de 8 s)', async () => {
+  // Fix round 1 (C-M1/A-M1): con un tiempo diminuto una petición se corta aunque Resend sí la reciba; el piso es 5 s
+  // (el despachador no empieza un envío con menos por delante).
+  it('el tiempo de una petición es el que se le da, entre 5 s y 8 s', async () => {
     const espia = vi.spyOn(AbortSignal, 'timeout')
+    await T.enviar(MENSAJE, { clave: CLAVE, plazoMs: 6000 })
     await T.enviar(MENSAJE, { clave: CLAVE, plazoMs: 3000 })
+    await T.enviar(MENSAJE, { clave: CLAVE, plazoMs: 1 })
     await T.enviar(MENSAJE, { clave: CLAVE, plazoMs: 60_000 })
     await T.enviar(MENSAJE, { clave: CLAVE })
-    expect(espia.mock.calls.map(c => c[0])).toEqual([3000, 8000, 8000])
+    expect(espia.mock.calls.map(c => c[0])).toEqual([6000, 5000, 5000, 8000, 8000])
+    expect(T.MINIMO_PETICION_MS).toBe(5000)
     espia.mockRestore()
   })
 })
