@@ -42,7 +42,7 @@ export function procesoRealista(n: number): ProcesoDoc {
 /** `d` con solo lo que cabe en los topes de decisiones y eventos (Task 7.4b, fix round 1): las primeras TOPES.decisiones
  *  decisiones y, en el orden de las actividades, los primeros eventos hasta TOPES.eventosPorActividad por actividad y
  *  TOPES.eventosPorVersion en la versión (lo mismo que dejaría leerDocumento). procesoRealista (una decisión cada 5
- *  actividades, un evento cada 6) pasa del de decisiones hacia las 150 actividades y del de eventos hacia las 180.
+ *  actividades, un evento cada 6) pasa del de decisiones hacia las 150 actividades y del de eventos hacia las 240.
  *  Cambia `d` y lo devuelve. */
 export function dentroDeTopes(d: ProcesoDoc): ProcesoDoc {
   const m = d.versiones.asis
@@ -56,7 +56,7 @@ export function dentroDeTopes(d: ProcesoDoc): ProcesoDoc {
 }
 
 /** `eventosPorVersion` (opcional) acota el total: las primeras actividades llevan `eventosPorActividad` hasta llenarlo y las
- *  demás ninguno (Task 7.4b: el tope de la versión bajó a 50, y a 30 en su fix round 1). */
+ *  demás ninguno (Task 7.4b: el tope de la versión bajó a 50, y a 40 en su fix round 1). */
 export interface CantidadesHostiles { actividades: number; eventosPorActividad: number; decisiones: number; salidasPorDecision: number; roles: number; actividadesPorFase?: number; eventosPorVersion?: number }
 /** El documento más hostil para el diagrama: cada actividad con su propio rol (un carril cada una),
  *  eventos de todos los tipos (mensajes externos y límites que saltan lejos) y decisiones con salidas

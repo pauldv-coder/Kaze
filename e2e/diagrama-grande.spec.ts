@@ -12,7 +12,7 @@ const SIN_NOMBRE = 'a_0042'
 let id: string
 test.beforeEach(async ({}, info) => {
   id = await crearProcesoE2E(`${NOMBRE} ${info.project.name}`)
-  // Dentro de los topes (Task 7.4b, fix round 1: 30 decisiones y 30 eventos; el realista de 200 trae 40 y 33).
+  // Dentro de los topes (Task 7.4b, fix round 1: 30 decisiones; el realista de 200 trae 40, y 33 eventos de los 40).
   const doc = dentroDeTopes(procesoRealista(200))
   doc.nombre = `${NOMBRE} ${info.project.name}`
   doc.versiones.asis.actividades[SIN_NOMBRE].nombre = ''   // un error del diagrama, para ver que la revisión llega

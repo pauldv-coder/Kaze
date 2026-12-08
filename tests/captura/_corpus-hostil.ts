@@ -3,8 +3,8 @@
    leerDocumento y combina las formas que ya dieron problemas (textos al tope, nombres casi iguales que
    solo difieren al final, muchos elementos, mensajes externos, decisiones con salidas lejanas). Todo lo
    que consume el documento tiene que procesar cada uno en menos de 1 s (corpus-tiempo.test.ts).
-   Task 7.4b: los topes que suman formas al diagrama bajaron (en su fix round 1: 290 actividades, 30 decisiones de 4
-   salidas, 30 eventos por versión y 10 por actividad, 10 notas) y el corpus sale de la tabla de TOPES: los nombres de los
+   Task 7.4b: los topes que suman formas al diagrama bajaron (en su fix round 1: 285 actividades, 30 decisiones de 4
+   salidas, 40 eventos por versión y 10 por actividad, 10 notas) y el corpus sale de la tabla de TOPES: los nombres de los
    casos llevan sus números, y los realistas al tope de actividades se quedan en los de decisiones y eventos
    (`dentroDeTopes`). */
 import * as M from '@/lib/captura/modelo'

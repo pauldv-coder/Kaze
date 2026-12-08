@@ -75,20 +75,20 @@ export const TOPES = {
   /** Listas dentro de un elemento (entregables de una fase, participantes de una sesión, aceptados de una
    *  decisión): con 1000 elementos de 1000 cada uno, el documento pasaba de decenas de MB. */
   listaInterna: 100,
-  /** Cantidades (spec §5.3), puestas por el SVG de envío (§6.5; Task 7.4b y el punto medio medido en su fix
-   *  round 1): las que suman formas al diagrama (actividades, decisiones y sus salidas, eventos, notas) están
+  /** Cantidades (spec §5.3), puestas por el SVG de envío (§6.5; Task 7.4b; elegidas por el usuario entre los
+   *  puntos medidos que caben en su fix round 1): las que suman formas al diagrama (actividades, decisiones y sus salidas, eventos, notas) están
    *  para que el documento con TODO al tope dibuje un SVG de como mucho el 90 % de MAX_SVG con los nombres de
    *  actividad de 70 caracteres (medido: 1,79 MB de 2) y de como mucho MAX_SVG con todos los textos del dibujo
    *  de 70 (1,90 MB); e2e/svg-al-tope.spec.ts. Con los de antes (500 actividades, 500 decisiones de 20
    *  salidas, 2000 eventos, 500 notas) pesaba 22 MB y no se podía enviar. Con la densidad del ejemplo real más
    *  grande (grande.json: 35 actividades, 15 eventos, 4 decisiones) el primero que se alcanza es el de los
-   *  eventos de la versión, hacia las 70 actividades; el de decisiones, hacia las 260. Los de una actividad
+   *  eventos de la versión, hacia las 90 actividades; el de decisiones, hacia las 260. Los de una actividad
    *  (10: diez veces el máximo de grande.json) quedan por debajo de los de la versión, así que ese tope muerde
    *  solo. Acotan cuántas formas hay, no cuánto pesan: los textos largos y las rutas guardadas los vigila
    *  MAX_SVG en el cliente. Un documento guardado con topes de antes se abre recortado a estos (los primeros de
    *  cada lista; lo que apuntaba a algo recortado se suelta: `soltarLoRecortado`). Toda lista sin tope propio
    *  (contactos, sesiones, preguntas, referencias, resultados, fases…) lleva el de `lista`. */
-  lista: 1000, actividades: 290, decisiones: 30, eventosPorActividad: 10, eventosPorVersion: 30, formatosPorActividad: 50, salidasPorDecision: 4,
+  lista: 1000, actividades: 285, decisiones: 30, eventosPorActividad: 10, eventosPorVersion: 40, formatosPorActividad: 50, salidasPorDecision: 4,
 } as const
 
 /** Los nombres de Object.prototype (con `__proto__`): ni claves ni ids, en ningún nivel. */

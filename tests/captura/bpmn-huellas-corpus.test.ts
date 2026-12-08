@@ -15,9 +15,10 @@ import type { ProcesoDoc, Version } from '@/lib/captura/tipos'
    Task 7.4b: huellas regeneradas A PROPÓSITO. Los topes bajaron (250 actividades, 50 decisiones de 4 salidas, 50 eventos
    por versión, 10 notas) y el corpus sale de la tabla de TOPES: son otros documentos (más pequeños), no otro trazado. Las
    que no dependen de esos topes («80 actividades con textos…», «ficha al tope», el hostil de 300 × 5) no cambiaron.
-   Fix round 1 de la 7.4b: regeneradas otra vez A PROPÓSITO, por lo mismo: los topes del punto medio medido (290
-   actividades, 30 decisiones de 4 salidas, 30 eventos por versión y 10 por actividad) dan otros documentos; los realistas
-   al tope de actividades se quedan dentro de los de decisiones y eventos (`dentroDeTopes`). Las mismas tres no cambiaron. */
+   Fix round 1 de la 7.4b: regeneradas otra vez A PROPÓSITO, por lo mismo: los topes que eligió el usuario entre los
+   puntos medidos (285 actividades, 30 decisiones de 4 salidas, 40 eventos por versión y 10 por actividad) dan otros
+   documentos; los realistas al tope de actividades se quedan dentro de los de decisiones y eventos (`dentroDeTopes`).
+   Las mismas tres no cambiaron. */
 
 const huella = (d: ProcesoDoc, m: Version) => {
   const g = generarBPMN(d, m)
@@ -29,17 +30,17 @@ const huella = (d: ProcesoDoc, m: Version) => {
 }
 
 const CORPUS: Record<string, { huella: string; trabajo: number | null }> = {
-  '30 mensajes a pools externos casi iguales': { huella: '82e094e748135339', trabajo: 249_136 },
+  '40 mensajes a pools externos casi iguales': { huella: '470c3268727dd1df', trabajo: 249_367 },
   '80 actividades con textos de 49 000 casi iguales': { huella: '013af30a1fd1b389', trabajo: 437_577 },
-  '290 actividades con receptores de 8000': { huella: '49d91d57da533964', trabajo: 3_003_098 },
-  '290 actividades con nombres y responsables casi iguales': { huella: '11f74f6172ebf43b', trabajo: 3_001_188 },
+  '285 actividades con receptores de 8000': { huella: '4e50ae8306119cd0', trabajo: 3_003_244 },
+  '285 actividades con nombres y responsables casi iguales': { huella: '1b2848edfc05ec74', trabajo: 3_000_034 },
   'ficha al tope (1000 de cada lista)': { huella: 'e8989dca2c81ca5d', trabajo: 243_705 },
-  '14 500 formatos casi iguales': { huella: 'de3f4ebb4491c01f', trabajo: 3_003_098 },
-  'diagrama al tope': { huella: '758d497db800618f', trabajo: 3_003_529 },
-  'decisiones y eventos con textos largos casi iguales': { huella: 'b9a05c0d2913de8a', trabajo: 3_004_538 },
-  '290 actividades que usan lo que entregan todas': { huella: '1a6e0437758ca396', trabajo: 3_003_098 },
-  'todo al tope (TOPES), con el diagrama guardado': { huella: 'dabe72cf5b0a4f73', trabajo: 3_009_566 },
-  'todo al tope, con textos de 50 000 en 10 actividades': { huella: '155968eed479781d', trabajo: 3_009_566 },
+  '14 250 formatos casi iguales': { huella: '1d1b9ed835851deb', trabajo: 3_003_244 },
+  'diagrama al tope': { huella: '2075f3bbf2ceead8', trabajo: 3_003_685 },
+  'decisiones y eventos con textos largos casi iguales': { huella: 'cd24769f41a4cdb9', trabajo: 3_008_790 },
+  '285 actividades que usan lo que entregan todas': { huella: '106f880269ce7cc1', trabajo: 3_003_244 },
+  'todo al tope (TOPES), con el diagrama guardado': { huella: '853a8fc11a408758', trabajo: 3_014_762 },
+  'todo al tope, con textos de 50 000 en 10 actividades': { huella: '755c5ec2d8795be0', trabajo: 3_014_762 },
 }
 
 /** Los de bpmn-grandes.test.ts que no fijan su XML (el de una fase por actividad es «diagrama al tope» del corpus). */
@@ -47,10 +48,10 @@ const T = { actividades: TOPES.actividades, eventosPorActividad: 4, eventosPorVe
   salidasPorDecision: TOPES.salidasPorDecision, roles: TOPES.actividades }
 const AL_TOPE: [string, CantidadesHostiles, { huella: string; trabajo: number | null }][] = [
   [T.actividades + ' actividades en una sola fase', { ...T, actividadesPorFase: T.actividades },
-    { huella: '07f925d1c30a9c9c', trabajo: 3_003_529 }],
+    { huella: 'dd64b373c9431c1f', trabajo: 3_003_685 }],
   ['40 actividades, ' + Math.ceil(TOPES.eventosPorVersion / TOPES.eventosPorActividad) + ' con ' + TOPES.eventosPorActividad + ' eventos cada una (los ' + TOPES.eventosPorVersion + ' de la versión)',
     { ...T, actividades: 40, eventosPorActividad: TOPES.eventosPorActividad, roles: 40, actividadesPorFase: 1 },
-    { huella: '0cec881b19c1a1e4', trabajo: 3_001_082 }],
+    { huella: '3dc9454508d51fd1', trabajo: 3_001_090 }],
   ['300 actividades × 5 eventos, 150 decisiones de 5 salidas, 100 roles',
     { actividades: 300, eventosPorActividad: 5, decisiones: 150, salidasPorDecision: 5, roles: 100 },
     { huella: 'ce35ef4cf280826b', trabajo: 3_070_048 }],
