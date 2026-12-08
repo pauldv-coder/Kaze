@@ -120,11 +120,13 @@ describe('kaze.aprobacion_correos: quién lee y quién escribe', () => {
 
   it('aprobacion_correo_reclamar solo la ejecuta service_role (ni un miembro ni el anónimo)', async () => {
     const { sol, de } = await enviar()
-    for (const db of [miembro, ajeno, anonDb()]) {
+    for (const db of [miembro, ajeno]) {
       const r = await reclamar(db, sol, 'invitacion:' + de('Marta Ríos'), de('Marta Ríos'))
       expect(r.error?.code).toBe('42501')
       expect(r.error?.message).toMatch(/permission denied for function aprobacion_correo_reclamar/)
     }
+    // El anónimo ni siquiera tiene usage sobre kaze: se le niega el esquema antes que la función.
+    expect((await reclamar(anonDb(), sol, 'invitacion:' + de('Marta Ríos'), de('Marta Ríos'))).error?.code).toBe('42501')
     expect(await correos(sol)).toEqual([])
   })
 

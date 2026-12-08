@@ -203,6 +203,60 @@ export type Database = {
           },
         ]
       }
+      aprobacion_correos: {
+        Row: {
+          clave: string
+          enviado_at: string | null
+          error: string | null
+          estado: string
+          id: string
+          intentos: number
+          persona_id: string | null
+          proveedor_id: string | null
+          reclamado_at: string
+          solicitud_id: string
+        }
+        Insert: {
+          clave: string
+          enviado_at?: string | null
+          error?: string | null
+          estado?: string
+          id?: string
+          intentos?: number
+          persona_id?: string | null
+          proveedor_id?: string | null
+          reclamado_at?: string
+          solicitud_id: string
+        }
+        Update: {
+          clave?: string
+          enviado_at?: string | null
+          error?: string | null
+          estado?: string
+          id?: string
+          intentos?: number
+          persona_id?: string | null
+          proveedor_id?: string | null
+          reclamado_at?: string
+          solicitud_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aprobacion_correos_persona_id_fkey"
+            columns: ["persona_id"]
+            isOneToOne: false
+            referencedRelation: "aprobacion_personas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "aprobacion_correos_solicitud_id_fkey"
+            columns: ["solicitud_id"]
+            isOneToOne: false
+            referencedRelation: "aprobacion_solicitudes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       aprobacion_intentos: {
         Row: {
           created_at: string
@@ -969,6 +1023,15 @@ export type Database = {
       a3_tocar_paso: {
         Args: { p_paso: number; p_project_id: string }
         Returns: string
+      }
+      aprobacion_correo_reclamar: {
+        Args: {
+          p_clave: string
+          p_forzar: boolean
+          p_persona: string
+          p_solicitud: string
+        }
+        Returns: Json
       }
       aprobacion_enviar: {
         Args: {
