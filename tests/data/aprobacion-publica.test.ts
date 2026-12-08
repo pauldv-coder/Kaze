@@ -577,6 +577,20 @@ describe('responderConAcceso', () => {
     const { token, solicitud } = await enviar()
     expect(await responder(token, await galleta(solicitud, 'CBM-03-R4TN'), 'aprobado', '')).toBe('etapa')
   })
+  it('Task 7.6b · alResponder: solo con una respuesta registrada, y con la solicitud de la cookie verificada', async () => {
+    const { token, solicitud } = await enviar()
+    const avisos: string[] = []
+    const con = async (codigo: string, decision: string) => {
+      const cookie = await galleta(solicitud, codigo)
+      return responderConAcceso(admin, { token, cookie, testigo: testigo(cookie), secreto: SECRETO, decision, comentario: '', alResponder: s => { avisos.push(s) } })
+    }
+    expect(await con('CBM-03-R4TN', 'aprobado')).toBe('etapa')
+    expect(avisos).toEqual([])
+    expect(await con('CBM-01-P3GM', 'aprobado')).toBe('ok')
+    expect(avisos).toEqual([solicitud])
+    expect(await con('CBM-01-P3GM', 'aprobado')).toBe('ya_respondio')
+    expect(avisos).toEqual([solicitud])
+  })
   it('el tope de 4.000 se cuenta en caracteres, como Postgres: 4.000 emojis entran', async () => {
     const { token, solicitud } = await enviar()
     const cookie = await galleta(solicitud, 'CBM-01-P3GM')

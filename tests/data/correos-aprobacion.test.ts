@@ -205,6 +205,7 @@ describe('aprobacion_correo_reclamar', () => {
     const casos: [string | null, string | null, string | null, boolean | null][] = [
       [sol, 'otra', null, false], [sol, 'invitacion:' + m, null, false], [sol, 'invitacion:' + m, otra.de('Marta Ríos'), false],
       [sol, 'invitacion:' + otra.de('Marta Ríos'), otra.de('Marta Ríos'), false], [sol, 'cambios', m, false],
+      [sol, 'invitacion:' + de('Rosa Álvarez'), m, false],   // las dos de la solicitud, pero la clave nombra a otra
       [sol, 'invitacion:' + m.toUpperCase(), m, false], [null, 'cambios', null, false], [sol, null, null, false], [sol, 'cambios', null, null],
     ]
     for (const [s, c, p, f] of casos) {
