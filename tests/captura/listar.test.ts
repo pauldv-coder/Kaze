@@ -54,8 +54,8 @@ describe('topes (spec §5.3)', () => {
   it('llena con TOPES.actividades', () => {
     expect(actividadesLlenas(conN(TOPES.actividades - 1))).toBe(false)
     expect(actividadesLlenas(conN(TOPES.actividades))).toBe(true)
-    expect(TITULO_TOPE_ACTIVIDADES).toBe('Hasta 290 actividades')
-    expect(AVISO_TOPE_ACTIVIDADES).toBe('«Actividades» admite hasta 290: se agregaron las primeras.')
+    expect(TITULO_TOPE_ACTIVIDADES).toBe('Hasta 285 actividades')
+    expect(AVISO_TOPE_ACTIVIDADES).toBe('«Actividades» admite hasta 285: se agregaron las primeras.')
   })
   it('caben las primeras hasta el tope, y se dice si sobró algo', () => {
     expect(nombresQueCaben(conN(TOPES.actividades - 2), ['a', 'b', 'c'])).toEqual({ nombres: ['a', 'b'], recortada: true })

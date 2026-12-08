@@ -964,7 +964,7 @@ test.describe('topes', () => {
       const [k, n] = op.eventos
       const a = m.actividades[k]
       // Task 7.4b: los eventos que la semilla trae en otras actividades se quitan, para que cuenten solo los de esta (los
-      // topes de la actividad, 10, y de la versión, 30, están cerca: así la prueba es del de la actividad).
+      // topes de la actividad, 10, y de la versión, 40, están cerca: así la prueba es del de la actividad).
       for (const x of Object.values(m.actividades)) if (x !== a) x.eventos = []
       for (let i = a.eventos.length; i < n; i++) a.eventos.push({ id: 'ex' + i, tipo: 'hito', momento: 'despues', texto: 'Hito ' + i, n: null, unidad: 'h', quien: null, externo: false, destino: null, interrumpe: true } satisfies Evento)
     }

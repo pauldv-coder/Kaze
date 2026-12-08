@@ -82,7 +82,7 @@ describe('topes de la ficha (spec §5.3)', () => {
     expect(topeEventos(conEventos([TOPES.eventosPorActividad - 1]), 'a0')).toBeNull()
     expect(topeEventos(conEventos([TOPES.eventosPorActividad]), 'a0')).toBe('Hasta 10 eventos por actividad')
     const llena = conEventos(Array.from({ length: TOPES.eventosPorVersion / TOPES.eventosPorActividad }, (): number => TOPES.eventosPorActividad).concat([0]))
-    expect(topeEventos(llena, 'a' + (TOPES.eventosPorVersion / TOPES.eventosPorActividad))).toBe('Hasta 30 eventos por versión')
+    expect(topeEventos(llena, 'a' + (TOPES.eventosPorVersion / TOPES.eventosPorActividad))).toBe('Hasta 40 eventos por versión')
     const casi = conEventos([TOPES.eventosPorActividad - 1, 0])
     expect(topeEventos(casi, 'a1')).toBeNull()
   })

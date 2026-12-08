@@ -235,7 +235,7 @@ describe('topeDelLienzo', () => {
     }
     const antes = llena(TOPES.actividades), despues = clonar(antes)
     const a = nuevaActividad('Una más'); despues.actividades[a.clave] = a; despues.sinFase.push(a.clave)
-    expect(topeDelLienzo(antes, despues)).toBe('Hasta 290 actividades')
+    expect(topeDelLienzo(antes, despues)).toBe('Hasta 285 actividades')
 
     const d0 = base(); while (d0.decisiones.length < TOPES.decisiones) d0.decisiones.push(nuevaDecision({ origen: 'a_cargar' }))
     const d1 = clonar(d0); d1.decisiones.push(nuevaDecision({ origen: 'a_cargar' }))
@@ -259,7 +259,7 @@ describe('topeDelLienzo', () => {
     // La semilla trae un evento propio: se quita para quedar justo en el tope.
     for (const a of Object.values(antes.actividades)) if (!claves.includes(a.clave)) a.eventos = []
     const despues = clonar(antes); despues.actividades.a_cargar.eventos.push(nuevoEvento('hito'))
-    expect(topeDelLienzo(antes, despues)).toBe('Hasta 30 eventos por versión')
+    expect(topeDelLienzo(antes, despues)).toBe('Hasta 40 eventos por versión')
   })
   // Task 7.4b: con 10 notas (antes 500) el tope se alcanza de verdad: el aviso lo nombra, como los demás.
   it('pasar de las notas del diagrama da su tope', () => {

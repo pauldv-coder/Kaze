@@ -611,15 +611,15 @@ describe('ronda 3 de la revisión adversarial', () => {
  *  estructura; al cargar, se recorta a los primeros, y el aviso dice que es un tope. */
 describe('las cantidades tienen tope', () => {
   const casos: [string, number, (d: ProcesoDoc, n: number) => void, (d: ProcesoDoc) => number][] = [
-    ['actividades', 290, (d, n) => {
+    ['actividades', 285, (d, n) => {
       const m = d.versiones.asis
       for (let i = Object.keys(m.actividades).length; i < n; i++) { const k = 'a_x' + i; m.actividades[k] = M.nuevaActividad('X', { clave: k }); m.sinFase.push(k) }
     }, d => Object.keys(d.versiones.asis.actividades).length],
-    // Fix round 1 de la 7.4b (m3): el de una actividad (10) es menor que el de la versión (30), así que muerde solo: aquí la
+    // Fix round 1 de la 7.4b (m3): el de una actividad (10) es menor que el de la versión (40), así que muerde solo: aquí la
     // versión lleva solo los de esta actividad (los de la semilla en otras se quitan) y no llega a su tope.
     ['eventos de una actividad', 10, (d, n) => { Object.values(d.versiones.asis.actividades).forEach(x => { x.eventos = [] }); const a = d.versiones.asis.actividades.a_cuadre; a.eventos = Array.from({ length: n }, (_, i) => ({ ...M.nuevoEvento('tiempo'), id: 'e' + i })) },
       d => d.versiones.asis.actividades.a_cuadre.eventos.length],
-    ['eventos de una versión', 30, (d, n) => {
+    ['eventos de una versión', 40, (d, n) => {
       const m = d.versiones.asis
       Object.values(m.actividades).forEach(a => { a.eventos = [] })
       const p = TOPES.eventosPorActividad
@@ -653,7 +653,7 @@ describe('las cantidades tienen tope', () => {
   })
 })
 
-/** Task 7.4b: los topes bajaron (de 500 a 290 actividades, de 500 a 30 decisiones, de 20 a 4 salidas, de 2000 a 30 eventos
+/** Task 7.4b: los topes bajaron (de 500 a 285 actividades, de 500 a 30 decisiones, de 20 a 4 salidas, de 2000 a 40 eventos
  *  por versión, de 500 a 10 por actividad y de 500 a 10 notas). Un proceso guardado con los de antes, legítimo entonces, se
  *  abre igual: el lector lo recorta a los primeros, como a cualquier documento fuera de tope; el diagrama y su revisión se
  *  calculan, y lo cargado se puede guardar (seguir editando). Una versión en revisión o aprobada no se recorta en la base: se
@@ -701,7 +701,7 @@ describe('un documento guardado con los topes de antes (Task 7.4b)', () => {
       const d = conTopesDeAntes()
       const m = d.versiones.asis
       const claves = Object.keys(m.actividades)
-      const fuera = claves[TOPES.actividades + 3], dentro = claves[3]        // a_0293 se recorta; a_0003 se queda
+      const fuera = claves[TOPES.actividades + 3], dentro = claves[3]        // la 4.ª de más se recorta; a_0003 se queda
       const decFuera = m.decisiones[TOPES.decisiones].clave                // una decisión de más: se recorta
       m.decisiones[1].origen = fuera                                         // una decisión que se queda, desde la recortada
       m.decisiones[2].salidas[0].destino = fuera                             // y una salida hacia ella

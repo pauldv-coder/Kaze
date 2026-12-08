@@ -351,55 +351,55 @@ test.describe('topes', () => {
     await expect(page.locator('#pegar-lista')).toHaveAttribute('maxlength', '50000')
   })
 
-  test('con 290 actividades, «+ Agregar actividad» y el «Agregar» de «Pegar lista» se apagan y dicen por qué', async ({ page }) => {
-    await semillaCon({ actividades: 290 })
+  test('con 285 actividades, «+ Agregar actividad» y el «Agregar» de «Pegar lista» se apagan y dicen por qué', async ({ page }) => {
+    await semillaCon({ actividades: 285 })
     await abrirListar(page)
-    for (const f of ['Preparación', 'Cuadre', 'Cierre', 'Sin fase']) await apagado(alta(page, f), 'Hasta 290 actividades')
+    for (const f of ['Preparación', 'Cuadre', 'Cierre', 'Sin fase']) await apagado(alta(page, f), 'Hasta 285 actividades')
     await page.getByRole('button', { name: 'Pegar lista' }).click()
     await page.locator('#pegar-lista').fill('Una más')
     const agregar = page.getByRole('dialog').getByRole('button', { name: 'Agregar 1 actividades' })
     await expect(agregar).toBeDisabled()
-    await expect(agregar).toHaveAttribute('title', 'Hasta 290 actividades')
-    await expect(agregar).toHaveAccessibleDescription('Hasta 290 actividades')
+    await expect(agregar).toHaveAttribute('title', 'Hasta 285 actividades')
+    await expect(agregar).toHaveAccessibleDescription('Hasta 285 actividades')
     await expect(agregar).not.toHaveAttribute('disabled')
   })
 
-  test('con 288 actividades, pegar tres en el tablero agrega las dos que caben y lo dice', async ({ page }) => {
-    await semillaCon({ actividades: 288 })
+  test('con 283 actividades, pegar tres en el tablero agrega las dos que caben y lo dice', async ({ page }) => {
+    await semillaCon({ actividades: 283 })
     await abrirListar(page)
     await pegar(alta(page, 'Cuadre'), 'Uno\nDos\nTres')
-    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 290: se agregaron las primeras.')
+    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 285: se agregaron las primeras.')
     await expect.poll(async () => { const m = await asis(); return m.fases[1].actividades.slice(3).map(k => m.actividades[k].nombre) }).toEqual(['Uno', 'Dos'])
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(290)
-    await apagado(alta(page, 'Cuadre'), 'Hasta 290 actividades')
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(285)
+    await apagado(alta(page, 'Cuadre'), 'Hasta 285 actividades')
   })
 
-  test('con 289 actividades, el alta que llena el tope deja el foco en el campo, que no agrega más y dice por qué', async ({ page }) => {
-    await semillaCon({ actividades: 289 })
+  test('con 284 actividades, el alta que llena el tope deja el foco en el campo, que no agrega más y dice por qué', async ({ page }) => {
+    await semillaCon({ actividades: 284 })
     await abrirListar(page)
     await alta(page, 'Cuadre').fill('La última')
     await alta(page, 'Cuadre').press('Enter')
     await expect.poll(() => rotulos(page, 'f_cuadre')).toContain('ACT-06: La última, fase Cuadre')
     await expect(alta(page, 'Cuadre')).toBeFocused()
-    await apagado(alta(page, 'Cuadre'), 'Hasta 290 actividades')
+    await apagado(alta(page, 'Cuadre'), 'Hasta 285 actividades')
     // Ni escribir ni pegar agregan nada.
     await page.keyboard.type('Otra')
     await expect(alta(page, 'Cuadre')).toHaveValue('')
     await pegar(alta(page, 'Cuadre'), 'Una\nDos')
     await page.keyboard.press('Enter')
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(290)
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(285)
     expect(await tarjetas(page, 'f_cuadre').count()).toBe(4)
   })
 
-  test('con 289 actividades, «Pegar lista» agrega la que cabe y lo dice', async ({ page }) => {
-    await semillaCon({ actividades: 289 })
+  test('con 284 actividades, «Pegar lista» agrega la que cabe y lo dice', async ({ page }) => {
+    await semillaCon({ actividades: 284 })
     await abrirListar(page)
     await page.getByRole('button', { name: 'Pegar lista' }).click()
     await page.locator('#pegar-lista').fill('Uno\nDos\nTres')
     await page.getByRole('dialog').getByRole('button', { name: 'Agregar 3 actividades' }).click()
-    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 290: se agregaron las primeras.')
+    await expect(brindis(page)).toHaveText('«Actividades» admite hasta 285: se agregaron las primeras.')
     await expect.poll(async () => { const m = await asis(); return m.sinFase.slice(-1).map(k => m.actividades[k].nombre) }).toEqual(['Uno'])
-    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(290)
+    await expect.poll(async () => Object.keys((await asis()).actividades).length).toBe(285)
   })
 
   test('con 1000 fases, «+ Nueva fase» se apaga en el tablero y dice por qué', async ({ page }) => {
