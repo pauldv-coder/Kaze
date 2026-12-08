@@ -367,6 +367,9 @@ export type DatosRespuesta = {
   secreto: string | undefined
   /** El instante con el que se juzga el vencimiento de la cookie (por defecto, ahora). */
   ahora?: number
+  /** Task 7.6b · Se llama solo si la respuesta quedó registrada ('ok'), con el id de la solicitud de la cookie
+   *  verificada (nunca con algo de la petición): la acción deja con él los correos para después de responder. */
+  alResponder?: (solicitud: string) => void
 }
 
 type FormaRespuesta =
@@ -432,6 +435,7 @@ export async function responderConAcceso(admin: DB, a: DatosRespuesta): Promise<
   if (esOcupado(error)) return 'ocupado'
   if (error) throw error
   const r = RESPUESTA_DE[codigoDe(data, RESULTADOS_REGISTRAR, 'aprobacion_registrar')]
+  if (r === 'ok') a.alResponder?.(sol.id)
   // Si la cerraron entre la lectura por token y el registro, «cerrada» puede ser en realidad un retiro,
   // que no se distingue de un enlace inexistente: se relee el estado para no delatarlo.
   if (r !== 'cerrada') return r

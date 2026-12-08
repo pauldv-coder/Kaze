@@ -12,6 +12,7 @@ import 'server-only'
    de Next se queda con uno solo, y una plantada con una ruta más corta lo taparía); responderAction devuelve el
    testigo de la página, que la capa compara con la cookie; y una acción reenviada entre rutas no se atiende. */
 import { cookies, headers } from 'next/headers'
+import { after } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   identificar, responderConAcceso, type ErrorIdentificar, type ResultadoRespuesta,
@@ -19,6 +20,7 @@ import {
 import { COOKIE_ACCESO, DURACION_ACCESO_MS, exigirSecreto, firmarAcceso, valoresDeAcceso } from '@/lib/aprobar/firma'
 import { TOKEN_RE } from '@/lib/aprobar/hash'
 import { ipDelCliente } from '@/lib/aprobar/ip'
+import { despacharCorreos } from '@/lib/correo/despachar'
 
 // La capa valida la forma de todo lo que llega (`unknown`) y lanza si el secreto falta o es corto:
 // aquí no se repite.
@@ -56,6 +58,13 @@ export async function responderAction(token: unknown, testigo: unknown, decision
   // La identidad sale SOLO de la cookie firmada; la capa exige que sea de la solicitud de ESTE token y de una
   // persona de ella (si no, 'sesion'), y que sea la de la página que responde: la del `testigo` (si no, 'otro_codigo').
   const cookie = valoresDeAcceso(h.get('cookie'))
-  const r = await responderConAcceso(createAdminClient(), { token, testigo, decision, comentario, cookie, secreto: secreto() })
+  // Task 7.6b · Los correos que la respuesta vuelve debidos (la etapa siguiente, los avisos del cierre) salen DESPUÉS
+  // de responder (after: quien aprueba no los espera). El id de la solicitud lo da la capa, de la cookie verificada.
+  const vuelta = { solicitud: null as string | null }
+  const r = await responderConAcceso(createAdminClient(), {
+    token, testigo, decision, comentario, cookie, secreto: secreto(), alResponder: s => { vuelta.solicitud = s },
+  })
+  const solicitud = vuelta.solicitud
+  if (r === 'ok' && solicitud) after(() => despacharCorreos(solicitud))
   return r === 'ok' ? { ok: true } : { ok: false, error: r }
 }
