@@ -62,13 +62,14 @@ export function correoCambios(a: Base & { analista: string; pidieron: { nombre: 
 }
 
 /** Aviso a quien envió: la versión quedó aprobada (la última respuesta llegó por el enlace). Con informados, que les
- *  comparta el Word (el aviso a ellos va sin adjunto). */
+ *  comparta el Word (el aviso a ellos va sin adjunto). No dice que ya les llegó: ese aviso sale después y puede fallar
+ *  (fix round 1, C-M4); el panel dice si salió. */
 export function correoAprobada(a: Base & { analista: string; ultima: string; hayInformados: boolean; enlace: string }): CorreoAuto {
   const texto = [
     saludo(a.analista), '',
     'El proceso ' + referencia(a) + ' quedó aprobado. La última respuesta fue de ' + a.ultima + '.', '',
     a.hayInformados
-      ? 'Los informados recibieron un aviso: compárteles el documento Word desde la pestaña Aprobación: ' + a.enlace
+      ? 'Kaze les avisa a los informados por correo (en la pestaña Aprobación ves si salió). Compárteles el documento Word desde allí: ' + a.enlace
       : 'Míralo en Kaze: ' + a.enlace, '',
     PIE,
   ].join('\n')
