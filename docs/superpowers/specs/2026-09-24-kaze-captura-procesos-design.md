@@ -835,7 +835,9 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
   reenviada entre rutas (`x-action-forwarded`) se rechaza. El formulario del código no tiene `name` (antes de hidratar,
   un envío nativo no pone el código en la URL). (Revisión adversarial de la 7.6, 2026-12-06.)
 - **Cabeceras de `/aprobar`:** `noindex, nofollow`, `Referrer-Policy: no-referrer` (el token no se filtra
-  a enlaces externos) y `frame-ancestors 'none'` (no se puede enmarcar).
+  a enlaces externos) y `frame-ancestors 'none'` (no se puede enmarcar). Defensa en profundidad (revisión de
+  seguridad de la 7.8): `X-Content-Type-Options: nosniff` y, en la CSP, las directivas que no necesitan nonces:
+  `base-uri 'none'; form-action 'self'; object-src 'none'`.
 - **Funciones SQL:** solo `service_role` las ejecuta (§4.2), con un test que prueba que un usuario
   autenticado sin perfil (como los del CMS) no puede llamarlas por RPC.
 

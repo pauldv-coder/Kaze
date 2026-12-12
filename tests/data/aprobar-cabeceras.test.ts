@@ -15,11 +15,16 @@ const BASE = 'http://localhost:3100'
 const TOKEN = 'A'.repeat(32)
 const cabeceras = async (ruta: string) => (await unstable_getResponseFromNextConfig({ url: BASE + ruta, nextConfig })).headers
 
+/** Task 7.8 (7.8-M3): la CSP lleva, además de frame-ancestors, las directivas que no necesitan nonces (sin `<base>`, los
+ *  formularios solo a la misma origen, sin `<object>`), y nosniff. Defensa en profundidad: es la única página anónima,
+ *  en un dominio cuya cookie de sesión del SSO no es httpOnly. */
+const CSP = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 const ESPERADAS = {
   'x-robots-tag': 'noindex, nofollow',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "frame-ancestors 'none'",
+  'content-security-policy': CSP,
   'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
   'cache-control': 'no-store',
 }
 
@@ -30,8 +35,9 @@ describe('cabeceras de /aprobar', () => {
       headers: [
         { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         { key: 'Referrer-Policy', value: 'no-referrer' },
-        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        { key: 'Content-Security-Policy', value: CSP },
         { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
         { key: 'Cache-Control', value: 'no-store' },
       ],
     }])
