@@ -887,6 +887,15 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 >   minuto (contado con el reloj de la base). (Revisión de seguridad de la 7.8.)
 >   Ninguna petición tiene menos de 5 s: con menos por delante, lo que falta queda debido. El aviso a los informados lleva
 >   hasta 49 en CCO (50 destinatarios con el analista); el panel dice cuántos quedan fuera.
+> - **El comentario en el aviso de cambios no lleva enlaces (revisión de seguridad de la 7.8, decisión del usuario
+>   2026-12-12):** lo escribe quien aprueba (o quien tenga su código) y llega al analista desde el remitente de Kaze, con
+>   SPF/DKIM alineados: sin esto serviría para mandarle a un miembro un enlace de phishing «de Kaze». Va **completo**, pero
+>   desactivado, en el texto y en el HTML: nada que se pueda pulsar ni que el cliente de correo convierta en enlace.
+>   `http`/`https` se escribe `hxxp`/`hxxps`, `://` se escribe `[://]` y cada punto pegado a una letra que lo sigue se
+>   escribe `[.]` (`https://evil.example/login` → `hxxps[://]evil[.]example/login`; los números como `1.500` no cambian).
+>   Debajo del comentario va la línea «Texto escrito por {nombre}; Kaze no revisa los enlaces que contenga.» (con varias
+>   personas, sus nombres como en la frase de arriba). Solo en ese aviso: los demás correos no llevan texto de quien
+>   aprueba.
 
 Texto base, adaptado de `correoInvitacion`:
 
