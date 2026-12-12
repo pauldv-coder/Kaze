@@ -31,11 +31,15 @@ const secreto = () => process.env.KAZE_APROBAR_SECRETO
  *  IP). Ninguna página nuestra la reenvía: esa cabecera es siempre un intento de rodeo. */
 const reenviada = (h: Headers) => h.has('x-action-forwarded')
 
+/** Si esto corre en un despliegue de Vercel (producción o preview), donde su borde escribe x-vercel-forwarded-for. No
+ *  VERCEL a secas: `vercel dev` y `vercel env pull` la ponen también en local (Task 7.8, 7.6b-N1). */
+const enVercel = () => ['production', 'preview'].includes((process.env.VERCEL_ENV ?? '').trim())
+
 export async function identificarAction(token: unknown, codigo: unknown): Promise<{ ok: true } | { ok: false; error: ErrorIdentificar }> {
   const h = await headers()
   if (reenviada(h)) return { ok: false, error: 'invalido' }
   // En Vercel, x-vercel-forwarded-for (x-forwarded-for lo puede escribir el cliente); IPv6 cuenta por su /64.
-  const ip = ipDelCliente(h, { vercel: process.env.VERCEL === '1' })
+  const ip = ipDelCliente(h, { vercel: enVercel() })
   const r = await identificar(createAdminClient(), { token, codigo, ip, secreto: secreto() })
   // Al navegador, solo el resultado: la solicitud y la persona viajan únicamente dentro de la cookie firmada.
   if (!r.ok) return { ok: false, error: r.error }

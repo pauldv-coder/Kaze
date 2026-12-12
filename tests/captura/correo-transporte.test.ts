@@ -35,6 +35,7 @@ beforeEach(() => {
   vi.stubEnv('RESEND_API_KEY', '')
   vi.stubEnv('KAZE_CORREO_REMITENTE', '')
   vi.stubEnv('VERCEL', '')
+  vi.stubEnv('VERCEL_ENV', '')
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -85,10 +86,12 @@ describe('selección del transporte', () => {
     expect(existsSync(buzon)).toBe(false)
   })
 
-  // Fix round 1 (A-M3): el buzón no puede quedar vivo en Vercel (marcaría «enviado» sin mandar nada).
-  it('en Vercel (VERCEL definida) el buzón no cuenta: con la clave, Resend; sin ella, config; no se escribe nada', async () => {
+  // Fix round 1 (A-M3): el buzón no puede quedar vivo en Vercel (marcaría «enviado» sin mandar nada). Task 7.8 (7.6b-N1):
+  // «en Vercel» es VERCEL_ENV production o preview, no VERCEL (que `vercel env pull` y `vercel dev` ponen en local).
+  it.each(['production', 'preview'])('en Vercel (VERCEL_ENV=%s) el buzón no cuenta: con la clave, Resend; sin ella, config; no se escribe nada', async entorno => {
     const buzon = path.join(dir, 'buzon.jsonl')
     vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('VERCEL_ENV', entorno)
     vi.stubEnv('KAZE_CORREO_BUZON', buzon)
     expect(await T.enviar(MENSAJE, { clave: CLAVE })).toStrictEqual({ ok: false, error: 'config' })
     expect(T.espaciadoMs()).toBe(0)
@@ -97,6 +100,18 @@ describe('selección del transporte', () => {
     expect(llamadas).toHaveLength(1)
     expect(T.espaciadoMs()).toBe(200)
     expect(existsSync(buzon)).toBe(false)
+  })
+
+  it('con VERCEL=1 pero VERCEL_ENV=development (vercel dev, vercel env pull) el buzón sí cuenta: gana aunque haya clave', async () => {
+    const buzon = path.join(dir, 'buzon.jsonl')
+    vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('VERCEL_ENV', 'development')
+    vi.stubEnv('KAZE_CORREO_BUZON', buzon)
+    vi.stubEnv('RESEND_API_KEY', 're_de_verdad_no')
+    expect((await T.enviar(MENSAJE, { clave: CLAVE })).ok).toBe(true)
+    expect(llamadas).toHaveLength(0)
+    expect(readFileSync(buzon, 'utf8').trim().split('\n')).toHaveLength(1)
+    expect(T.espaciadoMs()).toBe(0)
   })
 
   it('con la clave y sin buzón: Resend', async () => {

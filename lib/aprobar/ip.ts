@@ -25,8 +25,8 @@ const DESCONOCIDA = 'desconocida'
 const MAX_LARGO = 100
 
 /** La IP de quien hace la petición, normalizada, para el hash de `aprobacion_intentos`. `vercel`:
- *  si corre en Vercel (`process.env.VERCEL === '1'`). Sin cabecera: 'desconocida' en Vercel (no
- *  debería pasar) y 'local' fuera. */
+ *  si corre en un despliegue de Vercel (`VERCEL_ENV` production o preview; no `VERCEL`, que `vercel dev`
+ *  pone también en local). Sin cabecera: 'desconocida' en Vercel (no debería pasar) y 'local' fuera. */
 export function ipDelCliente(h: Cabeceras, { vercel }: { vercel: boolean }): string {
   // `??` es presencia, no validez: una cabecera con algo que no es una IP no cede el paso a la
   // siguiente (daría 'desconocida').

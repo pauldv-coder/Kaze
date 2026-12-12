@@ -182,18 +182,22 @@ describe('identificarAction', () => {
     expect(req.escritas).toEqual([])
   })
 
-  it('la IP del intento: en Vercel, la de x-vercel-forwarded-for (nunca x-forwarded-for, que la escribe el cliente)', async () => {
+  // Task 7.8 (7.6b-N1): «en Vercel» es VERCEL_ENV production o preview, no VERCEL (que `vercel dev` y `vercel env pull`
+  // ponen en local, donde no hay borde de Vercel que escriba x-vercel-forwarded-for).
+  it.each(['production', 'preview'])('la IP del intento: en Vercel (VERCEL_ENV=%s), la de x-vercel-forwarded-for (nunca x-forwarded-for, que la escribe el cliente)', async entorno => {
     vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('VERCEL_ENV', entorno)
     const { token, solicitud } = await enviar()
     req.cabeceras = new Headers({ 'x-forwarded-for': '1.1.1.1', 'x-vercel-forwarded-for': '9.9.9.9, 2.2.2.2' })
     expect(await identificarAction(token, 'CBM-09-ZZZZ')).toStrictEqual({ ok: false, error: 'codigo' })
     expect(await intentos(solicitud)).toEqual([{ ip_hash: hashIp('2.2.2.2', SECRETO), ok: false }])
   })
 
-  it('fuera de Vercel (local), la de x-forwarded-for', async () => {
-    vi.stubEnv('VERCEL', '')
+  it.each([['', ''], ['1', 'development']])('fuera de Vercel (local; VERCEL=%j, VERCEL_ENV=%j), la de x-forwarded-for', async (vercel, entorno) => {
+    vi.stubEnv('VERCEL', vercel)
+    vi.stubEnv('VERCEL_ENV', entorno)
     const { token, solicitud } = await enviar()
-    req.cabeceras = new Headers({ 'x-forwarded-for': '1.1.1.1' })
+    req.cabeceras = new Headers({ 'x-forwarded-for': '1.1.1.1', 'x-vercel-forwarded-for': '2.2.2.2' })
     expect(await identificarAction(token, 'CBM-09-ZZZZ')).toStrictEqual({ ok: false, error: 'codigo' })
     expect(await intentos(solicitud)).toEqual([{ ip_hash: hashIp('1.1.1.1', SECRETO), ok: false }])
   })

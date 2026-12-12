@@ -7,8 +7,10 @@ import { esErrorCorreo, type ErrorCorreo } from './estado'
 /* Correos automáticos de la aprobación (§6.8, Task 7.6b) · el transporte. Solo del servidor (RESEND_API_KEY).
    Selección, en este orden:
    · KAZE_CORREO_BUZON (la ruta de un archivo): el buzón de prueba. Gana aunque haya clave: ningún entorno local ni de
-     pruebas manda un correo de verdad. NUNCA se define en Vercel, y si se definiera, no cuenta: con VERCEL en el entorno
-     (Vercel la define en build y en ejecución) el buzón se ignora y se elige como si no estuviera (fix round 1, A-M3).
+     pruebas manda un correo de verdad. NUNCA se define en Vercel, y si se definiera, no cuenta: en un despliegue de
+     Vercel (VERCEL_ENV production o preview; Vercel la define en build y en ejecución) el buzón se ignora y se elige como
+     si no estuviera (fix round 1, A-M3). No VERCEL a secas: `vercel env pull` y `vercel dev` la ponen también en local,
+     y entonces el buzón dejaba de contar y una prueba local podía mandar por Resend (Task 7.8, 7.6b-N1).
    · RESEND_API_KEY: Resend, por fetch (sin SDK).
    · ninguno: `config` (en producción sin clave se ve como un fallo, nunca como enviado).
    Hechos de Resend que esto usa (verificados en su documentación, ver el informe de la Task 7.6b):
@@ -39,8 +41,10 @@ export const MINIMO_PETICION_MS = 5000
 const ESPACIADO_RESEND_MS = 200
 
 const env = (k: string): string => (process.env[k] ?? '').trim()
+/** Si esto corre en un despliegue de Vercel (producción o preview). */
+const enVercel = (): boolean => ['production', 'preview'].includes(env('VERCEL_ENV'))
 /** El buzón de prueba, salvo en Vercel. */
-const buzonDePrueba = (): string => (env('VERCEL') ? '' : env('KAZE_CORREO_BUZON'))
+const buzonDePrueba = (): string => (enVercel() ? '' : env('KAZE_CORREO_BUZON'))
 
 export function espaciadoMs(): number {
   if (buzonDePrueba()) return 0
