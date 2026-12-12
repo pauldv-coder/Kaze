@@ -3708,6 +3708,10 @@ hace la tarea es un commit `docs(spec)` que resume esto en §6.8 (una nota corta
   `app/aprobar/`, `lib/aprobar/`, `lib/data/aprobacion-publica.ts`, `lib/data/aprobaciones.ts`,
   `app/(app)/procesos/actions.ts`, las tres migraciones y `proxy.ts`/`middleware.ts`, con §6.5 del spec y
   la sección 0 de este plan como criterio. Corregir lo confirmado con test primero.
+  **Decisión del usuario (2026-12-12, hallazgo 7.8-I1):** subir `next` y `eslint-config-next` a **16.5.1** exacto en esta
+  tarea (16.2.10 estaba dentro de 25 avisos publicados, dos High de DoS con Server Actions, la superficie anónima de
+  `/aprobar`); con ello `unstable_catchError` → `catchError`, `unstable_retry` → `retry` si la versión lo pide, la tercera
+  prueba de `e2e/limites-error.spec.ts` (React #310) invertida e `images: { unoptimized: true }` en `next.config.ts`.
 - [ ] **Step 2:** Escaneo del bundle de cliente (`npm run build` y luego):
 ```bash
 cd /c/Users/pauld/dev/cota && grep -rlE "SUPABASE_SERVICE_ROLE_KEY|KAZE_APROBAR_SECRETO|RESEND_API_KEY|KAZE_CORREO_BUZON|sb_secret_|createAdminClient" .next/static || echo "limpio"
