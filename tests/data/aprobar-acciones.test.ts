@@ -142,7 +142,7 @@ describe('identificarAction', () => {
     expect(c.opciones).toStrictEqual({ httpOnly: true, secure: false, sameSite: 'lax', path: `/aprobar/${token}`, maxAge: DURACION_ACCESO_MS / 1000 })
     expect(c.opciones).not.toHaveProperty('domain')
     // El valor es la cookie firmada de ESTA solicitud y ESTA persona.
-    expect(leerAcceso(SECRETO, c.valor, { solicitud })).toStrictEqual({ solicitud, persona: await personaDe(solicitud, 'CBM-01-P3GM') })
+    expect(leerAcceso(SECRETO, c.valor, { solicitud })).toStrictEqual({ solicitud, persona: await personaDe(solicitud, 'CBM-01-P3GM'), vence: expect.any(Number) })
     expect(req.borradas).toEqual([])
   })
 

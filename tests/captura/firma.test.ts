@@ -131,16 +131,20 @@ describe('valoresDeAcceso: todas las kz_aprobar de la cabecera cookie', () => {
   it('un «=» dentro del valor se conserva', () => {
     expect(valoresDeAcceso('kz_aprobar=a=b')).toEqual(['a=b'])
   })
-  it(`como mucho ${4} valores: los que sobran no se miran`, () => {
-    expect(MAX_COOKIES_ACCESO).toBe(4)
-    expect(valoresDeAcceso(['1', '2', '3', '4', '5', '6'].map(x => 'kz_aprobar=' + x).join('; '))).toEqual(['1', '2', '3', '4'])
+  // Task 7.8 (7.6-N2): 16, no 4. En Chromium un subdominio hermano puede poner como mucho dos delante de la nuestra (la
+  // normal y su gemela Partitioned); otros navegadores no están comprobados. Cada valor de más cuesta un HMAC.
+  it('como mucho 16 valores: los que sobran no se miran', () => {
+    expect(MAX_COOKIES_ACCESO).toBe(16)
+    const n = Array.from({ length: 18 }, (_, i) => String(i + 1))
+    expect(valoresDeAcceso(n.map(x => 'kz_aprobar=' + x).join('; '))).toEqual(n.slice(0, 16))
   })
 })
 
 describe('firma de acceso', () => {
-  it('ida y vuelta', () => {
+  // Task 7.8 (7.6-N1): también el vencimiento firmado; la página elige, entre varias que valen, la que vence más tarde.
+  it('ida y vuelta: la solicitud, la persona y el vencimiento firmado', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + 60_000)).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + 60_000)).toStrictEqual({ solicitud: SOL, persona: PER, vence: 1000 + DURACION_ACCESO_MS })
   })
   it('rechaza alterada, vencida, otra clave, otra solicitud esperada y basura', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
@@ -168,11 +172,11 @@ describe('firma de acceso', () => {
     }
     // Sin ahora, el de ahora mismo: la cookie de 1970 está vencida.
     expect(leerAcceso(S, vencida, { solicitud: SOL })).toBeNull()
-    expect(leerAcceso(S, firmarAcceso(S, { solicitud: SOL, persona: PER }), { solicitud: SOL })).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, firmarAcceso(S, { solicitud: SOL, persona: PER }), { solicitud: SOL })).toEqual({ solicitud: SOL, persona: PER, vence: expect.any(Number) })
   })
   it('en el instante exacto de vencimiento todavía vale (Number(vence) < ahora)', () => {
     const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)
-    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER })
+    expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS)).toEqual({ solicitud: SOL, persona: PER, vence: 1000 + DURACION_ACCESO_MS })
     expect(leerAcceso(S, v, { solicitud: SOL }, 1000 + DURACION_ACCESO_MS + 1)).toBeNull()
   })
 
@@ -198,7 +202,7 @@ describe('firma de acceso', () => {
       expect(leerAcceso(S, vMayus, { solicitud: conLetras.toUpperCase() }, 2000)).toBeNull()
       // Y en minúsculas sí funciona (confirma que el rechazo es por el case, no por otra cosa).
       const vMinus = firmarAcceso(S, { solicitud: conLetras, persona: PER }, 1000)
-      expect(leerAcceso(S, vMinus, { solicitud: conLetras }, 2000)).toEqual({ solicitud: conLetras, persona: PER })
+      expect(leerAcceso(S, vMinus, { solicitud: conLetras }, 2000)).toEqual({ solicitud: conLetras, persona: PER, vence: 1000 + DURACION_ACCESO_MS })
     })
     it('valor con 5 partes', () => {
       const v = firmarAcceso(S, { solicitud: SOL, persona: PER }, 1000)

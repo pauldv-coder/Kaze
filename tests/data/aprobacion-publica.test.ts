@@ -786,7 +786,8 @@ describe('el contenido se calcula una vez por solicitud', () => {
 /* Fix round 1 de la 7.6 · Una sola cookie de acceso por enlace (§6.5): mismo nombre y ruta para todas las personas
    de la solicitud. La página entrega un testigo de la cookie con la que se pintó y la respuesta lo devuelve: si la
    cookie del navegador ya es otra (otro código en otra pestaña), no se registra nada. Y se leen TODOS los valores
-   que llegan (hasta 4): una cookie plantada con una ruta más corta desde otro subdominio no deja fuera a nadie. */
+   que llegan (hasta 16; Task 7.8, 7.6-N2): una cookie plantada con una ruta más corta desde otro subdominio no deja
+   fuera a nadie. Entre varias que valen, la página se pinta con la que vence más tarde (Task 7.8, 7.6-N1). */
 describe('una sola cookie por enlace: el testigo y todas las cookies', () => {
   it('abierta trae el testigo de su cookie: opaco, sin ids, distinto por persona', async () => {
     const { token, solicitud } = await enviar()
@@ -842,20 +843,41 @@ describe('una sola cookie por enlace: el testigo y todas las cookies', () => {
     expect(await responder(a.token, ['plantada', marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('ok')
     expect(abierta(await pagina(a.token, marta)).persona.decision).toBe('aprobado')
   })
-  it('como mucho 4 valores: una cookie válida en el quinto no se mira', async () => {
+  it('como mucho 16 valores: una cookie válida en el 16.º sí se mira (también en el 5.º); en el 17.º, no', async () => {
     const { token, solicitud } = await enviar()
     const marta = await galleta(solicitud, 'CBM-01-P3GM')
-    expect(abierta(await pagina(token, ['b', 'b', 'b', marta])).persona.nombre).toBe('N1')
-    expect(await pagina(token, ['b', 'b', 'b', 'b', marta])).toStrictEqual({ tipo: 'pideCodigo' })
-    expect(await responder(token, ['b', 'b', 'b', 'b', marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('sesion')
+    const basura = (n: number) => Array.from({ length: n }, () => 'b')
+    expect(abierta(await pagina(token, [...basura(4), marta])).persona.nombre).toBe('N1')
+    expect(abierta(await pagina(token, [...basura(15), marta])).persona.nombre).toBe('N1')
+    expect(await pagina(token, [...basura(16), marta])).toStrictEqual({ tipo: 'pideCodigo' })
+    expect(await responder(token, [...basura(16), marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('sesion')
     expect(await decisiones(solicitud)).toEqual(['pendiente', 'pendiente', 'pendiente', 'pendiente'])
+    expect(await responder(token, [...basura(15), marta], 'aprobado', '', undefined, testigoDe(SECRETO, marta))).toBe('ok')
   })
-  it('dos cookies válidas de dos personas: la página se pinta con la primera; la respuesta va a la del testigo', async () => {
+  // Task 7.8 (7.6-N1): una cookie plantada desde un subdominio hermano (Domain=<apex>, misma ruta) ANTES de que la
+  // víctima se identifique le llega al servidor delante de la de la víctima, y re-identificarse no la adelanta (el
+  // navegador conserva la fecha de creación de la suya). Con «la primera que valga», la página saludaba al plantador y
+  // le daba su testigo: lo que la víctima respondiera quedaba a su nombre. Ahora vale la que vence más tarde (la
+  // última firmada) de las que verifican y son de una persona de la solicitud; con el mismo vencimiento, la primera.
+  it('dos cookies válidas de dos personas: la página se pinta con la que vence más tarde, en cualquier orden; la respuesta va a la del testigo', async () => {
     const { token, solicitud } = await enviar()
-    const [marta, carlos] = [await galleta(solicitud, 'CBM-01-P3GM'), await galleta(solicitud, 'CBM-04-C8WQ')]
-    const p = abierta(await pagina(token, [carlos, marta]))
-    expect([p.persona.nombre, p.testigo]).toEqual(['N4', testigoDe(SECRETO, carlos)])
-    expect(await responder(token, [carlos, marta], 'cambios', 'Lo pide Marta', undefined, testigoDe(SECRETO, marta))).toBe('ok')
+    const t0 = Date.now()
+    const carlos = await galleta(solicitud, 'CBM-04-C8WQ', t0 - 60_000)   // la plantada: firmada antes
+    const marta = await galleta(solicitud, 'CBM-01-P3GM', t0)            // la del navegador: firmada después
+    for (const cookies of [[carlos, marta], [marta, carlos], ['b', carlos, 'b', marta]]) {
+      const p = abierta(await pagina(token, cookies))
+      expect([p.persona.nombre, p.testigo], String(cookies.indexOf(marta))).toEqual(['N1', testigoDe(SECRETO, marta)])
+    }
+    // Con el mismo vencimiento, la primera en el orden de la cabecera.
+    const carlosT0 = await galleta(solicitud, 'CBM-04-C8WQ', t0)
+    expect(abierta(await pagina(token, [carlosT0, marta])).persona.nombre).toBe('N4')
+    expect(abierta(await pagina(token, [marta, carlosT0])).persona.nombre).toBe('N1')
+    // Una que vence aún más tarde pero cuya persona no es de esta solicitud (firmada por el servidor para otra) no cuenta.
+    const otra = await enviar()
+    const rara = firmarAcceso(SECRETO, { solicitud, persona: await personaDe(otra.solicitud, 'CBM-01-P3GM') }, t0 + 60_000)
+    expect(abierta(await pagina(token, [rara, carlos, marta])).persona.nombre).toBe('N1')
+    // La respuesta sigue yendo a la del testigo, sea cual sea la que pintó la página.
+    expect(await responder(token, [marta, carlos], 'cambios', 'Lo pide Marta', undefined, testigoDe(SECRETO, marta))).toBe('ok')
     expect(await decisiones(solicitud)).toEqual(expect.arrayContaining(['cambios']))
     const { data, error } = await admin.from('aprobacion_personas').select('nombre, decision, comentario').eq('solicitud_id', solicitud).neq('decision', 'pendiente')
     if (error) throw error

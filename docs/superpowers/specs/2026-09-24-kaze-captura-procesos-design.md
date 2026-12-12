@@ -826,8 +826,11 @@ lógica pura. El SVG del diagrama llega del cliente, saneado.
   panel «Tu respuesta» va atado a la identidad que muestra: la página entrega un **testigo** opaco de la cookie con la que
   se pintó (HMAC con subclave propia, sin ids) y la respuesta lo devuelve; si la cookie del navegador ya es otra (otro
   código en otra pestaña), no se registra nada y se pide refrescar. «¿No eres {nombre}? Escribe tu código» vuelve al
-  formulario. Se leen **todos** los valores de la cookie que llegan (con tope) y vale el que verifica para la solicitud
-  del token: una cookie plantada con una ruta más corta desde otro subdominio no deja fuera al aprobador. Una acción
+  formulario. Se leen **todos** los valores de la cookie que llegan (con tope, 16) y vale el que verifica para la solicitud
+  del token: una cookie plantada con una ruta más corta desde otro subdominio no deja fuera al aprobador. Si verifican
+  varios, la página se pinta con el que **vence más tarde** (el último que firmó el servidor): una plantada antes con el
+  dominio del apex y la misma ruta llega delante de la del aprobador y no debe saludar al plantador (revisión de
+  seguridad de la 7.8). Una acción
   reenviada entre rutas (`x-action-forwarded`) se rechaza. El formulario del código no tiene `name` (antes de hidratar,
   un envío nativo no pone el código en la URL). (Revisión adversarial de la 7.6, 2026-12-06.)
 - **Cabeceras de `/aprobar`:** `noindex, nofollow`, `Referrer-Policy: no-referrer` (el token no se filtra

@@ -262,9 +262,12 @@ export type DatosPagina = {
 }
 
 /** La página de /aprobar/[token]. Sin cookie válida no se lee más que el estado de la solicitud: la
- *  persona, la fotografía y el SVG, solo después de verificar el acceso. Con varias cookies, vale la primera (en
- *  el orden de la cabecera: la de ruta más larga, la nuestra) que verifica para esta solicitud y una persona de
- *  ella; las demás no cuentan. */
+ *  persona, la fotografía y el SVG, solo después de verificar el acceso. Con varias cookies, vale, de las que
+ *  verifican para esta solicitud y son de una persona de ella, la que vence más tarde (la última que firmó el
+ *  servidor); con el mismo vencimiento, la primera en el orden de la cabecera. Las demás no cuentan. No «la primera»
+ *  a secas (Task 7.8, 7.6-N1): una plantada desde un subdominio hermano con el dominio del apex y la misma ruta
+ *  ANTES de que la víctima se identifique le llega al servidor delante de la suya, también tras re-identificarse (el
+ *  navegador conserva la fecha de creación de la cookie que reemplaza), y la página saludaría al plantador. */
 export async function paginaAprobar(admin: DB, a: DatosPagina): Promise<PaginaAprobar> {
   const secreto = exigirSecreto(a.secreto)
   if (!esToken(a.token)) return { tipo: 'enlace' }
@@ -273,9 +276,12 @@ export async function paginaAprobar(admin: DB, a: DatosPagina): Promise<PaginaAp
   if (sol && sol.estado !== 'revision') soltarContenido(sol.id)
   if (!sol || sol.estado === 'retirada') return { tipo: 'enlace' }
   if (sol.estado !== 'revision') return { tipo: 'cerrada', estado: sol.estado }
-  for (const valor of valoresDe(a.cookie)) {
+  // El sort es estable: con el mismo vencimiento queda el orden de la cabecera.
+  const candidatas = valoresDe(a.cookie).flatMap(valor => {
     const acceso = leerAcceso(secreto, valor, { solicitud: sol.id }, a.ahora)
-    if (!acceso) continue
+    return acceso ? [{ valor, acceso }] : []
+  }).sort((x, y) => y.acceso.vence - x.acceso.vence)
+  for (const { valor, acceso } of candidatas) {
     const persona = await personaPublica(admin, sol.id, acceso.persona)
     if (!persona) continue
     const c = await contenidoDeSolicitud(admin, sol.id)

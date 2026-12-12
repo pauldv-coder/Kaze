@@ -47,7 +47,9 @@ export function firmarAcceso(secreto: string, a: { solicitud: string; persona: s
   return `${datos}.${mac(secreto, datos)}`
 }
 /** `esperada.solicitud` ata la cookie a la solicitud de la URL (/aprobar/[token]): una cookie de
- *  acceso válida para otra solicitud no debe servir aquí, aunque la persona coincida. */
+ *  acceso válida para otra solicitud no debe servir aquí, aunque la persona coincida. Devuelve también `vence`
+ *  (el instante firmado, en ms): entre varias que valen, la página se queda con la que vence más tarde, la última
+ *  que firmó el servidor (Task 7.8, 7.6-N1). */
 export function leerAcceso(secreto: string, valor: string | undefined, esperada: { solicitud: string }, ahora = Date.now()) {
   exigirSecreto(secreto)
   exigirInstante(ahora)
@@ -61,7 +63,7 @@ export function leerAcceso(secreto: string, valor: string | undefined, esperada:
   if (macEsperado.length !== recibida.length || !timingSafeEqual(macEsperado, recibida)) return null
   if (Number(vence) < ahora) return null
   if (solicitud !== esperada.solicitud) return null
-  return { solicitud, persona }
+  return { solicitud, persona, vence: Number(vence) }
 }
 
 /* ---------- una sola cookie por enlace (fix round 1 de la 7.6, §6.5) ----------
@@ -88,8 +90,10 @@ export function mismoTestigo(esperado: string, recibido: unknown): boolean {
 
 /** Cuántos valores de la cookie de acceso se miran como mucho. El navegador manda primero las de ruta más larga
  *  (la nuestra, /aprobar/<token>); las que se planten desde otro subdominio con una ruta más corta van detrás, y
- *  una con la misma ruta y el dominio del apex puede ir delante: con 4 hay sitio de sobra para la nuestra. */
-export const MAX_COOKIES_ACCESO = 4
+ *  las de la misma ruta y el dominio del apex pueden ir delante: en Chromium, como mucho dos (la normal y su gemela
+ *  Partitioned); Firefox y Safari no están comprobados. Con 16 sobra sitio para la nuestra; cada valor de más cuesta
+ *  un HMAC, y Node ya acota el tamaño de la cabecera (Task 7.8, 7.6-N2). */
+export const MAX_COOKIES_ACCESO = 16
 
 /** Todos los valores de la cookie de acceso de la cabecera `cookie` cruda, en el orden en que llegan (como mucho
  *  MAX_COOKIES_ACCESO). `cookies().get()` de Next se queda con UNA (la última repetida): una cookie plantada con
