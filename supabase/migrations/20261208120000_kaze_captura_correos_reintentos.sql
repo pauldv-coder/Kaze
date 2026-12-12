@@ -2,11 +2,13 @@
 -- fix round 1). Solo cambia kaze.aprobacion_correo_reclamar (20261207120000); la tabla queda igual.
 --
 -- La clave de idempotencia del proveedor sigue siendo solicitud/clave/intentos. Lo que cambia es CUÁNDO sube `intentos`:
---   · tras un error DUDOSO (`red`: tiempo agotado, corte, 5xx o 409; el proveedor pudo haberlo aceptado) o un 429
---     (`limite`: no lo aceptó), el reintento —automático o forzado— usa el MISMO intento: si el correo sí salió, el
---     proveedor devuelve la respuesta original en vez de mandarlo otra vez (antes subía y podía duplicarlo: C-M1/A-M1);
---   · tras un rechazo SEGURO (`rechazado`: 400/422 o un destinatario no válido; `config`: 401/403 o sin configurar: no
---     salió), sube: una clave nueva no puede duplicar nada, y reusar la vieja podría repetir el rechazo guardado;
+--   · tras un error DUDOSO (`red`: tiempo agotado, corte, 5xx o un 409 de una petición con la misma clave aún en curso;
+--     el proveedor pudo haberlo aceptado) o un 429 (`limite`: no lo aceptó), el reintento —automático o forzado— usa el
+--     MISMO intento: si el correo sí salió, el proveedor devuelve la respuesta original en vez de mandarlo otra vez
+--     (antes subía y podía duplicarlo: C-M1/A-M1);
+--   · tras un rechazo SEGURO (`rechazado`: 400/422, un destinatario no válido, o un 409 por reusar la clave con OTRO
+--     cuerpo —Task 7.8, 7.8-M2—; `config`: 401/403 o sin configurar: no salió), sube: reusar la vieja repetiría el
+--     rechazo guardado (con el 409, hasta que el proveedor la olvidara, ~24 h);
 --   · forzar lo ya enviado («Reenviar») sube, pero solo si salió hace más de un minuto: si no, devuelve
 --     { error: 'espera' } sin tocar la fila (un miembro no puede mandarlo en bucle: A-M2). El minuto se cuenta desde
 --     reclamado_at (el now() de la base al reclamar ese envío), no desde enviado_at, que escribe el reloj del servidor de

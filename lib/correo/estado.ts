@@ -4,8 +4,8 @@ import { fechaCorta } from '@/lib/captura/modelo'
 
 /** Por qué no salió un correo: solo el código, nunca el cuerpo de la respuesta del proveedor.
  *  config: falta configuración (sin transporte, sin KAZE_URL, una clave de Resend inválida o un dominio sin verificar);
- *  limite: el proveedor pidió esperar (429); rechazado: no aceptó el mensaje (400/422); red: no respondió, se agotó el
- *  tiempo o devolvió otro error (409, 5xx). */
+ *  limite: el proveedor pidió esperar (429); rechazado: no aceptó el mensaje (400/422, o un 409 por reusar la clave de
+ *  idempotencia con otro cuerpo); red: no respondió, se agotó el tiempo o devolvió otro error (otro 409, 5xx). */
 export type ErrorCorreo = 'config' | 'limite' | 'rechazado' | 'red'
 export const ERRORES_CORREO: readonly ErrorCorreo[] = ['config', 'limite', 'rechazado', 'red']
 export const esErrorCorreo = (x: unknown): x is ErrorCorreo => typeof x === 'string' && (ERRORES_CORREO as readonly string[]).includes(x)

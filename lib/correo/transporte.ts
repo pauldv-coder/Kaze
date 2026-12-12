@@ -16,8 +16,10 @@ import { esErrorCorreo, type ErrorCorreo } from './estado'
    Hechos de Resend que esto usa (verificados en su documentación, ver el informe de la Task 7.6b):
    POST https://api.resend.com/emails con Authorization: Bearer; `to` admite un arreglo; `bcc`, `reply_to`, `subject`,
    `text`, `html`; responde { id }. Exige User-Agent (sin él, 403). Idempotency-Key (1–256 caracteres, 24 h): la misma
-   clave con el mismo cuerpo devuelve la respuesta original sin mandar otra vez. Límite: 10 peticiones por segundo por
-   equipo (429; también las cuotas diarias y mensuales). */
+   clave con el mismo cuerpo devuelve la respuesta original sin mandar otra vez; con OTRO cuerpo, 409
+   `invalid_idempotent_request`; mientras la original sigue en curso, 409 `concurrent_idempotent_requests` (nombres de su
+   referencia de errores, verificados en la Task 7.8). Límite: 10 peticiones por segundo por equipo (429; también las
+   cuotas diarias y mensuales). */
 
 export type { ErrorCorreo } from './estado'
 export interface Mensaje {
@@ -92,12 +94,31 @@ async function aResend(clave: string, de: string, m: Mensaje, op: { clave: strin
       return { ok: true, id: null }           // lo aceptó: se envió aunque la respuesta no se pueda leer
     }
   }
-  // Del proveedor se guarda el código, nunca el cuerpo de la respuesta.
+  // Del proveedor se guarda el código, nunca el cuerpo de la respuesta (de un 409 se mira solo el nombre del error).
+  if (r.status === 409) return { ok: false, error: (await nombreDeError(r)) === 'invalid_idempotent_request' ? 'rechazado' : 'red' }
   await r.body?.cancel().catch(() => {})
   if (r.status === 429) return { ok: false, error: 'limite' }
   if (r.status === 401 || r.status === 403) return { ok: false, error: 'config' }
   if (r.status === 400 || r.status === 422) return { ok: false, error: 'rechazado' }
-  return { ok: false, error: 'red' }            // 409 (idempotencia en curso o en conflicto), 5xx y lo demás
+  return { ok: false, error: 'red' }            // 5xx y lo demás
+}
+
+/** El `name` del error que devolvió Resend ({ statusCode, name, message }), o null. Solo para decidir el código: no se
+ *  guarda ni se anota nada del cuerpo. Un 409 `invalid_idempotent_request` (la misma clave con OTRO cuerpo: tras un error
+ *  dudoso cambió la plantilla, KAZE_URL o los informados) es un rechazo seguro: `rechazado` hace que el reclamo suba el
+ *  intento y la vuelta siguiente (o «Reenviar») use una clave nueva. Como `red` reusaba la misma y fallaba igual hasta que
+ *  Resend la olvidara, unas 24 h (Task 7.8, 7.8-M2). `concurrent_idempotent_requests` (la original sigue en curso) y lo
+ *  demás siguen siendo `red`: la misma clave, más tarde. */
+async function nombreDeError(r: Response): Promise<string | null> {
+  try {
+    const texto = await r.text()
+    if (texto.length > 10_000) return null
+    const j = JSON.parse(texto) as unknown
+    const nombre = j && typeof j === 'object' && !Array.isArray(j) ? (j as { name?: unknown }).name : undefined
+    return typeof nombre === 'string' ? nombre : null
+  } catch {
+    return null
+  }
 }
 
 /** El buzón de prueba: una línea JSON por correo. Como Resend, la misma clave de idempotencia devuelve el mismo id sin

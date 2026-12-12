@@ -878,9 +878,11 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 > - **Transporte:** Resend por `fetch` con `Idempotency-Key` (`<solicitud>/<clave>/<intento>`); `KAZE_CORREO_BUZON` (un
 >   archivo) lo reemplaza por un buzón de prueba en local y en los tests (en Vercel se ignora); sin clave, el envío falla
 >   como `config`, nunca como enviado. Las direcciones salen solo de datos del servidor.
-> - **Reintentos (fix round 1):** tras un error dudoso (tiempo agotado, corte, 5xx, 409) o un 429, el reintento usa el
->   MISMO intento (misma clave: si sí salió, Resend no lo manda otra vez); tras un rechazo seguro (400/422, 401/403, sin
->   configurar), el siguiente. Forzar lo enviado («Reenviar») sube el intento, pero solo si salió hace más de un minuto.
+> - **Reintentos (fix round 1):** tras un error dudoso (tiempo agotado, corte, 5xx, un 409 de la misma clave aún en
+>   curso) o un 429, el reintento usa el MISMO intento (misma clave: si sí salió, Resend no lo manda otra vez); tras un
+>   rechazo seguro (400/422, 401/403, sin configurar, o un 409 por la misma clave con otro cuerpo —que si no quedaría
+>   atascado ~24 h—), el siguiente. Forzar lo enviado («Reenviar») sube el intento, pero solo si salió hace más de un
+>   minuto (contado con el reloj de la base). (Revisión de seguridad de la 7.8.)
 >   Ninguna petición tiene menos de 5 s: con menos por delante, lo que falta queda debido. El aviso a los informados lleva
 >   hasta 49 en CCO (50 destinatarios con el analista); el panel dice cuántos quedan fuera.
 

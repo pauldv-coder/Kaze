@@ -13,7 +13,8 @@ import * as T from '@/lib/correo/transporte'
    - Selección: KAZE_CORREO_BUZON (un archivo) gana aunque haya clave; si no, RESEND_API_KEY; si no, `config` (en
      producción sin clave se ve como fallo, nunca como enviado).
    - Resend por fetch: la forma de la petición (endpoint, Bearer, Idempotency-Key, User-Agent, reply_to…) y el mapeo de
-     sus respuestas a un código: 429 → limite; 401/403 → config; 400/422 → rechazado; red, tiempo agotado, 409 y 5xx → red.
+     sus respuestas a un código: 429 → limite; 401/403 → config; 400/422 y el 409 de la misma clave con otro cuerpo →
+     rechazado; red, tiempo agotado, otro 409 y 5xx → red.
      Del proveedor se guarda el código, nunca el cuerpo de la respuesta. */
 
 const MENSAJE: T.Mensaje = {
@@ -170,6 +171,28 @@ describe('Resend por fetch', () => {
       expect(r).toStrictEqual({ ok: false, error })
     })
   }
+
+  // Task 7.8 (7.8-M2): de un 409 se lee SOLO el nombre del error (nombres de la referencia de errores de Resend). La misma
+  // clave con OTRO cuerpo (`invalid_idempotent_request`: tras un error dudoso cambió la plantilla, KAZE_URL o los
+  // informados) es un rechazo seguro: el reclamo sube el intento y la vuelta siguiente (o «Reenviar») usa una clave nueva.
+  // Como `red`, reusaba la misma clave y fallaba igual hasta que Resend la olvidara (24 h). La misma clave aún en curso
+  // (`concurrent_idempotent_requests`) sigue siendo `red`: la misma clave, más tarde.
+  it('409 invalid_idempotent_request → rechazado; concurrent_idempotent_requests, otro nombre o sin JSON → red', async () => {
+    const r409 = (cuerpo: string) => () => new Response(cuerpo, { status: 409, headers: { 'content-type': 'application/json' } })
+    const casos409: [string, T.ErrorCorreo][] = [
+      [JSON.stringify({ statusCode: 409, name: 'invalid_idempotent_request', message: 'detalle con re_prueba' }), 'rechazado'],
+      [JSON.stringify({ statusCode: 409, name: 'concurrent_idempotent_requests', message: 'x' }), 'red'],
+      [JSON.stringify({ statusCode: 409, name: 'resource_locked' }), 'red'],
+      [JSON.stringify({ name: ['invalid_idempotent_request'] }), 'red'],
+      [JSON.stringify(['invalid_idempotent_request']), 'red'],
+      ['invalid_idempotent_request', 'red'],
+      ['', 'red'],
+    ]
+    for (const [cuerpo, error] of casos409) {
+      respuesta = r409(cuerpo)
+      expect(await T.enviar(MENSAJE, { clave: CLAVE }), cuerpo).toStrictEqual({ ok: false, error })
+    }
+  })
 
   it('un corte de red o el tiempo agotado → red', async () => {
     respuesta = () => { throw new TypeError('fetch failed') }
