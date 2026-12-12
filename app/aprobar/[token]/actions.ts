@@ -26,6 +26,12 @@ import { despacharCorreos } from '@/lib/correo/despachar'
 // aquí no se repite.
 const secreto = () => process.env.KAZE_APROBAR_SECRETO
 
+/** El plazo de la vuelta de correos que deja una respuesta (after). La página fija maxDuration = 60 (y una Server Action
+ *  corre con el de su página): 45 s dejan margen para la respuesta y para anotar el último envío. Con los 10 s por
+ *  defecto solo ~5 servían (un envío nuevo empieza con ≥ 5 s por delante) y, al abrirse una etapa final con muchas
+ *  personas, las invitaciones de más quedaban «sin enviar» hasta que un miembro actuara (Task 7.8, 7.6b-N2). */
+const PLAZO_CORREOS_MS = 45_000
+
 /** Next reenvía a /aprobar una acción que se postea a OTRA ruta (con `x-action-forwarded`): el reenvío lo hace el
  *  servidor, así que la IP que vería esta función sería la suya y no la de quien intenta (se saltaría el tope por
  *  IP). Ninguna página nuestra la reenvía: esa cabecera es siempre un intento de rodeo. */
@@ -69,6 +75,6 @@ export async function responderAction(token: unknown, testigo: unknown, decision
     token, testigo, decision, comentario, cookie, secreto: secreto(), alResponder: s => { vuelta.solicitud = s },
   })
   const solicitud = vuelta.solicitud
-  if (r === 'ok' && solicitud) after(() => despacharCorreos(solicitud))
+  if (r === 'ok' && solicitud) after(() => despacharCorreos(solicitud, { plazoMs: PLAZO_CORREOS_MS }))
   return r === 'ok' ? { ok: true } : { ok: false, error: r }
 }

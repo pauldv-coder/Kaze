@@ -44,6 +44,12 @@ vi.mock('next/headers', () => ({
     return h
   },
 }))
+// Task 7.8 (7.6b-N2): las llamadas al despachador (con qué solicitud y qué opciones); corre el de verdad.
+const despachos = vi.hoisted(() => [] as unknown[][])
+vi.mock('@/lib/correo/despachar', async importOriginal => {
+  const real = await importOriginal<typeof import('@/lib/correo/despachar')>()
+  return { ...real, despacharCorreos: (...a: Parameters<typeof real.despacharCorreos>) => { despachos.push(a); return real.despacharCorreos(...a) } }
+})
 vi.mock('@/lib/supabase/admin', async () => {
   const { adminDb: db } = await import('./_captura')
   const sinBase = new Proxy({}, { get(_, prop) { throw new Error('tocó la base: ' + String(prop)) } })
@@ -64,6 +70,7 @@ const PERSONAS = [P('vobo', 1, 1, 'CBM-01-P3GM'), P('final', 1, 3, 'CBM-03-R4TN'
 const solicitudes: string[] = []
 beforeEach(() => {
   req.cookies.clear(); req.escritas.length = 0; req.borradas.length = 0; req.cabeceras = new Headers(); req.sinBase = false; req.despues.length = 0
+  despachos.length = 0
   vi.unstubAllEnvs()
 })
 afterEach(async () => {
@@ -360,6 +367,22 @@ describe('responderAction: los correos, después (after)', () => {
     const ls = lineas()
     expect(ls.map(l => l.para)).toEqual([['n3@ejemplo.co']])
     expect(ls[0].texto).toContain('/aprobar/' + token + '\n')
+  })
+
+  // Task 7.8 (7.6b-N2): con los 10 s por defecto solo ~5 servían (un envío nuevo empieza con ≥ 5 s por delante), y al
+  // abrirse una etapa final con muchas personas las invitaciones de más quedaban «sin enviar» hasta que un miembro
+  // actuara. La página fija maxDuration = 60 (tests/captura/max-duration.test.ts); el despacho usa 45 s.
+  it('el despacho de después tiene un plazo largo (≥ 30 s y < los 60 s de maxDuration), y es de ESA solicitud', async () => {
+    const { token, solicitud } = await enviar()
+    const t = testigoDe(SECRETO, await entrar(token, 'CBM-01-P3GM'))
+    expect(await responderAction(token, t, 'aprobado', '')).toStrictEqual({ ok: true })
+    expect(despachos).toEqual([])
+    await req.despues[0]()
+    expect(despachos).toHaveLength(1)
+    const [id, op] = despachos[0] as [string, { plazoMs?: number } | undefined]
+    expect(id).toBe(solicitud)
+    expect(op?.plazoMs).toBeGreaterThanOrEqual(30_000)
+    expect(op?.plazoMs).toBeLessThan(60_000)
   })
 
   it('sin una respuesta registrada (sesión, etapa, ya respondió, token malo): nada para después', async () => {
