@@ -75,13 +75,18 @@ const ERROR_RETIRO: Record<Exclude<ResultadoRetiro, 'ok'>, (e: string) => Texto>
 
 /** Los códigos de `reenviarCorreoAction` (Task 7.6b). `c`: qué correo («la invitación de Marta Ríos»). Fix round 1:
  *  `espera`, salió hace menos de un minuto (A-M2: el panel estaba viejo); `fallo`, el despachador falló por dentro y no
- *  lo intentó (C-M2: no es «ya no corresponde»; no cambió nada, así que no recarga). */
-type ResultadoReenvio = 'no_existe' | 'no_debido' | 'espera' | 'fallo'
+ *  lo intentó (C-M2: no es «ya no corresponde»; no cambió nada, así que no recarga). Task 7.8 (7.6b-N3): `agotado`, la
+ *  vuelta se quedó sin plazo antes de llegar a ese correo (lo mismo que `fallo`: no cambió nada); `enviando`, otro lo está
+ *  mandando (recarga: el panel dirá «Enviando…»). Copy nuevo el de `enviando`. */
+type ResultadoReenvio = 'no_existe' | 'no_debido' | 'espera' | 'fallo' | 'agotado' | 'enviando'
+const noSePudoReenviar = (c: string): Texto => ({ error: 'No se pudo reenviar ' + c + '. Vuelve a intentarlo.', recargar: false })
 const ERROR_REENVIO: Record<ResultadoReenvio, (c: string) => Texto> = {
   no_existe: c => conRecarga('No se reenvió ' + c + ': la solicitud ya no existe.'),
   no_debido: c => conRecarga('No se reenvió ' + c + ': ya no corresponde enviarlo.'),
   espera: c => conRecarga('No se reenvió ' + c + ': salió hace menos de un minuto.'),
-  fallo: c => ({ error: 'No se pudo reenviar ' + c + '. Vuelve a intentarlo.', recargar: false }),
+  fallo: noSePudoReenviar,
+  agotado: noSePudoReenviar,
+  enviando: c => conRecarga('No se reenvió ' + c + ': ya se está enviando.'),
 }
 
 /** Lo común de leer una vuelta: el corte, la excepción, los códigos de la capa (`codigos`, con `x`: el nombre o la

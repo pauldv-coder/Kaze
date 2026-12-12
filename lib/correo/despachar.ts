@@ -30,6 +30,10 @@ export interface ResultadoDespacho {
   fallo: boolean
   /** La clave forzada salió hace menos de un minuto: no se mandó otra vez (fix round 1, A-M2). */
   espera: boolean
+  /** La clave forzada se reclamó y se intentó mandar (salió, o falló al mandarse: eso lo dice su fila). false si la
+   *  vuelta se agotó antes de llegar a ella o si otro la estaba mandando: «Reenviar» no puede decir que se reenvió
+   *  (Task 7.8, 7.6b-N3). */
+  forzadaIntentada: boolean
 }
 export interface OpcionesDespacho {
   /** Reenviar esa clave aunque ya haya salido (el intento siguiente), si el estado la debe; si no, la vuelta no hace
@@ -54,7 +58,7 @@ type Persona = {
 }
 
 export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho = {}): Promise<ResultadoDespacho> {
-  const r: ResultadoDespacho = { forzado: false, enviados: [], errores: [], agotado: false, fallo: false, espera: false }
+  const r: ResultadoDespacho = { forzado: false, enviados: [], errores: [], agotado: false, fallo: false, espera: false, forzadaIntentada: false }
   if (typeof solicitudId !== 'string' || !UUID.test(solicitudId)) return r
   const inicio = Date.now()
   const plazo = op.plazoMs ?? PLAZO_MS
@@ -165,6 +169,7 @@ export async function despacharCorreos(solicitudId: string, op: OpcionesDespacho
           ? { ok: false as const, error: 'rechazado' as const }
           : await enviar(mensaje, { clave: `${solicitudId}/${d.clave}/${fila.intentos}`, plazoMs: restante })
       if (hayOrigen && mensaje) mandoAlgo = true
+      if (esForzada) r.forzadaIntentada = true
 
       const { data: anotada, error: e4 } = await admin.from('aprobacion_correos')
         .update(envio.ok

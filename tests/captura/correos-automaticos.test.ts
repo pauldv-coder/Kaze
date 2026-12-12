@@ -237,6 +237,14 @@ describe('leerReenvio: espera y fallo', () => {
     expect(leerReenvio({ ok: false, error: 'no_debido' }, 'el aviso a los informados'))
       .toMatchObject({ error: 'No se reenvió el aviso a los informados: ya no corresponde enviarlo.' })
   })
+  // Task 7.8 (7.6b-N3): la clave forzada no se llegó a intentar. `agotado` dice lo mismo que `fallo` (no cambió nada: que
+  // lo intente otra vez); `enviando`, que ya lo está mandando otro (recarga: el panel dirá «Enviando…»). Copy nuevo.
+  it('agotado: como fallo; enviando: ya se está enviando (recarga para verlo)', () => {
+    expect(leerReenvio({ ok: false, error: 'agotado' }, 'el aviso a los informados'))
+      .toEqual({ ok: false, recargar: false, error: 'No se pudo reenviar el aviso a los informados. Vuelve a intentarlo.' })
+    expect(leerReenvio({ ok: false, error: 'enviando' }, 'la invitación de Marta Ríos'))
+      .toEqual({ ok: false, recargar: true, conEstado: true, error: 'No se reenvió la invitación de Marta Ríos: ya se está enviando.' })
+  })
 })
 
 describe('lineaCorreo: lo que el panel dice de un correo', () => {

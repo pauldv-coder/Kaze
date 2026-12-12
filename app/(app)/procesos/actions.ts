@@ -301,9 +301,11 @@ async function correosTras(solicitudId: string): Promise<void> {
  * «Reenviar» un correo de la solicitud (el panel de la pestaña Aprobación): fuerza ESA clave (el intento siguiente,
  * aunque ya hubiera salido) y, en la misma vuelta, lo demás que se deba. Antes comprueba con la sesión que la solicitud
  * es visible (la clave de servicio no se usa a ciegas). Códigos: `no_existe` (la sesión no la ve), `no_debido` (el
- * estado ya no debe esa clave: el panel estaba viejo), `espera` (salió hace menos de un minuto: no se manda otra vez) y
- * `fallo` (el despachador falló por dentro antes de intentarlo; fix round 1). Que el correo no salga NO es un error de
- * la acción: responde ok y el panel dice el motivo. Si algo lanza, el genérico `NO_SE_PUDO_REENVIAR`.
+ * estado ya no debe esa clave: el panel estaba viejo), `espera` (salió hace menos de un minuto: no se manda otra vez),
+ * `fallo` (el despachador falló por dentro antes de intentarlo; fix round 1), `agotado` (la vuelta se quedó sin plazo
+ * antes de llegar a ella) y `enviando` (otro la está mandando; Task 7.8, 7.6b-N3: antes respondía ok y el aviso leía la
+ * fila vieja). Que el correo no salga al intentarlo NO es un error de la acción: responde ok y el panel dice el motivo.
+ * Si algo lanza, el genérico `NO_SE_PUDO_REENVIAR`.
  */
 export async function reenviarCorreoAction(solicitudId: unknown, clave: unknown): Promise<{ ok: true } | ErrorAccion> {
   const { supabase } = await requireMiembro()
@@ -314,6 +316,7 @@ export async function reenviarCorreoAction(solicitudId: unknown, clave: unknown)
     if (r.fallo) return { ok: false, error: 'fallo' }
     if (!r.forzado) return { ok: false, error: 'no_debido' }
     if (r.espera) return { ok: false, error: 'espera' }
+    if (!r.forzadaIntentada) return { ok: false, error: r.agotado ? 'agotado' : 'enviando' }
   } catch (e) {
     console.error('[procesos] reenviarCorreo lanzó', solicitudId, causa(e))
     return { ok: false, error: NO_SE_PUDO_REENVIAR }

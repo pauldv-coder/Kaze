@@ -408,6 +408,27 @@ describe('despacharCorreos', () => {
     expect(r.enviados).toHaveLength(2)
   })
 
+  // Task 7.8 (7.6b-N3): `forzadaIntentada` dice si la clave forzada se reclamó y se mandó (o falló al mandarse). Sin eso,
+  // «Reenviar» respondía ok cuando la vuelta se agotaba antes de llegar a ella o cuando otro la estaba mandando.
+  it('forzadaIntentada: solo si la clave forzada se reclamó y se intentó mandar', async () => {
+    const { sol, de } = await enviar([MARTA, CARLOS, ROSA])
+    const marta = 'invitacion:' + de('Marta Ríos')
+    expect(await despacharCorreos(sol, { forzar: marta, plazoMs: 4999 })).toMatchObject({ forzado: true, agotado: true, forzadaIntentada: false })
+    expect(await correos(sol)).toEqual([])
+    // Otro la está mandando (la reclamó hace < 5 min): no se reclama ni se intenta. Lo demás que se debía (Carlos) sí sale.
+    expect((await reclamar(admin, sol, marta, de('Marta Ríos'))).data).toMatchObject({ intentos: 1 })
+    const carlos = 'invitacion:' + de('Carlos Méndez')
+    expect(await despacharCorreos(sol, { forzar: marta })).toMatchObject({ forzado: true, agotado: false, forzadaIntentada: false, enviados: [carlos] })
+    // Se intenta aunque falle al mandarse (el error lo dice el panel). Carlos salió hace más de un minuto.
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol).eq('clave', carlos)
+    writeFileSync(buzon + '.fallo', 'red')
+    expect(await despacharCorreos(sol, { forzar: carlos })).toMatchObject({ forzado: true, forzadaIntentada: true, errores: [{ clave: carlos, error: 'red' }] })
+    rmSync(buzon + '.fallo')
+    expect(await despacharCorreos(sol, { forzar: carlos })).toMatchObject({ forzado: true, forzadaIntentada: true, enviados: [carlos] })
+    // Sin forzar, siempre false.
+    expect(await despacharCorreos(sol)).toMatchObject({ forzado: false, forzadaIntentada: false })
+  })
+
   // Fix round 1 (bcc > 50): 50 destinatarios en total (quien envió en `to`, hasta 49 en copia oculta); el panel dice cuántos
   // quedan fuera (notaTopeInformados).
   it('con más de 49 informados, el aviso va a los primeros 49 en copia oculta', async () => {

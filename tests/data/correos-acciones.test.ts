@@ -14,20 +14,22 @@ import { diaDelNegocio } from '@/lib/data/metrics'
    El gate y el entorno de Next se moquean como en procesos-acciones.test.ts; la base y el despachador son los de verdad,
    con el buzón de prueba (KAZE_CORREO_BUZON): ningún correo real. */
 const gate = vi.hoisted(() => ({ llamadas: 0, responder: (() => { throw new Error('gate sin configurar') }) as () => unknown }))
-const ctl = vi.hoisted(() => ({ romper: false, resultado: null as null | Record<string, unknown> }))
+const ctl = vi.hoisted(() => ({ romper: false, resultado: null as null | Record<string, unknown>, plazoMs: null as null | number }))
 vi.mock('@/lib/auth/guards', () => ({ requireMiembro: async () => { gate.llamadas++; return gate.responder() } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('server-only', () => ({}))
 vi.mock('next/navigation', () => ({ redirect: vi.fn((url: string) => { throw new Error(`NEXT_REDIRECT_SIMULADO:${url}`) }) }))
 // `romper`: el despachador lanza (no debería: atrapa todo; esto prueba que la acción tampoco depende de eso). `resultado`:
-// responde eso sin despachar (los casos `fallo` y `espera`, que la base no da a pedido).
+// responde eso sin despachar (los casos `fallo` y `espera`, que la base no da a pedido). `plazoMs`: el despachador de
+// verdad, con ese plazo en vez del de la acción (Task 7.8, 7.6b-N3: una vuelta que se agota antes de la clave forzada).
 vi.mock('@/lib/correo/despachar', async orig => {
   const real = await orig<typeof import('@/lib/correo/despachar')>()
   return {
     ...real,
-    despacharCorreos: (...a: Parameters<typeof real.despacharCorreos>) => (ctl.romper
+    despacharCorreos: (...[id, op]: Parameters<typeof real.despacharCorreos>) => (ctl.romper
       ? Promise.reject(new Error('roto'))
-      : ctl.resultado ? Promise.resolve(ctl.resultado as unknown as Awaited<ReturnType<typeof real.despacharCorreos>>) : real.despacharCorreos(...a)),
+      : ctl.resultado ? Promise.resolve(ctl.resultado as unknown as Awaited<ReturnType<typeof real.despacharCorreos>>)
+        : real.despacharCorreos(id, ctl.plazoMs === null ? op : { ...op, plazoMs: ctl.plazoMs })),
   }
 })
 
@@ -50,7 +52,7 @@ beforeAll(async () => {
 })
 afterAll(() => limpiarProcesos(admin))
 beforeEach(() => {
-  gate.llamadas = 0; ctl.romper = false; ctl.resultado = null
+  gate.llamadas = 0; ctl.romper = false; ctl.resultado = null; ctl.plazoMs = null
   dir = mkdtempSync(path.join(tmpdir(), 'kaze-correos-acc-'))
   buzon = path.join(dir, 'buzon.jsonl')
   vi.stubEnv('KAZE_CORREO_BUZON', buzon)
@@ -216,6 +218,42 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'espera' })
     ctl.resultado = { forzado: false, fallo: false, espera: false, enviados: [], errores: [], agotado: false }
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'no_debido' })
+  })
+
+  // Task 7.8 (7.6b-N3): la acción respondía ok cuando la clave forzada ni se intentó, y el aviso leía la fila vieja
+  // («Se reenvió …» sobre el envío de antes). Ahora solo es ok si la clave forzada se reclamó y se mandó (o falló al
+  // mandarse: eso lo dice el panel).
+  it('si la vuelta se agota antes de llegar a la clave forzada: agotado, no ok, y no se manda nada', async () => {
+    const { sol, de } = await enviada()
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
+    comoMiembro()
+    ctl.plazoMs = 4999
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'agotado' })
+    expect(lineas()).toHaveLength(2)
+    expect((await correos(sol)).find(c => c.clave === 'invitacion:' + de('Marta'))).toMatchObject({ estado: 'enviado', intentos: 1 })
+  })
+
+  it('si otro la está mandando (reclamo de hace < 5 min): enviando, no ok, y no se manda nada', async () => {
+    const { sol, de } = await enviada()
+    const { error } = await admin.from('aprobacion_correos').update({ estado: 'reclamado', reclamado_at: new Date().toISOString() })
+      .eq('solicitud_id', sol).eq('clave', 'invitacion:' + de('Marta'))
+    if (error) throw error
+    comoMiembro()
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'enviando' })
+    expect(lineas()).toHaveLength(2)
+  })
+
+  it('el resultado del despachador: sin la clave forzada intentada no es ok (agotado si se acabó el plazo; si no, enviando)', async () => {
+    const { sol, de } = await enviada()
+    comoMiembro()
+    const base = { forzado: true, fallo: false, espera: false, enviados: [], errores: [] }
+    ctl.resultado = { ...base, agotado: true, forzadaIntentada: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'agotado' })
+    ctl.resultado = { ...base, agotado: false, forzadaIntentada: false }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'enviando' })
+    // Se intentó (y se agotó después, con lo demás): ok; el panel dice cómo terminó.
+    ctl.resultado = { ...base, agotado: true, forzadaIntentada: true }
+    expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
   })
 
   it('si el despachador lanzara: el genérico, devuelto (no lanzado)', async () => {
