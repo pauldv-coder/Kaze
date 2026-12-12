@@ -58,7 +58,7 @@ describe('selección del transporte', () => {
     const lineas = readFileSync(buzon, 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(lineas).toHaveLength(1)
     expect(lineas[0]).toMatchObject({
-      idempotencia: CLAVE, de: 'Kaze <notificaciones@ventosolutions.ca>', para: ['marta@ejemplo.co'], responderA: 'carmen@cota.test',
+      idempotencia: CLAVE, de: 'Kaze <info@ventosolutions.ca>', para: ['marta@ejemplo.co'], responderA: 'carmen@cota.test',
       asunto: MENSAJE.asunto, texto: MENSAJE.texto, html: MENSAJE.html,
     })
     expect(r.ok && r.id).toBe(lineas[0].id)
@@ -131,7 +131,7 @@ describe('Resend por fetch', () => {
     expect(h.get('user-agent')).toMatch(/^kaze\//)
     expect(init.signal).toBeInstanceOf(AbortSignal)
     expect(JSON.parse(String(init.body))).toStrictEqual({
-      from: 'Kaze <notificaciones@ventosolutions.ca>', to: ['marta@ejemplo.co'], bcc: ['diego@ejemplo.co', 'laura@ejemplo.co'],
+      from: 'Kaze <info@ventosolutions.ca>', to: ['marta@ejemplo.co'], bcc: ['diego@ejemplo.co', 'laura@ejemplo.co'],
       reply_to: 'carmen@cota.test', subject: MENSAJE.asunto, text: MENSAJE.texto, html: MENSAJE.html,
     })
   })

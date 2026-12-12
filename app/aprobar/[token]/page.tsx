@@ -18,6 +18,9 @@ import { FormCodigo } from './_components/form-codigo'
 import { TuRespuesta } from './_components/tu-respuesta'
 import { Contenido } from './_components/contenido'
 
+// Correos automáticos de la aprobación; 60 s cabe en el plan Hobby de Vercel con o sin Fluid Compute.
+export const maxDuration = 60
+
 export const metadata: Metadata = { title: 'Kaze · Solicitud de aprobación', robots: { index: false, follow: false }, referrer: 'no-referrer' }
 
 const MENSAJES = {

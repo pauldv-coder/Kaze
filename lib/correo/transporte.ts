@@ -29,7 +29,7 @@ export interface Mensaje {
 export type ResultadoEnvio = { ok: true; id: string | null } | { ok: false; error: ErrorCorreo }
 
 const ENDPOINT = 'https://api.resend.com/emails'
-const REMITENTE = 'Kaze <notificaciones@ventosolutions.ca>'
+const REMITENTE = 'Kaze <info@ventosolutions.ca>'
 /** El tope de una petición: el despachador corre dentro de una acción y no espera más que esto por un correo. */
 const TOPE_PETICION_MS = 8000
 /** El piso de una petición: con menos, se cortaría aunque Resend la recibiera (un «no respondió» que sí salió). El

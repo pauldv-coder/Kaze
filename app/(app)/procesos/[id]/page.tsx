@@ -12,6 +12,9 @@ import '../captura.css'
 // [0-9a-f-]{36} deja pasar '-'.repeat(36), que la base rechaza con 22P02: un 500 en vez de un 404.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+// Correos automáticos de la aprobación (las acciones esperan hasta ~12 s); 60 s cabe en el plan Hobby de Vercel con o sin Fluid Compute.
+export const maxDuration = 60
+
 export default async function ProcesoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   if (!UUID.test(id)) notFound()

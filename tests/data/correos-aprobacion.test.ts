@@ -258,7 +258,7 @@ describe('despacharCorreos', () => {
     const [l, ...resto] = lineas()
     expect(resto).toEqual([])
     expect(l).toMatchObject({
-      idempotencia: `${sol}/invitacion:${de('Marta Ríos')}/1`, de: 'Kaze <notificaciones@ventosolutions.ca>',
+      idempotencia: `${sol}/invitacion:${de('Marta Ríos')}/1`, de: 'Kaze <info@ventosolutions.ca>',
       para: ['marta.rios@ejemplo.co'], responderA: 'carmen@cota.test',
       asunto: 'Visto bueno: TEST · Conciliación bancaria mensual (As-Is v1)',
     })
