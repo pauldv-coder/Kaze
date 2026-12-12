@@ -73,7 +73,11 @@ test('en revisión, «Enviar correo» lleva el enlace de la solicitud, el códig
 
   const gmail = await m.getByRole('link', { name: 'Abrir en Gmail' }).getAttribute('href')
   expect(gmail!.startsWith('https://mail.google.com/mail/?view=cm&fs=1&to=e2e%40ejemplo.co&su=')).toBe(true)
-  expect(new URLSearchParams(gmail!.split('?')[1]).get('body')).toContain('1. Abre este enlace: ' + enlace + '\n')
+  // Task 7.7 (K3): el asunto va codificado como en el prototipo (espacios como %20, no «+»; los paréntesis, tal cual).
+  expect(gmail).toContain('&su=Visto%20bueno%3A%20E2E%20%C2%B7%20Correos%20invitaci%C3%B3n%20(As-Is%20v1)&')
+  const cuerpoGmail = new URLSearchParams(gmail!.split('?')[1]).get('body')
+  expect(cuerpoGmail).toContain('1. Abre este enlace: ' + enlace + '\n')
+  expect(cuerpoGmail).toContain('2. Escribe tu código: CBM-01-P3GM\n')
   const outlook = await m.getByRole('link', { name: 'Abrir en Outlook' }).getAttribute('href')
   expect(outlook!.startsWith('https://outlook.office.com/mail/deeplink/compose?to=e2e%40ejemplo.co&subject=')).toBe(true)
   for (const l of await m.getByRole('link').all()) {

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import {
-  borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, enviarPersonasE2E, estadoSolicitudE2E, personasE2E, responderE2E,
-  secretosDeSolicitudE2E, tokenE2E,
+  borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, enviarPersonasE2E, estadoSolicitudE2E, leerProcesoE2E, personasE2E,
+  responderE2E, secretosDeSolicitudE2E, tokenE2E,
 } from './_datos'
 
 /* Tasks 7.5 y 7.6 · /aprobar/[token] en el navegador, sin sesión de Kaze (spec §6.3–§6.5). Lo que es de estas
@@ -54,6 +54,11 @@ test('sin sesión abre, con noindex, sin marcos ni referer, y sin código no se 
   expect(html).toMatch(/<meta name="robots" content="noindex, nofollow"/)
   expect(html).toMatch(/<meta name="referrer" content="no-referrer"/)
   expect(html).toContain('Escribe el código que llegó en tu correo.')
+  // Task 7.7 · Leer exige código: ni las secciones ni los nombres de las actividades (la página ya se pintó: arriba).
+  const { versiones } = (await leerProcesoE2E(id!)).documento as { versiones: { asis: { actividades: Record<string, { nombre: string }> } } }
+  const actividades = Object.values(versiones.asis.actividades).map(a => a.nombre)
+  expect(actividades.length).toBeGreaterThan(0)
+  for (const t of ['En pocas palabras', 'SIPOC', ...actividades]) expect(html, t).not.toContain(t)
   // Ni el nombre del proceso: sin un código válido la página no tiene nada de él.
   expect(html).not.toContain(nombre)
   expect(html).not.toContain('data:image/svg+xml')
@@ -91,7 +96,11 @@ test('Marta escribe su código, lee el proceso y da su visto bueno', async ({ pa
   // El contenido, en su orden, y el diagrama como <img> con data URL, con zoom.
   await expect(page.getByRole('heading', { level: 1, name: nombre })).toBeVisible()
   const titulos = await page.locator('.apr-hoja h2').allTextContents()
-  expect(titulos.slice(0, 4)).toEqual(['En pocas palabras', 'SIPOC', 'Diagrama', 'El proceso paso a paso'])
+  expect(titulos).toEqual(['En pocas palabras', 'SIPOC', 'Diagrama', 'El proceso paso a paso', 'Formatos'])
+  // Task 7.7 (L3): el alcance va con «En pocas palabras», y los formatos, con su código y versión (sin los archivos).
+  await expect(page.locator('#resumen h3')).toHaveText('Alcance')
+  await expect(page.locator('#resumen')).toContainText(/cuentas corrientes y de ahorro en pesos/i)
+  await expect(page.locator('.apr-formatos li').filter({ hasText: 'FT-CON-01 · Formato de conciliación bancaria (v3)' })).toHaveCount(1)
   const img = page.getByRole('img', { name: 'Diagrama del proceso' })
   await expect(img).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/)
   expect(await page.locator('.apr-hoja svg').count()).toBe(0)

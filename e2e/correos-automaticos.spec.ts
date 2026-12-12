@@ -1,8 +1,9 @@
-import { test, expect, type Browser, type Page } from '@playwright/test'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { test, expect, type Page } from '@playwright/test'
+import { rmSync, writeFileSync } from 'node:fs'
 import {
   borrarProcesoE2E, crearProcesoE2E, enviarConVoboE2E, enviarPersonasE2E, solicitudesE2E, tokenE2E,
 } from './_datos'
+import { BUZON, lineasDe, responderPorEnlace, salidas } from './_aprobar'
 
 /* Task 7.6b · Los correos automáticos de la aprobación (§6.8 enmendado), de punta a punta contra `next start` con el
    buzón de prueba (KAZE_CORREO_BUZON, el mismo archivo en el servidor y aquí: playwright.config.ts): ningún correo real.
@@ -15,7 +16,6 @@ import {
    Cada prueba crea su proceso y lo borra con sus solicitudes; del buzón se leen solo las líneas de su solicitud. Corre en
    los dos proyectos. */
 
-const BUZON = process.env.KAZE_CORREO_BUZON!
 const FALLO = BUZON + '.fallo'
 
 let id: string | null = null
@@ -24,13 +24,6 @@ test.afterEach(async () => {
   if (id) await borrarProcesoE2E(id)
   id = null
 })
-
-type Linea = { idempotencia: string; para: string[]; cco?: string[]; responderA?: string; asunto: string; texto: string; html: string }
-/** Las líneas del buzón de esa solicitud (la clave de idempotencia empieza por su id). */
-const lineasDe = (sol: string): Linea[] => (existsSync(BUZON) ? readFileSync(BUZON, 'utf8') : '').split('\n').filter(Boolean)
-  .map(l => JSON.parse(l) as Linea).filter(l => l.idempotencia.startsWith(sol + '/'))
-/** Lo que ya salió de esa solicitud, como «asunto → destinatarios». */
-const salidas = (sol: string) => lineasDe(sol).map(l => l.asunto.split(':')[0] + ' → ' + l.para.join(','))
 
 const panel = (page: Page) => page.locator('.kz-appr')
 const fila = (page: Page, nombre: string) => panel(page).locator('.kz-appr__item').filter({ hasText: nombre })
@@ -42,27 +35,6 @@ const ENVIADO = /^Correo enviado · \d{1,2} [a-z]{3} \d{4}$/
 async function abrirAprobacion(page: Page, procesoId: string) {
   await page.goto(`/procesos/${procesoId}?tab=aprobacion`)
   await expect(panel(page).or(page.getByRole('heading', { name: 'Enviar As-Is v1 a revisión' }))).toBeVisible()
-}
-
-/** Quien aprueba, en un navegador sin la sesión de Kaze: escribe su código y responde. */
-async function responderPorEnlace(browser: Browser, token: string, codigo: string, respuesta: 'vobo' | 'aprueba' | { cambios: string }) {
-  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
-  try {
-    const page = await ctx.newPage()
-    await page.goto('/aprobar/' + token)
-    await page.getByRole('textbox', { name: 'Tu código' }).fill(codigo)
-    await page.getByRole('button', { name: 'Continuar' }).click()
-    if (respuesta === 'vobo') await page.getByRole('radio', { name: 'Estoy de acuerdo: doy mi visto bueno' }).check()
-    else if (respuesta === 'aprueba') await page.getByRole('radio', { name: 'Estoy de acuerdo: apruebo el proceso' }).check()
-    else {
-      await page.getByRole('radio', { name: 'Pido cambios' }).check()
-      await page.getByRole('textbox', { name: '¿Qué hay que cambiar?' }).fill(respuesta.cambios)
-    }
-    await page.getByRole('button', { name: 'Enviar mi respuesta' }).click()
-    await expect(page.locator('aside.apr-responder .apr-listo')).toContainText('Tu respuesta quedó registrada el ')
-  } finally {
-    await ctx.close()
-  }
 }
 
 test('al enviar a revisión salen solas las invitaciones del visto bueno, con su enlace y su código; el panel dice «Correo enviado»', async ({ page, baseURL }) => {

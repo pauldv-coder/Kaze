@@ -360,6 +360,18 @@ export async function estadoSolicitudE2E(solicitud: string): Promise<string> {
 
 /* ---------- la página pública /aprobar/[token] (Task 7.6) ---------- */
 
+/** Borra los intentos de código fallidos de las solicitudes del proceso (`aprobacion_intentos`, Task 7.7). El tope por IP
+ *  cuenta por proceso y la IP de las pruebas es siempre la misma (`next start` en local): quien prueba el tope limpia en
+ *  su `afterEach`, antes de borrar el proceso (que también se los llevaría en cascada). */
+export async function borrarIntentosE2E(procesoId: string): Promise<void> {
+  const db = adminDb()
+  const { data, error } = await db.from('aprobacion_solicitudes').select('id').eq('proceso_id', procesoId)
+  if (error) throw error
+  if (!data.length) return
+  const r = await db.from('aprobacion_intentos').delete().in('solicitud_id', data.map(s => s.id))
+  if (r.error) throw r.error
+}
+
 /** Lo que nunca debe llegar al navegador de quien aprueba: el id de la solicitud, los ids, códigos (con y sin
  *  guiones), hashes y correos de sus personas, y el correo de quien envió. */
 export async function secretosDeSolicitudE2E(solicitud: string): Promise<string[]> {
