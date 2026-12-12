@@ -15,11 +15,11 @@ test.use({ storageState: { cookies: [], origins: [] } })
 
 let id: string | null = null
 test.afterEach(async () => {
-  if (id) {
-    await borrarIntentosE2E(id)
-    await borrarProcesoE2E(id)
-  }
+  if (!id) return
+  const procesoId = id
   id = null
+  // El proceso se borra aunque falle el borrado de los intentos (que el borrado del proceso también se lleva en cascada).
+  try { await borrarIntentosE2E(procesoId) } finally { await borrarProcesoE2E(procesoId) }
 })
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"><rect x="10" y="10" width="380" height="180" fill="#ffffff" stroke="#111111"/></svg>'

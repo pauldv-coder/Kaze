@@ -60,6 +60,9 @@ test('K4·K5·K6 · la final se abre con el último visto bueno (y solo entonces
   await actualizar(page).click()
   await expect(estadoCabecera(page)).toHaveText('Cambios solicitados')
   await expect(fila(page, 'Laura Gómez')).toContainText(pedido)
+  // Su aviso a quien envió sale en el `after()` de /aprobar: se espera a que llegue antes de fotografiar el buzón de la
+  // ronda 1 (si no, podría caer durante el reenvío y parecer un correo de más a la ronda vieja).
+  await expect.poll(() => salidas(r1.id)).toContain('Cambios pedidos → carmen@cota.test')
 
   // K6 · «Enviar de nuevo a revisión»: la ronda 2, con las mismas personas, todas pendientes.
   await expect(page.getByRole('heading', { name: 'Enviar de nuevo As-Is v1 a revisión' })).toBeVisible()
@@ -84,13 +87,16 @@ test('K4·K5·K6 · la final se abre con el último visto bueno (y solo entonces
   }
   expect(salidas(r1.id)).toEqual(ronda1)
 
-  // El enlace viejo ya no sirve: solo el mensaje de la ronda cerrada. El nuevo, con el mismo código, sí.
+  // El enlace viejo ya no sirve: solo el mensaje de la ronda cerrada, sin el proceso. El nuevo, con el mismo código, sí.
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
   try {
     const marta = await ctx.newPage()
     await marta.goto('/aprobar/' + token1)
     await expect(marta.getByRole('status')).toHaveText('Esta ronda se cerró porque alguien pidió cambios. Te llegará un enlace nuevo.')
     await expect(marta.getByRole('textbox', { name: 'Tu código' })).toHaveCount(0)
+    await expect(marta.getByRole('heading', { level: 1 })).toHaveCount(0)
+    const html = await marta.content()
+    for (const t of [nombre, 'En pocas palabras', 'SIPOC', 'data:image/svg+xml']) expect(html, t).not.toContain(t)
     await marta.goto('/aprobar/' + token2)
     await marta.getByRole('textbox', { name: 'Tu código' }).fill('CBM-01-P3GM')
     await marta.getByRole('button', { name: 'Continuar' }).click()
