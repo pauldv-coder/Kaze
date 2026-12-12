@@ -8,7 +8,10 @@
 --   · tras un rechazo SEGURO (`rechazado`: 400/422 o un destinatario no válido; `config`: 401/403 o sin configurar: no
 --     salió), sube: una clave nueva no puede duplicar nada, y reusar la vieja podría repetir el rechazo guardado;
 --   · forzar lo ya enviado («Reenviar») sube, pero solo si salió hace más de un minuto: si no, devuelve
---     { error: 'espera' } sin tocar la fila (un miembro no puede mandarlo en bucle: A-M2).
+--     { error: 'espera' } sin tocar la fila (un miembro no puede mandarlo en bucle: A-M2). El minuto se cuenta desde
+--     reclamado_at (el now() de la base al reclamar ese envío), no desde enviado_at, que escribe el reloj del servidor de
+--     la app: con más de un minuto de desfase entre los dos relojes, el enfriamiento desaparecía o se alargaba (Task 7.8,
+--     7.6b-N4). Un envío se anota a lo sumo ~8 s después de reclamarse.
 -- Un reclamo en curso (< 5 min) sigue sin tomarse, ni forzando; uno vencido, con el mismo intento.
 create or replace function kaze.aprobacion_correo_reclamar(p_solicitud uuid, p_clave text, p_persona uuid, p_forzar boolean)
 returns jsonb
@@ -59,7 +62,7 @@ begin
           intentos = intentos + (case when v_fila.error in ('rechazado', 'config') then 1 else 0 end)
       where id = v_fila.id returning * into v_fila;
   elsif v_fila.estado = 'enviado' and p_forzar then
-    if v_fila.enviado_at > now() - interval '1 minute' then return jsonb_build_object('error', 'espera'); end if;
+    if v_fila.reclamado_at > now() - interval '1 minute' then return jsonb_build_object('error', 'espera'); end if;
     update kaze.aprobacion_correos
       set estado = 'reclamado', error = null, intentos = intentos + 1, reclamado_at = now()
       where id = v_fila.id returning * into v_fila;

@@ -89,6 +89,12 @@ async function correos(sol: string) {
   return data
 }
 const hoy = () => diaDelNegocio(new Date())
+/** Una fila enviada que salió hace `s` segundos: el enfriamiento de «Reenviar» se cuenta desde reclamado_at (el reloj de
+ *  la base; Task 7.8, 7.6b-N4), así que se atrasan los dos. */
+const salioHace = (s: number) => {
+  const t = new Date(Date.now() - s * 1000).toISOString()
+  return { reclamado_at: t, enviado_at: t }
+}
 
 describe('enviarARevisionAction y registrarManualAction: los correos salen después, y la acción los espera', () => {
   it('al enviar: las invitaciones de la etapa que se abre, con el enlace de ESA solicitud; recargar trae su estado', async () => {
@@ -188,7 +194,7 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
     // Acaba de salir: otra vez enseguida es `espera`, sin mandar nada.
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'espera' })
     expect(lineas()).toHaveLength(2)
-    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update(salioHace(61)).eq('solicitud_id', sol)
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
     expect(lineas()).toHaveLength(3)
     expect((await correos(sol)).find(c => c.clave === 'invitacion:' + de('Marta'))).toMatchObject({ estado: 'enviado', intentos: 2 })
@@ -199,7 +205,7 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
 
   it('un fallo del correo al reenviar tampoco es un error de la acción: responde ok y el panel dice el error', async () => {
     const { sol, de } = await enviada()
-    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update(salioHace(61)).eq('solicitud_id', sol)
     writeFileSync(buzon + '.fallo', 'red')
     comoMiembro()
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: true })
@@ -225,7 +231,7 @@ describe('reenviarCorreoAction («Reenviar»)', () => {
   // mandarse: eso lo dice el panel).
   it('si la vuelta se agota antes de llegar a la clave forzada: agotado, no ok, y no se manda nada', async () => {
     const { sol, de } = await enviada()
-    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update(salioHace(61)).eq('solicitud_id', sol)
     comoMiembro()
     ctl.plazoMs = 4999
     expect(await reenviarCorreoAction(sol, 'invitacion:' + de('Marta'))).toEqual({ ok: false, error: 'agotado' })

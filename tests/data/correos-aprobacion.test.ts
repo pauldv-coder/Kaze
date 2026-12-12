@@ -83,6 +83,12 @@ async function responder(sol: string, persona: string, decision: 'aprobado' | 'c
   if (error) throw error
   if (data !== 'ok') throw new Error('aprobacion_registrar: ' + JSON.stringify(data))
 }
+/** Una fila enviada que salió hace `s` segundos: el enfriamiento del forzado se cuenta desde reclamado_at (el reloj de la
+ *  base; Task 7.8, 7.6b-N4), así que se atrasan los dos. */
+const salioHace = (s: number) => {
+  const t = new Date(Date.now() - s * 1000).toISOString()
+  return { reclamado_at: t, enviado_at: t }
+}
 const reclamar = (db: DB, p_solicitud: string, p_clave: string, p_persona: string | null, p_forzar = false) =>
   db.rpc('aprobacion_correo_reclamar', { p_solicitud, p_clave, p_persona: p_persona as never, p_forzar })
 async function correos(sol: string) {
@@ -160,16 +166,32 @@ describe('aprobacion_correo_reclamar', () => {
   it('lo enviado no se reclama sin forzar; forzando, solo si salió hace más de un minuto (si no, espera), con el intento siguiente', async () => {
     const { sol, de } = await enviar()
     const clave = 'invitacion:' + de('Marta Ríos')
-    const hace = (s: number) => new Date(Date.now() - s * 1000).toISOString()
     await reclamar(admin, sol, clave, de('Marta Ríos'))
-    await admin.from('aprobacion_correos').update({ estado: 'enviado', enviado_at: hace(50) }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update({ estado: 'enviado', ...salioHace(50) }).eq('solicitud_id', sol)
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'))).data).toBeNull()
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toEqual({ error: 'espera' })
     expect(await correos(sol)).toMatchObject([{ estado: 'enviado', intentos: 1 }])
-    await admin.from('aprobacion_correos').update({ enviado_at: hace(70) }).eq('solicitud_id', sol)
+    await admin.from('aprobacion_correos').update(salioHace(70)).eq('solicitud_id', sol)
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'))).data).toBeNull()
     expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toMatchObject({ intentos: 2 })
     expect(await correos(sol)).toMatchObject([{ estado: 'reclamado', intentos: 2, enviado_at: expect.any(String) }])
+  })
+
+  // Task 7.8 (7.6b-N4): el enfriamiento se mide con el reloj de la BASE (reclamado_at, que pone su now() al reclamar el
+  // envío), no con enviado_at, que escribe el reloj de Node: con más de un minuto de desfase entre los dos, el
+  // enfriamiento desaparecía o se alargaba.
+  it('el enfriamiento del forzado cuenta desde reclamado_at (reloj de la base), no desde enviado_at (reloj de Node)', async () => {
+    const { sol, de } = await enviar()
+    const clave = 'invitacion:' + de('Marta Ríos')
+    const hace = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+    await reclamar(admin, sol, clave, de('Marta Ríos'))
+    // Node adelantado: dice que salió hace 2 min, pero la base lo reclamó ahora mismo.
+    await admin.from('aprobacion_correos').update({ estado: 'enviado', enviado_at: hace(120), reclamado_at: new Date().toISOString() }).eq('solicitud_id', sol)
+    expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toEqual({ error: 'espera' })
+    expect(await correos(sol)).toMatchObject([{ estado: 'enviado', intentos: 1 }])
+    // Node atrasado: dice que salió ahora, pero la base lo reclamó hace 70 s.
+    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() + 120_000).toISOString(), reclamado_at: hace(70) }).eq('solicitud_id', sol)
+    expect((await reclamar(admin, sol, clave, de('Marta Ríos'), true)).data).toMatchObject({ intentos: 2 })
   })
 
   // Fix round 1 (C-M1/A-M1): la clave de idempotencia es solicitud/clave/intentos. Tras un error dudoso (`red`: tiempo
@@ -372,7 +394,7 @@ describe('despacharCorreos', () => {
     const marta = 'invitacion:' + de('Marta Ríos')
     expect(await despacharCorreos(sol, { forzar: marta })).toMatchObject({ forzado: true, espera: true, fallo: false, enviados: [], errores: [] })
     expect(lineas()).toHaveLength(2)
-    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol).eq('clave', marta)
+    await admin.from('aprobacion_correos').update(salioHace(61)).eq('solicitud_id', sol).eq('clave', marta)
     const r = await despacharCorreos(sol, { forzar: marta })
     expect(r).toMatchObject({ forzado: true, espera: false, fallo: false, enviados: [marta] })
     expect(lineas().map(l => l.idempotencia)).toContain(`${sol}/${marta}/2`)
@@ -420,7 +442,7 @@ describe('despacharCorreos', () => {
     const carlos = 'invitacion:' + de('Carlos Méndez')
     expect(await despacharCorreos(sol, { forzar: marta })).toMatchObject({ forzado: true, agotado: false, forzadaIntentada: false, enviados: [carlos] })
     // Se intenta aunque falle al mandarse (el error lo dice el panel). Carlos salió hace más de un minuto.
-    await admin.from('aprobacion_correos').update({ enviado_at: new Date(Date.now() - 61_000).toISOString() }).eq('solicitud_id', sol).eq('clave', carlos)
+    await admin.from('aprobacion_correos').update(salioHace(61)).eq('solicitud_id', sol).eq('clave', carlos)
     writeFileSync(buzon + '.fallo', 'red')
     expect(await despacharCorreos(sol, { forzar: carlos })).toMatchObject({ forzado: true, forzadaIntentada: true, errores: [{ clave: carlos, error: 'red' }] })
     rmSync(buzon + '.fallo')
