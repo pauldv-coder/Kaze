@@ -366,6 +366,7 @@ solicitud y serializa sus intentos por proceso (§6.5).
   - inserta la solicitud y las personas;
   - hace `rev = rev + 1`, para que un autoguardado atrasado choque (§6.1), y `ultimo_guardado = null`
     (§5.3).
+  - `lock_timeout = 2s` (revisión de seguridad de la 7.8).
 - `aprobacion_identificar(token, codigo_hash, ip_hash)`: aplica los límites por proceso y registra el
   intento fallido (§6.5). Devuelve la persona o el motivo del rechazo. `lock_timeout = 2s`.
 - `aprobacion_registrar(solicitud, persona, decision, comentario, via, registrada_por, fecha)`:
@@ -376,9 +377,9 @@ solicitud y serializa sus intentos por proceso (§6.5).
   - registra la respuesta (`respondida_at` = la fecha declarada o ahora; `registrada_at` = ahora,
     siempre) y recalcula el estado de la solicitud.
   - La usan la página pública y el registro a mano. `lock_timeout = 2s`.
-- `aprobacion_retirar(solicitud)`: la solicitud pasa de `revision` a `retirada`.
+- `aprobacion_retirar(solicitud)`: la solicitud pasa de `revision` a `retirada`. `lock_timeout = 2s`.
 - `crear_version_siguiente(proceso, version, rev, p_tobe)`:
-  - bloquea el proceso;
+  - bloquea el proceso (`lock_timeout = 2s`, revisión de seguridad de la 7.8);
   - solo procede si el estado derivado de esa versión es `revision` o `aprobado` (si no, `estado`);
   - si hay una solicitud abierta de esa versión, la pasa a `retirada` (así lo hace el prototipo desde
     «en revisión»);

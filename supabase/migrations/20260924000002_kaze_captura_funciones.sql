@@ -293,10 +293,13 @@ end $$;
 -- una petición colgada (el authenticator de PostgREST trae lock_timeout = 8s). identificar no bloquea la
 -- solicitud, pero puede esperar el advisory lock de su proceso y, al grabar un fallido, la FK si alguien
 -- tiene la solicitud con un bloqueo de clave. retirar bloquea la solicitud como registrar (fix round 1 de
--- la 7.2–7.4, A-M8).
+-- la 7.2–7.4, A-M8). enviar y crear_version_siguiente bloquean el proceso (for update): tampoco esperan
+-- más (revisión de seguridad de la 7.8, 7.3); la capa lanza y la acción devuelve su genérico.
+alter function kaze.aprobacion_enviar(uuid, text, integer, boolean, text, jsonb, text, text, text, uuid, jsonb) set lock_timeout = '2s';
 alter function kaze.aprobacion_identificar(text, text, text) set lock_timeout = '2s';
 alter function kaze.aprobacion_registrar(uuid, uuid, text, text, text, uuid, timestamptz) set lock_timeout = '2s';
 alter function kaze.aprobacion_retirar(uuid) set lock_timeout = '2s';
+alter function kaze.crear_version_siguiente(uuid, text, integer, jsonb) set lock_timeout = '2s';
 
 revoke execute on function
   kaze.aprobacion_enviar(uuid, text, integer, boolean, text, jsonb, text, text, text, uuid, jsonb),

@@ -508,6 +508,24 @@ describe('bloqueos: identificar no espera a quien cambia la solicitud; lock_time
     expect(await estado(s)).toBe('revision')
   }, 15_000)
 
+  // Task 7.8 (7.3): aprobacion_enviar y crear_version_siguiente bloquean el PROCESO (for update) y tampoco esperan más de
+  // 2 s; sin su `set lock_timeout`, les tocaban los 8 s del authenticator (aquí, hasta que la retenida termina, y
+  // después entraban). La capa lanza y la acción devuelve su genérico, como con retirar.
+  it.each(['aprobacion_enviar', 'crear_version_siguiente'])('%s con el proceso retenido en otra transacción: 55P03 en ~2 s, y nada cambió', async fn => {
+    const p = await crearProcesoPrueba()
+    const retenida = retener(`select 1 from kaze.procesos where id = '${p.id}' for update`, 5)
+    await retenida.listo
+    const r = await cronometrar(fn === 'aprobacion_enviar'
+      ? adminDb().rpc('aprobacion_enviar', argsEnviar(p.id, p.rev))
+      : adminDb().rpc('crear_version_siguiente', { p_proceso: p.id, p_version: 'asis', p_rev: p.rev, p_tobe: null as never }))
+    await retenida.fin
+    expect(r.r.error?.code).toBe('55P03')
+    expect(r.ms).toBeGreaterThanOrEqual(1900)
+    expect(r.ms).toBeLessThan(4000)
+    expect(await solicitudesDe(p.id)).toBe(0)
+    expect((await proceso(p.id)).rev).toBe(p.rev)
+  }, 15_000)
+
   it('caso residual, un bloqueo de CLAVE (for update directo; también lo toma un delete): el código bueno entra enseguida, pero el intento fallido espera su FK → 55P03 en ~2 s y no queda grabado', async () => {
     const p = await crearProcesoPrueba(); const { r, token } = await enviar(p.id, p.rev)
     const s = r.solicitud as string, marta = await personaPorCodigo(s, 'CBM-01-P3GM')
@@ -705,8 +723,9 @@ describe('invariante: nada toma un bloqueo de clave sobre aprobacion_solicitudes
   })
   // Fix round 1 de la 7.2–7.4 (A-M8): la migración (editada en su sitio: no está en producción) lleva el tope de 2 s
   // también para retirar; la prueba de bloqueos de arriba lo mira en la base local, a la que se aplicó a mano.
-  it('identificar, registrar y retirar no esperan un bloqueo más de 2 s (lock_timeout en la migración)', () => {
+  // Task 7.8 (7.3): también enviar y crear_version_siguiente, que bloquean el proceso.
+  it('ninguna de las cinco espera un bloqueo más de 2 s (lock_timeout en la migración)', () => {
     const topes = [...codigo.matchAll(/alter\s+function\s+kaze\.(\w+)\([^)]*\)\s+set\s+lock_timeout\s*=\s*'2s'/g)].map(m => m[1]).sort()
-    expect(topes).toEqual(['aprobacion_identificar', 'aprobacion_registrar', 'aprobacion_retirar'])
+    expect(topes).toEqual(['aprobacion_enviar', 'aprobacion_identificar', 'aprobacion_registrar', 'aprobacion_retirar', 'crear_version_siguiente'])
   })
 })
