@@ -57,7 +57,8 @@ cada una: no todas van en Preview.
 >   «No se pudo enviar el correo: el envío de correos no está configurado.» y el menú
 >   «Enviar correo» sigue sirviendo de respaldo. El dominio del remitente tiene que estar
 >   verificado en Resend (si no, Resend responde 403 y el panel lo dice igual).
-> - `KAZE_CORREO_REMITENTE` — Config, opcional. Por defecto `Kaze <notificaciones@ventosolutions.ca>`.
+> - `KAZE_CORREO_REMITENTE` — Config, opcional. Por defecto `Kaze <info@ventosolutions.ca>`.
+> - `maxDuration = 60` — las dos páginas que corren el trabajo de servidor de los correos (`app/(app)/procesos/[id]/page.tsx` y `app/aprobar/[token]/page.tsx`) lo fijan en 60 s (cabe en el plan Hobby de Vercel).
 > - `KAZE_URL` — el origen de los enlaces de los correos (`https://kaze.ventosolutions.ca`). Sin
 >   ella el despachador no arma enlaces y anota `config` (no manda nada).
 > - `KAZE_CORREO_BUZON` — **NUNCA en Vercel.** Es el buzón de prueba (la ruta de un archivo):

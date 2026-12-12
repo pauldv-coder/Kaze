@@ -168,7 +168,7 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
 - **F7 — decisiones del usuario (2026-12-06, ya en spec/plan `54f965e`):** (1) topes ajustados para que el SVG de envío
   quepa en 2 MB (Task 7.4b; ~300 actividades); (2) fecha de aprobación = la de registro (`cerrada_at`), sin cambios;
   (3) «Cambios pedidos» guarda el **historial** de todas las rondas (7.4b); (4) **correos automáticos con Resend**, remitente
-  `notificaciones@ventosolutions.ca`, «Responder a» el analista (Task 7.6b, R1, **diseñar antes de implementar**; el
+  `info@ventosolutions.ca`, «Responder a» el analista (Task 7.6b, R1, **diseñar antes de implementar**; el
   usuario verifica el dominio en Resend y pone `RESEND_API_KEY` en Vercel); (5) **copy nuevo de F3–F7 aprobado**.
 - **F7: participantes en la fotografía.** El «Elaboró» del Word sale de los participantes vivos (la fotografía no los
   guarda): en una versión aprobada puede cambiar después. ¿Guardarlos en la fotografía al enviar?

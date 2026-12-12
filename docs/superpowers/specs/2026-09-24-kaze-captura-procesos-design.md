@@ -852,7 +852,7 @@ Son server actions con `requireMiembro()` que llaman a `aprobacion_registrar` (c
 ### 6.8 Correos (sin SMTP)
 
 > **Cambio del usuario (2026-12-06): el envío pasa a ser AUTOMÁTICO con Resend.** Remitente
-> `notificaciones@ventosolutions.ca` (dominio verificado por el usuario: SPF/DKIM), «Responder a» = el correo del analista
+> `info@ventosolutions.ca` (decisión del usuario, 2026-12-12: remitente info@ventosolutions.ca; dominio verificado por el usuario: SPF/DKIM), «Responder a» = el correo del analista
 > que envió. Se envían desde el servidor (clave `RESEND_API_KEY`, solo servidor, nunca en el cliente): la invitación a
 > cada persona de la etapa que se abre al enviar (con su enlace y su código), la de la etapa final cuando llegan todos los
 > vistos buenos, y el aviso a los informados al aprobarse. Un fallo de envío **no deshace** la solicitud: queda visible por

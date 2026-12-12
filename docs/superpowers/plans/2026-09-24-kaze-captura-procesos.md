@@ -3634,7 +3634,7 @@ hace la tarea es un commit `docs(spec)` que resume esto en §6.8 (una nota corta
    `KAZE_CORREO_BUZON` (ruta de archivo) → **buzón de prueba** (añade el mensaje como una línea JSON; lo usan local, los
    tests y los e2e, y gana aunque haya clave); si no, si existe `RESEND_API_KEY` → Resend; si no → `config` (en producción
    sin clave se ve como fallo, **nunca** como enviado). Remitente `KAZE_CORREO_REMITENTE` (por defecto `Kaze
-   <notificaciones@ventosolutions.ca>`), `reply_to` = `remitente_correo`. Se guarda el código de error, nunca el cuerpo de
+   <info@ventosolutions.ca>`; decisión del usuario, 2026-12-12: remitente info@ventosolutions.ca), `reply_to` = `remitente_correo`. Se guarda el código de error, nunca el cuerpo de
    la respuesta del proveedor; nada de registrar el código de acceso ni el token. El grep del bundle suma `RESEND_API_KEY`.
 6. **Plantillas:** la invitación reutiliza `correoInvitacion` (asunto y texto); HTML sencillo armado del mismo texto con todo
    escapado y el enlace como `<a>`. Nuevas: aviso de cambios y de aprobación al analista, y aviso a los informados. Asunto
