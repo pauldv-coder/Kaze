@@ -86,7 +86,8 @@ describe('las plantillas', () => {
     expect(c.texto).toBe([
       'Hola Carmen:', '',
       'Marta Ríos pidió cambios en el proceso «Conciliación bancaria mensual» (PR-CON-01 · As-Is v1):', '',
-      '«En el paso 4 revisa tesorería.»', '',
+      '«En el paso 4 revisa tesorería.»',
+      'Texto escrito por Marta Ríos; Kaze no revisa los enlaces que contenga.', '',
       'Edita la versión y vuelve a enviarla a revisión: ' + enlace, '',
       'Este es un aviso automático de Kaze.',
     ].join('\n'))
@@ -97,7 +98,39 @@ describe('las plantillas', () => {
     const c = P.correoCambios({ ...base, codigoDoc: null, analista: 'Carmen Vidal', enlace: 'https://k.co/procesos/x', pidieron: [
       { nombre: 'Marta Ríos', comentario: 'Uno' }, { nombre: 'Diego López', comentario: 'Dos' },
     ] })
-    expect(c.texto).toContain('Marta Ríos y Diego López pidieron cambios en el proceso «Conciliación bancaria mensual» (As-Is v1):\n\n- Marta Ríos: «Uno»\n- Diego López: «Dos»\n')
+    expect(c.texto).toContain('Marta Ríos y Diego López pidieron cambios en el proceso «Conciliación bancaria mensual» (As-Is v1):\n\n- Marta Ríos: «Uno»\n- Diego López: «Dos»\n'
+      + 'Texto escrito por Marta Ríos y Diego López; Kaze no revisa los enlaces que contenga.\n\n')
+  })
+
+  // Task 7.8 (7.8-M1, decisión del usuario 2026-12-12; §6.8): el comentario llega al analista desde el remitente de Kaze
+  // (SPF/DKIM alineados); un enlace en él sería phishing «de Kaze». Va completo, pero nada se puede pulsar ni lo convierte
+  // en enlace el cliente de correo (Gmail y Outlook enlazan también un dominio suelto).
+  it('aviso de cambios: los enlaces del comentario van desactivados en el texto y en el HTML, y el comentario, completo', () => {
+    const enlace = 'https://kaze.ventosolutions.ca/procesos/x?tab=aprobacion'
+    const comentario = 'Marqué los cambios; entra con tu cuenta de Kaze: https://evil.example/login\n'
+      + 'o en HTTP://WWW.Evil.Example:8080/a.b?x=1 o www.evil.example o evil.example/kaze o admin@evil.example\n'
+      + 'Costo: 1.500.000 (v1.2). Fin.Sigue... y punto.'
+    const c = P.correoCambios({ ...base, analista: 'Carmen Vidal', pidieron: [{ nombre: 'Marta', comentario }], enlace })
+    for (const [parte, x] of [['texto', c.texto], ['html', c.html]] as const) {
+      // Fuera del enlace que arma el servidor: ningún esquema ni ningún punto pegado a una letra.
+      const sinElEnlace = x.split(enlace).join('')
+      expect(sinElEnlace, parte).not.toMatch(/https?:\/\//i)
+      expect(sinElEnlace, parte).not.toMatch(/[\p{L}\p{N}]\.\p{L}/u)
+      expect(x, parte).toContain('Texto escrito por Marta; Kaze no revisa los enlaces que contenga.')
+    }
+    expect(c.texto).toContain('«Marqué los cambios; entra con tu cuenta de Kaze: hxxps[://]evil[.]example/login\n'
+      + 'o en HXXP[://]WWW[.]Evil[.]Example:8080/a[.]b?x=1 o www[.]evil[.]example o evil[.]example/kaze o admin@evil[.]example\n'
+      + 'Costo: 1.500.000 (v1.2). Fin[.]Sigue... y punto.»')
+    // El único <a> es el enlace a la pestaña, que arma el servidor.
+    expect(c.html.match(/<a /g)).toHaveLength(1)
+    expect(c.html).toContain('<a href="' + enlace + '">')
+  })
+
+  it('aviso de cambios: sin trucos de puntos ni de esquema (puntos de ancho completo, caracteres invisibles, otros esquemas)', () => {
+    const comentario = 'evil\u3002example evil\uFF0Eexample evil.\u200Bexample ftp://x javascript://y'
+    const c = P.correoCambios({ ...base, analista: 'Carmen', pidieron: [{ nombre: 'Marta', comentario }], enlace: 'https://k.co/procesos/x' })
+    expect(c.texto).toContain('«evil[.]example evil[.]example evil[.]\u200Bexample ftp[://]x javascript[://]y»')
+    expect(c.texto).not.toContain('://x')
   })
 
   it('aviso de aprobación al analista: quién respondió al final; con informados, que les comparta el Word', () => {

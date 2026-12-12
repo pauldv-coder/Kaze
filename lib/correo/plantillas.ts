@@ -46,15 +46,34 @@ const saludo = (nombre: string): string => { const n = String(nombre || '').trim
 const enLista = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1])
 const PIE = 'Este es un aviso automático de Kaze.'
 
+/** Los puntos que pueden separar las etiquetas de un dominio (IDNA toma también 。．｡ como punto). */
+const PUNTOS = '.\u3002\uFF0E\uFF61'
+const PUNTO_DE_DOMINIO = new RegExp('(?<=[^\\s' + PUNTOS + '])[' + PUNTOS + '](?=[\\p{Cf}\\p{M}]*\\p{L})', 'gu')
+
+/** Un texto que escribió quien aprueba, con los enlaces desactivados (§6.8; Task 7.8, 7.8-M1, decisión del usuario): llega
+ *  al analista desde el remitente de Kaze (SPF/DKIM alineados) y un enlace en él sería phishing «de Kaze». Queda completo y
+ *  legible, pero nada se puede pulsar ni lo convierte en enlace el cliente de correo (Gmail y Outlook enlazan también
+ *  `www.x.co` y un dominio suelto): `http(s)` → `hxxp(s)`, `://` → `[://]` y cada punto (también 。．｡) pegado a algo que no
+ *  es un blanco ni otro punto y seguido de una letra —aunque medien caracteres invisibles o marcas— → `[.]`. Los números
+ *  (1.500.000, v1.2) no cambian: ningún dominio termina en una etiqueta que empiece por cifra. */
+export const sinEnlaces = (s: string): string =>
+  String(s ?? '')
+    .replace(/\b(h)(tt)(ps?)(?=:)/gi, (_, h: string, tt: string, p: string) => h + (tt === 'TT' ? 'XX' : 'xx') + p)
+    .replace(/:\/\//g, '[://]')
+    .replace(PUNTO_DE_DOMINIO, '[.]')
+
 /** Aviso a quien envió: alguien pidió cambios por el enlace. Lo normal es una persona (la primera que pide cambios
- *  cierra la ronda); con más, cada una con lo suyo. */
+ *  cierra la ronda); con más, cada una con lo suyo. El comentario va completo, con los enlaces desactivados (`sinEnlaces`)
+ *  y seguido de quién lo escribió (§6.8, Task 7.8). */
 export function correoCambios(a: Base & { analista: string; pidieron: { nombre: string; comentario: string | null }[]; enlace: string }): CorreoAuto {
   const uno = a.pidieron.length === 1
   const quienes = enLista(a.pidieron.map(p => p.nombre))
+  const comentario = (c: string | null) => '«' + sinEnlaces(c ?? '') + '»'
   const texto = [
     saludo(a.analista), '',
     quienes + (uno ? ' pidió' : ' pidieron') + ' cambios en el proceso ' + referencia(a) + ':', '',
-    ...(uno ? ['«' + (a.pidieron[0].comentario ?? '') + '»'] : a.pidieron.map(p => '- ' + p.nombre + ': «' + (p.comentario ?? '') + '»')), '',
+    ...(uno ? [comentario(a.pidieron[0].comentario)] : a.pidieron.map(p => '- ' + p.nombre + ': ' + comentario(p.comentario))),
+    'Texto escrito por ' + quienes + '; Kaze no revisa los enlaces que contenga.', '',
     'Edita la versión y vuelve a enviarla a revisión: ' + a.enlace, '',
     PIE,
   ].join('\n')
