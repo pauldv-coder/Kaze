@@ -3768,17 +3768,36 @@ if (a3) {
 
 Nada de esta tarea se hace sin un «sí» explícito del usuario en ese momento.
 
-- [ ] **Step 1 [USUARIO]:** En Vercel (proyecto `kaze`, Production + Preview): `KAZE_URL=https://kaze.ventosolutions.ca`
-  como **Config**; `KAZE_APROBAR_SECRETO` como **Secret** (el usuario lo genera y lo pega; el agente
-  puede darle el comando `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`).
+- [ ] **Step 1 [USUARIO]:** En Vercel (proyecto `kaze`): `KAZE_URL=https://kaze.ventosolutions.ca`
+  como **Config** (Production + Preview); `KAZE_APROBAR_SECRETO` como **Secret**, **solo en Production**
+  (el usuario lo genera y lo pega; el agente puede darle el comando
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`). Si se quiere `/aprobar`
+  en los previews, Preview lleva **otro** valor, generado aparte y nunca el de Production: los previews usan
+  la base de producción, y con el mismo secreto cualquier build de preview podría firmar cookies `kz_aprobar`
+  para solicitudes reales (Task 7.8, 7.8-M4). Las de los correos (`RESEND_API_KEY` solo en Production,
+  `KAZE_CORREO_BUZON` nunca), como dice `docs/DEPLOY.md`.
 - [ ] **Step 2 [coordinar]:** Revisar qué hay sin push en `main` (incluye `73cd257`, la cookie de apex,
   que corta sesiones de las 3 apps): el usuario decide si sale en este push o se aísla antes.
-- [ ] **Step 3 [coordinar]:** `npx supabase db push` al proyecto compartido `nrysdnavawyhaqgruunl`:
-  primero `npx supabase db push --dry-run` y mostrar al usuario la lista (deben ser exactamente las tres
-  migraciones `20260924…`). Tras el push: verificar con la clave publicable que `anon` recibe
-  `permission denied` en `kaze.procesos`, y con SQL (`select has_function_privilege('authenticated',
-  'kaze.aprobacion_retirar(uuid)', 'execute')` → `false`). Si la migración de Storage falla por
-  permisos, parar y avisar.
+- [ ] **Step 3 [coordinar]:** `npx supabase db push` al proyecto compartido `nrysdnavawyhaqgruunl`
+  (Task 7.8, 7.8-M4: la lista y las comprobaciones se rehicieron con lo que hay sin push el 2026-12-12):
+  1. **Antes**, `npx supabase db push --dry-run` y mostrar al usuario la lista. `origin/main` solo tiene
+     `20260920000001/2`; deben salir **siete**: `20260924000001_kaze_captura`, `20260924000002_kaze_captura_funciones`,
+     `20260926000001_kaze_editor_a3`, `20260926000002_kaze_editor_a3_funciones` (las dos del Editor A3, de
+     otra sesión), `20261201124823_kaze_captura_storage`, `20261207120000_kaze_captura_correos` y
+     `20261208120000_kaze_captura_correos_reintentos`, más las que otras sesiones hayan sumado después (cada
+     una con su dueño). Una que falte o sobre sin explicación: parar.
+  2. **Antes**, las policies de `storage.objects` del proyecto alojado (lo pide la cabecera de la migración de
+     Storage): `select policyname, permissive, roles, cmd, qual, with_check from pg_policies where
+     schemaname = 'storage' and tablename = 'objects'`. Toda policy permisiva del CMS o del HUB **sin** filtro
+     de `bucket_id` (p. ej. `using (true)` para `authenticated`) abriría también `kaze-captura`: parar y
+     avisar al usuario.
+  3. **Después**, con la clave publicable: `anon` recibe `permission denied` en `kaze.procesos`. Y con SQL,
+     cada una → `false`:
+     `select has_function_privilege('authenticated', 'kaze.aprobacion_retirar(uuid)', 'execute')`;
+     `select has_function_privilege('authenticated', 'kaze.aprobacion_correo_reclamar(uuid,text,uuid,boolean)', 'execute')`;
+     `select has_table_privilege('authenticated', 'kaze.aprobacion_correos', 'insert')` (y lo mismo con
+     `'update'` y `'delete'`; `'select'` sí → `true`: el panel lo lee bajo `es_miembro()`).
+  Si la migración de Storage falla por permisos, parar y avisar.
 - [ ] **Step 4 [coordinar]:** `git push origin main` (= deploy). Esperar `● Ready`.
 - [ ] **Step 5:** Verificación en `https://kaze.ventosolutions.ca` con el admin real (el usuario entra):
   `/procesos` vacío, crear un proceso de prueba, editar, ver guardado, diagrama, Word; enviar a revisión
