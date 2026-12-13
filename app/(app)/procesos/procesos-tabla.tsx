@@ -166,7 +166,8 @@ export function ProcesosTabla({ rows }: { rows: ProcesoListaRow[] }) {
                       ))}
                     </div>
                   </td>
-                  <td className={`${TD} whitespace-nowrap text-apagado`}>{relativo(p.updatedAt)}</td>
+                  {/* «hace N s» cambia con el reloj: el HTML del servidor y el primer render del cliente pueden diferir (React #418). */}
+                  <td className={`${TD} whitespace-nowrap text-apagado`} suppressHydrationWarning>{relativo(p.updatedAt)}</td>
                   {/* Con alguna solicitud el proceso es evidencia de una aprobación y
                       aprobacion_solicitudes.proceso_id es `on delete restrict`: la fila no ofrece
                       el enlace en vez de ofrecerlo y fallar al pulsarlo (lib/data/procesos.ts:28). */}

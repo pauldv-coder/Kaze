@@ -283,6 +283,10 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   const [vinculos, setVinculos] = useState<Vinculos>({ clientId: inicial.clientId, projectId: inicial.projectId })
   const [haySolicitudes, setHaySolicitudes] = useState(inicial.haySolicitudes)
   const [, tic] = useState(0)
+  // «Guardado · hace N s» depende del reloj: el servidor y el primer render del cliente no coinciden (React #418). El primer
+  // render va sin «hace N»; se pone al montar (Task 8.2).
+  const [hidratado, setHidratado] = useState(false)
+  useEffect(() => setHidratado(true), [])
   const raiz = useRef<HTMLDivElement>(null)
   const colaRef = useRef<ColaGuardado<ProcesoDoc> | null>(null)
   const revCola = useRef(inicial.rev)
@@ -887,7 +891,8 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
   // Un guardado parado por `estructura`: si es un campo fuera de tope, el indicador dice cuál. Se mira la
   // copia de ahora (la que hay que corregir), y solo en ese estado, porque lee el documento entero.
   const fueraDeTope = useMemo(() => (esEstructura(guardado) ? campoFueraDeTope(sinInfoDeVersiones(local)) : null), [guardado, local])
-  const indicador = fueraDeTope ? { ...propsIndicador(guardado), motivo: fueraDeTope.campo + ' pasa del tope' } : propsIndicador(guardado)
+  const { hace: haceReloj, ...indicadorBase } = propsIndicador(guardado)
+  const indicador = { ...indicadorBase, ...(hidratado && haceReloj ? { hace: haceReloj } : {}), ...(fueraDeTope ? { motivo: fueraDeTope.campo + ' pasa del tope' } : {}) }
   const registrarBorrador = useCallback((marca: object, sucio: boolean) => {
     if (sucio) borradores.current.add(marca)
     else borradores.current.delete(marca)
