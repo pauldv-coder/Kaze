@@ -16,7 +16,8 @@ export default defineConfig({
   timeout: 60_000,
   use: { baseURL: `http://localhost:${PUERTO}`, trace: 'retain-on-failure' },
   webServer: {
-    command: `npx next dev --port ${PUERTO}`,
+    // Solo si no hay servidor: `next start` (hace falta `npm run build` antes; nunca `next dev` para e2e).
+    command: `npx next start --port ${PUERTO}`,
     url: `http://localhost:${PUERTO}/login`,
     reuseExistingServer: true,
     timeout: 120_000,

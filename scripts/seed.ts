@@ -248,7 +248,7 @@ async function main() {
   // 7) proceso de captura de ejemplo (solo local; verifs fijos en scripts/seed-proceso.ts)
   if (selectedCodesA3.has('A3-014')) {
     const a3 = projRows.find(p => p.code === 'A3-014')
-    if (a3?.client_id && await sembrarProcesoEjemplo(db, { id: a3.id, client_id: a3.client_id }, teamId('CV'))) console.log('✓ proceso de captura «Conciliación bancaria mensual»')
+    if (a3?.client_id && await sembrarProcesoEjemplo(db, { id: a3.id, client_id: a3.client_id }, teamId('CV'), url)) console.log('✓ proceso de captura «Conciliación bancaria mensual»')
   }
 
   console.log('Seed OK')

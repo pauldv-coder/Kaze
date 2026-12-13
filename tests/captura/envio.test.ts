@@ -4,7 +4,7 @@ import { conInfoDeVersiones } from '@/lib/captura/modelo'
 import { etapasDeSolicitud, MAX_PERSONAS, seleccionInicial, type Seleccion } from '@/lib/captura/aprobacion'
 import { TEXTO_MOTIVO } from '@/lib/captura/editor'
 import {
-  enviarCopia, estadoEnvio, excepcionEnvio, leerEnvio, SIN_CONTACTOS, type DiagramaCopia, type PasosEnvio, type RespuestaEnvio,
+  enviarCopia, estadoEnvio, excepcionEnvio, falloDeEnvio, leerEnvio, SIN_CONTACTOS, type DiagramaCopia, type PasosEnvio, type RespuestaEnvio,
 } from '@/lib/captura/envio'
 import type { ResultadoExclusivo } from '@/lib/captura/guardado'
 import { MAX_SVG } from '@/lib/captura/svg'
@@ -405,5 +405,19 @@ describe('etapasDeSolicitud (estadoEtapa del prototipo, aprobacion.js:60-71)', (
     expect(estados(false, [f('pendiente')])).toEqual([['final', 'activa']])
     const r = s(true, [v('aprobado'), f('pendiente'), v('pendiente')])
     expect(r.map(e => e.personas.length)).toEqual([2, 1])
+  })
+})
+
+describe('falloDeEnvio: lo que dice el editor tras la recarga del error (8.2)', () => {
+  const abierta = { error: 'As-Is v1 ya está en revisión.', conEstado: true } as const
+  it('conEstado y la recarga se aplicó: «Ves el estado actual.», sin «Actualizar»', () => {
+    expect(falloDeEnvio(abierta, true)).toEqual({ error: 'As-Is v1 ya está en revisión. Ves el estado actual.', dudoso: false })
+  })
+  it('conEstado y la recarga NO se aplicó: pide «Actualizar» y la pestaña lo ofrece (dudoso)', () => {
+    expect(falloDeEnvio(abierta, false)).toEqual({ error: 'As-Is v1 ya está en revisión. Pulsa «Actualizar» para ver el estado actual.', dudoso: true })
+  })
+  it('sin conEstado el texto queda tal cual, y dudoso solo si ya lo era', () => {
+    expect(falloDeEnvio({ error: 'X.' }, false)).toEqual({ error: 'X.', dudoso: false })
+    expect(falloDeEnvio({ error: 'X.', dudoso: true }, true)).toEqual({ error: 'X.', dudoso: true })
   })
 })

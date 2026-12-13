@@ -37,8 +37,7 @@ import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { etiquetaVersion, type Seleccion } from '@/lib/captura/aprobacion'
-import { textoTrasRecarga } from '@/lib/captura/seguimiento'
-import { ENVIANDO, enviarCopia, excepcionEnvio, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
+import { ENVIANDO, enviarCopia, excepcionEnvio, falloDeEnvio, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
 import { conPunto } from '@/lib/captura/formato'
 import {
   leerRegistro, leerReenvio, leerRetiro, REENVIANDO, REGISTRANDO, RETIRANDO, seguirAccion, type RespuestaSeguimiento, type SeguimientoHecho, type SeguimientoLeido, type VueltaSeguimiento,
@@ -742,10 +741,9 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         // pestaña la ofrece (dudoso). Como `seguirAccion` (Task 8.2).
         let aplicada = false
         if (res.recargar) aplicada = await recargar({ tipo: 'ajeno', sinAviso: true })
-        const sinEstado = !!res.conEstado && !aplicada
-        const error = textoTrasRecarga(res, aplicada)
+        const { error, dudoso } = falloDeEnvio(res, aplicada)
         setAviso(error)
-        return { ok: false, error, dudoso: !!res.dudoso || sinEstado, copia: histRef.current.local }
+        return { ok: false, error, dudoso, copia: histRef.current.local }
       }
       let aplicada = false
       await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: () => { aplicada = true } })

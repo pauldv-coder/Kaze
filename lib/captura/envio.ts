@@ -16,6 +16,7 @@ import type { BloqueoEnvio, CampoPersona, ErrorEnvio, ResultadoEnvio } from '@/l
 import { MAX_PERSONAS, reglasEnvio, type Seleccion } from './aprobacion'
 import { TEXTO_MOTIVO } from './editor'
 import { conPunto } from './formato'
+import { textoTrasRecarga } from './seguimiento'
 import { MAX_SVG } from './svg'
 import { bytesUtf8, soloElDibujo } from './svg-dibujo'
 
@@ -114,6 +115,13 @@ const noSeEnvio = (e: string) => 'No se envió ' + e + ' a revisión'
  *  reconoce tras un despliegue): pudo entrar, y como en la cola de guardado, «recarga la página» (fix round 1 de la
  *  7.2–7.4, A-M2). Copy nuevo. `e`: «As-Is v1». */
 export const excepcionEnvio = (e: string): string => 'No pudimos confirmar si ' + e + ' se envió a revisión: recarga la página para ver su estado.'
+
+/** Lo que el editor dice de un envío que falló, tras la recarga que pidió (`aplicada`: trajo y aplicó lo vigente). Con
+ *  `conEstado`, «Ves el estado actual» solo si se aplicó; si no, pide «Actualizar» y la pestaña lo ofrece (`dudoso`).
+ *  `res`: el error de `leerEnvio`. Task 8.2. */
+export function falloDeEnvio(res: { error: string; dudoso?: true; conEstado?: true }, aplicada: boolean): { error: string; dudoso: boolean } {
+  return { error: textoTrasRecarga(res, aplicada), dudoso: !!res.dudoso || (!!res.conEstado && !aplicada) }
+}
 
 /** Cada código de `enviarARevision` (lib/data/aprobaciones.ts, `ErrorEnvio`). Un Record: si la capa de datos suma
  *  uno, esto no compila hasta darle su texto. `e`: «As-Is v1»… */
