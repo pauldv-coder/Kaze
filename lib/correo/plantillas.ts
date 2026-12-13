@@ -48,18 +48,23 @@ const PIE = 'Este es un aviso automático de Kaze.'
 
 /** Los puntos que pueden separar las etiquetas de un dominio (IDNA toma también 。．｡ como punto). */
 const PUNTOS = '.\u3002\uFF0E\uFF61'
-const PUNTO_DE_DOMINIO = new RegExp('(?<=[^\\s' + PUNTOS + '])[' + PUNTOS + '](?=[\\p{Cf}\\p{M}]*\\p{L})', 'gu')
+/** Los caracteres de formato invisibles (\p{Cf}: U+200B, U+FEFF, U+2060, U+00AD…) no cuentan a ningún lado del punto ni
+ *  dentro de `://`: el cliente de correo y el parser de URL los ignoran (Task 7.8, re-revisión R-1). Ojo: JS cuenta U+FEFF
+ *  como blanco (`\s`), por eso se excluye `\p{Cf}` de lo que tiene que haber antes del punto y se salta aparte. */
+const PUNTO_DE_DOMINIO = new RegExp('(?<=[^\\s' + PUNTOS + '\\p{Cf}]\\p{Cf}*)[' + PUNTOS + '](?=[\\p{Cf}\\p{M}]*\\p{L})', 'gu')
+const SEPARADOR = /:\p{Cf}*\/\p{Cf}*\//gu
 
 /** Un texto que escribió quien aprueba, con los enlaces desactivados (§6.8; Task 7.8, 7.8-M1, decisión del usuario): llega
  *  al analista desde el remitente de Kaze (SPF/DKIM alineados) y un enlace en él sería phishing «de Kaze». Queda completo y
  *  legible, pero nada se puede pulsar ni lo convierte en enlace el cliente de correo (Gmail y Outlook enlazan también
  *  `www.x.co` y un dominio suelto): `http(s)` → `hxxp(s)`, `://` → `[://]` y cada punto (también 。．｡) pegado a algo que no
- *  es un blanco ni otro punto y seguido de una letra —aunque medien caracteres invisibles o marcas— → `[.]`. Los números
- *  (1.500.000, v1.2) no cambian: ningún dominio termina en una etiqueta que empiece por cifra. */
+ *  es un blanco ni otro punto y seguido de una letra —aunque medien, a cualquier lado, caracteres invisibles (o marcas
+ *  después)— → `[.]`. Los números (1.500.000, v1.2) no cambian: ningún dominio termina en una etiqueta que empiece por
+ *  cifra. */
 export const sinEnlaces = (s: string): string =>
   String(s ?? '')
-    .replace(/\b(h)(tt)(ps?)(?=:)/gi, (_, h: string, tt: string, p: string) => h + (tt === 'TT' ? 'XX' : 'xx') + p)
-    .replace(/:\/\//g, '[://]')
+    .replace(/\b(h)(tt)(ps?)(?=\p{Cf}*:)/giu, (_, h: string, tt: string, p: string) => h + (tt === 'TT' ? 'XX' : 'xx') + p)
+    .replace(SEPARADOR, '[://]')
     .replace(PUNTO_DE_DOMINIO, '[.]')
 
 /** Aviso a quien envió: alguien pidió cambios por el enlace. Lo normal es una persona (la primera que pide cambios

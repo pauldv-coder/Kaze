@@ -133,6 +133,38 @@ describe('las plantillas', () => {
     expect(c.texto).not.toContain('://x')
   })
 
+  // Task 7.8, re-revisión R-1: un carácter de formato invisible (\p{Cf}: U+FEFF, U+200B–U+200D, U+2060, U+00AD, U+202E,
+  // etiquetas…) pegado al punto o metido en `://` no deja pasar el enlace. JS cuenta U+FEFF como blanco (`\s`), así que
+  // antes del punto el dominio salía intacto, y el parser de URL lo ignora. Lo exigido: quitados los invisibles de lo que
+  // sale, no queda ningún `://` ni ningún punto entre una letra o cifra y una letra. Los invisibles se arman con
+  // String.fromCodePoint para que se vean en el código.
+  it('aviso de cambios: un carácter invisible junto al punto o dentro de :// no deja pasar el enlace', () => {
+    const enlace = 'https://k.co/procesos/x'
+    const invisibles = [0xFEFF, 0x200B, 0x200C, 0x200D, 0x2060, 0x00AD, 0x202E, 0xE0001].map(c => String.fromCodePoint(c))
+    const sinInvisibles = (x: string) => x.replace(/\p{Cf}/gu, '')
+    for (const z of invisibles) {
+      for (const comentario of [
+        'ver evil' + z + '.example/login',
+        'ver evil' + z + z + '.example y evil.' + z + 'example',
+        'ver https:' + z + '//evil.example y https:/' + z + '/x',
+        'ver ftp' + z + '://x y h' + z + 'ttps' + z + '://y',
+      ]) {
+        const c = P.correoCambios({ ...base, analista: 'Carmen', pidieron: [{ nombre: 'Marta', comentario }], enlace })
+        for (const [parte, x] of [['texto', c.texto], ['html', c.html]] as const) {
+          // `[://]` es lo desarmado (y contiene `://`): se quita antes de mirar.
+          const visto = sinInvisibles(x.split(enlace).join('')).split('[://]').join(' ')
+          const donde = parte + ' U+' + z.codePointAt(0)!.toString(16).toUpperCase() + ' ' + sinInvisibles(comentario)
+          expect(visto, donde).not.toMatch(/:\/\//)
+          expect(visto, donde).not.toMatch(/[\p{L}\p{N}]\.\p{L}/u)
+        }
+      }
+    }
+    // El comentario sigue completo: el invisible queda donde estaba (solo `://` se reescribe entero).
+    const z = String.fromCodePoint(0xFEFF)
+    const c = P.correoCambios({ ...base, analista: 'Carmen', pidieron: [{ nombre: 'Marta', comentario: 'ver evil' + z + '.example' }], enlace })
+    expect(c.texto).toContain('«ver evil' + z + '[.]example»')
+  })
+
   it('aviso de aprobación al analista: quién respondió al final; con informados, que les comparta el Word', () => {
     const enlace = 'https://kaze.ventosolutions.ca/procesos/x?tab=aprobacion'
     const con = P.correoAprobada({ ...base, version: 'tobe', numero: 2, analista: 'Carmen Vidal', ultima: 'Rosa Álvarez', hayInformados: true, enlace })
