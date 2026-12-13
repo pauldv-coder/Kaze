@@ -6,7 +6,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # Kaze · Mejoramiento de procesos — guía del repo
 
-App **Next.js 16 (App Router) + TypeScript + Tailwind v4 + Supabase** para gestionar
+App **Next.js 16.5.1 (App Router) + TypeScript + Tailwind v4 + Supabase** para gestionar
 proyectos de mejora lean (A3) de la consultora Cota. El prototipo `.dc.html` en
 `reference/prototype/` es la **especificación visual** (solo referencia, no runtime).
 
@@ -64,6 +64,22 @@ proyectos de mejora lean (A3) de la consultora Cota. El prototipo `.dc.html` en
   sobre una tabla que crece (`measurements`, `actions`) empieza a mentir sin avisar — y como se ordena
   ascendente, lo que se pierde es lo MÁS RECIENTE. Toda query sin `.limit()` debe llevar guardia de
   truncamiento (`count: 'exact'` + comparar contra `data.length`).
+- **Captura de procesos (`/procesos`, `/aprobar`).**
+  - **`/aprobar/[token]` es la ÚNICA ruta pública** (sin cuenta); `proxy.ts` y `updateSession` la dejan fuera de
+    la sesión. Su cookie de acceso `kz_aprobar` es de **host** (sin `Domain`, `path=/aprobar/<token>`, httpOnly):
+    no viaja por el SSO de apex, a diferencia de la de sesión.
+  - **Las funciones `kaze.aprobacion_*` y `kaze.crear_version_siguiente` solo las ejecuta `service_role`**
+    (revoke a `public/anon/authenticated`); si una llamada con sesión de usuario falla con «permission denied», es esto.
+  - **Variables de servidor en Vercel:** `KAZE_URL` (Config; origen de los enlaces de los correos),
+    `KAZE_APROBAR_SECRETO` (Secret, ≥ 32 caracteres, solo Production; firma la cookie y los hashes) y
+    `RESEND_API_KEY` (Secret, solo Production). `KAZE_CORREO_BUZON` (buzón de prueba) **NUNCA en Vercel**.
+  - **Correos automáticos de la aprobación** salen por Resend (`lib/correo/`, remitente por defecto
+    `Kaze <info@ventosolutions.ca>`). «En Vercel» lo decide `VERCEL_ENV` (`production`/`preview`), no `VERCEL`:
+    ahí el buzón de prueba se ignora. Detalle en `docs/DEPLOY.md`.
+  - **E2E:** `npm run e2e` necesita el stack local seedeado. Se corre contra `npm run build` +
+    `npx next start --port 3100` con `KAZE_URL` y `KAZE_CORREO_BUZON` en su entorno (`playwright.config.ts`
+    reutiliza ese servidor); **nunca `next dev`** para e2e.
+  - **Proceso de ejemplo:** `scripts/seed-proceso.ts` lo inserta de forma idempotente (lo usa `scripts/seed.ts`; solo local).
 - **Zona horaria del negocio: `America/Bogota`.** Las fechas de vencimiento (`actions.vence`) son
   columnas `date`, no instantes: compararlas contra un `Date` en UTC marca como vencida una acción
   que vence hoy. Usar el helper de `lib/data/metrics.ts`, no `new Date(...)` a mano.
@@ -104,6 +120,8 @@ proyectos de mejora lean (A3) de la consultora Cota. El prototipo `.dc.html` en
 | Spec de la Fundación | `docs/superpowers/specs/2026-07-05-cota-foundation-design.md` |
 | Plan de implementación (14 tareas, bloque Progreso) | `docs/superpowers/plans/2026-07-05-cota-foundation.md` |
 | Especificación visual | `reference/prototype/` + `reference/screenshots/` |
+| Spec de Captura de procesos (reemplaza al diagramador BPMN) | `docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md` |
+| Plan de Captura de procesos | `docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md` |
 
 **Producción:** proyecto Supabase **compartido** `nrysdnavawyhaqgruunl`
 (`https://nrysdnavawyhaqgruunl.supabase.co`), donde Kaze vive en el esquema `kaze`, el CMS en

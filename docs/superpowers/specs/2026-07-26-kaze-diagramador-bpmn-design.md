@@ -1,5 +1,7 @@
 # Kaze · Diagramador de procesos BPMN (estilo Bizagi) — Design Doc
 
+> **Reemplazado** por `2026-09-24-kaze-captura-procesos-design.md`.
+
 Fecha: 2026-07-26 · Estado: **aprobado por el usuario** (brainstorming en sesión)
 Prerequisito: sub-proyecto 2 tajada 1 (app shell + Lista de Proyectos) — el diagramador
 se construye DESPUÉS, cuando exista la sidebar donde colgarlo.

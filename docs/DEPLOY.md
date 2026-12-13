@@ -61,6 +61,8 @@ cada una: no todas van en Preview.
 > - `maxDuration = 60` — las dos páginas que corren el trabajo de servidor de los correos (`app/(app)/procesos/[id]/page.tsx` y `app/aprobar/[token]/page.tsx`) lo fijan en 60 s (cabe en el plan Hobby de Vercel).
 > - `KAZE_URL` — el origen de los enlaces de los correos (`https://kaze.ventosolutions.ca`). Sin
 >   ella el despachador no arma enlaces y anota `config` (no manda nada).
+> - `KAZE_APROBAR_SECRETO` — **Secret**, **solo Production**, variable de SERVIDOR. Firma la cookie de acceso de
+>   `/aprobar` y deriva los hashes (≥ 32 caracteres; ausente o corto, `/aprobar` lanza). Sin valor en el repo.
 > - `KAZE_CORREO_BUZON` — **NUNCA en Vercel.** Es el buzón de prueba (la ruta de un archivo):
 >   si está definida, gana sobre `RESEND_API_KEY` y los correos se escriben ahí en vez de salir.
 >   La fijan `vitest.config.ts` y `playwright.config.ts` para que ninguna prueba llegue a Resend.
