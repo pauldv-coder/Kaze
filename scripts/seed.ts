@@ -2,6 +2,7 @@ import { config } from 'dotenv'
 config({ path: '.env.local' })
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
+import { sembrarProcesoEjemplo } from './seed-proceso'
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const service = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -243,6 +244,12 @@ async function main() {
   }))
   const { error: aErr } = await db.from('actions').insert(actInput)
   if (aErr) throw aErr
+
+  // 7) proceso de captura de ejemplo (solo local; verifs fijos en scripts/seed-proceso.ts)
+  if (selectedCodesA3.has('A3-014')) {
+    const a3 = projRows.find(p => p.code === 'A3-014')
+    if (a3?.client_id && await sembrarProcesoEjemplo(db, { id: a3.id, client_id: a3.client_id }, teamId('CV'))) console.log('✓ proceso de captura «Conciliación bancaria mensual»')
+  }
 
   console.log('Seed OK')
 }
