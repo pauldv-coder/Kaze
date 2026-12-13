@@ -1,6 +1,6 @@
 # START HERE — Kaze · Mejoramiento de procesos
 
-> Léeme primero al retomar. Última actualización: **2026-11-26**.
+> Léeme primero al retomar. Última actualización: **2026-12-13** (Captura de procesos EN PRODUCCIÓN).
 > Guía permanente del repo (comandos, peculiaridades del entorno): `AGENTS.md` en la raíz
 > (Claude Code la carga sola vía `CLAUDE.md`). Este archivo es el **estado vivo**.
 
@@ -30,7 +30,7 @@
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
 | F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 ✅** (`814db12`…`e86b7f5`, ronda de seguridad re-revisada); **7.4b ✅** (`abe44a1`…`8b9b369`: topes elegidos por el usuario 285 actividades / 30 decisiones / 40 eventos por versión → SVG de envío 1,79 MB; historial de cambios pedidos); **7.6b ✅** (`635f70e`…`1ad9cd9`: correos automáticos con Resend, tabla `aprobacion_correos`, migraciones `2026120…` nuevas — ver ledger). **7.6c ✅** (`ecc9f47`, `dd00712`: remitente `info@ventosolutions.ca`, `maxDuration = 60` en el editor y `/aprobar`); **7.7 ✅** (`6f14d59`, `93305ad`: e2e K y L, cada caso mapeado a una prueba, correos automáticos con el buzón); **7.8 ✅** (`6a8a968`…`336ed99`: revisión de seguridad adversarial + re-revisión; carries de 7.6/7.6b, `lock_timeout` 2 s en `aprobacion_enviar` y `crear_version_siguiente`, `nosniff` + CSP sin nonces, enlaces neutralizados en el correo de cambios, **Next 16.5.1**). ✅ **F7 cerrada 2026-12-12** — 1922 tests + 494 e2e (9 omitidos), bundle limpio |
-| F8 Cierre y despliegue | 8.1–8.4 | 🔄 **8.1–8.3 ✅** (`b292960`…`56554d3`: proceso de ejemplo en el seed, idempotente y **solo local** (`scripts/seed-proceso.ts`); verificación completa: 1923 tests ×3 en verde, 498 e2e (9 omitidos), #418 de «hace N s» arreglado, tiempos de 1 s medidos en CPU sin subir límites, textos tras un fallo al enviar; documentación en AGENTS.md/DEPLOY.md). **Falta:** la revisión final de integración de toda la rama (paso 4 de la 8.2, la hace el controlador) y la **8.4 (despliegue) con el usuario** |
+| F8 Cierre y despliegue | 8.1–8.4 | 🔄 **8.1–8.3 ✅** (`b292960`…`56554d3`: proceso de ejemplo en el seed, idempotente y **solo local** (`scripts/seed-proceso.ts`); verificación completa: 1923 tests ×3 en verde, 498 e2e (9 omitidos), #418 de «hace N s» arreglado, tiempos de 1 s medidos en CPU sin subir límites, textos tras un fallo al enviar; documentación en AGENTS.md/DEPLOY.md). **Antes del despliegue** (`1d5d9b0`, `1fe7b61`): «ocupado» ante un 55P03 y el diagrama encuadrado fuera de la paleta. **8.4 ✅ 2026-12-13** (con el usuario): `db push` de las 7 migraciones (comprobaciones previas y posteriores en orden), push `0e20732..1fe7b61` (incluye el Editor A3 F0), arreglos de configuración en Vercel/Resend/DNS (ver «8.4 hecha») y recorrido en producción: crear, enviar, correo recibido, aprobado desde `/aprobar`. **Falta:** la revisión final de integración de toda la rama (paso 4 de la 8.2; el usuario eligió hacerla después del despliegue) |
 
 **Dónde va F2:**
 
@@ -184,18 +184,35 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
 - **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
   mostraba la solicitud abierta («Pendiente» / «Pidió cambios»). ¿Se recupera?
 - ~~¿Subir Next a ≥ 16.3?~~ **Hecho en la 7.8: Next 16.5.1** (ver «F7 cerrada»).
-- **Pendientes menores de F7 (no bloquean; decidir si se quieren):** un `lock_timeout` (55P03) al enviar, crear la versión
-  siguiente o el To-Be sale con el error genérico de la acción en vez de «ocupado» (necesita copy); el neutralizado de
-  enlaces no toca una IPv4 suelta sin esquema (informativo); `npm audit` aún marca `source-map-js` (alto) y
+- **Pendientes menores de F7 (no bloquean):** ~~55P03 → «ocupado»~~ hecho (`1d5d9b0`, copy aprobado por el usuario); el
+  neutralizado de enlaces no toca una IPv4 suelta sin esquema (informativo); `npm audit` aún marca `source-map-js` (alto) y
   `baseline-browser-mapping` (moderado), solo de compilación; el reenvío forzado espera ~52–60 s tras el envío anterior.
-- **Visto en el recorrido de la 8.2** (capturas en `.superpowers/sdd/2026-09-24-kaze-captura-procesos/capturas-8.2/`): el
-  diagrama abre con el borde izquierdo algo recortado. Sin errores en consola.
+- ~~Diagrama con el borde izquierdo recortado~~ (recorrido de la 8.2): no era recorte, lo tapaba la paleta de bpmn-js.
+  Arreglado en `1fe7b61` (`lib/captura/bpmn/encuadre.ts`, al abrir y con «Ajustar»).
+- **Decisiones pendientes del usuario** (de las revisiones de F4–F7; recomendación entre paréntesis): 1) «Elaboró» del
+  Word guardado en la fotografía (sí); 2) portada del Word: recuperar la solicitud abierta (sí); 3) código de aprobación
+  de 6 caracteres (sí); 4) tope por IP (no hace falta con 6); 5) botón «Salir» en `/aprobar` (sí); 6) bug del relato de
+  ramas paralelas (corregir); 7) traducir el 404 (sí); 8) flechas en las pestañas del editor (sí); 9) `?error=` en login
+  y `/auth/confirm` (sí); 10) ESLint ignora `reference/**` (sí, lo edita el usuario); 11) tanda de accesibilidad (sí).
 - **Conocidos para después de F8 (no bloquean):** limpieza de huérfanos de Storage; menú móvil; importar .bpmn; IA;
   `seed-captura.ts` solo si se pide el ejemplo en producción (hoy `sembrarProcesoEjemplo` se niega fuera de local).
-- **Para la 8.4 (contigo):** Vercel ya tiene `RESEND_API_KEY`, `KAZE_URL` y `KAZE_APROBAR_SECRETO` (Production);
-  `KAZE_CORREO_BUZON` nunca. Antes del `db push`: las comprobaciones de Storage de más abajo y la checklist de la Task 8.4
-  del plan (7 migraciones de Captura, permisos, y tras el push comparar `proconfig`/md5 de las funciones editadas en su
-  sitio). El push a `main` despliega **toda** la app con **Next 16.5.1** y arrastra también los commits del Editor A3.
+- **8.4 hecha (2026-12-13) — lo que no hay que redescubrir:**
+  - **`db push` desde el CLI:** pide `SUPABASE_DB_PASSWORD` (la escribe el usuario en su terminal). El `--dry-run` también
+    termina con «Finished supabase db push»: mirar que diga «DRY RUN» antes de dar por aplicadas las migraciones. El aviso
+    «failed to cache migrations catalog … pgdelta-target-ca.crt» es de la caché local del CLI y no afecta a lo aplicado.
+  - **md5 de funciones local vs prod:** `aprobacion_registrar` y `aprobacion_retirar` difieren solo por CRLF en la base
+    LOCAL (se reaplicaron a mano); comparar con `md5(replace(pg_get_functiondef(oid), chr(13), ''))`.
+  - **`SUPABASE_SERVICE_ROLE_KEY` de Production era inválida** (401 «Invalid API key» de PostgREST; `/admin` también
+    estaba roto sin que nadie lo notara). El usuario la reemplazó por una `sb_secret_` vigente del proyecto compartido.
+    Síntoma en `/aprobar`: 500 solo con un token de forma válida (uno mal formado no consulta la base).
+  - **`KAZE_APROBAR_SECRETO` faltaba en Production** al primer despliegue (500 en todo `/aprobar`). Toda variable nueva
+    exige **Redeploy**.
+  - **Resend:** el dominio `ventosolutions.ca` se verificó el 2026-12-13 con 3 registros en Hostinger (`TXT
+    resend._domainkey`, `CNAME send`, `CNAME rsend`). Sin dominio verificado Resend devuelve 403 y Kaze muestra «el envío
+    de correos no está configurado». **El *tracking* de Resend debe seguir APAGADO**: proponía un CNAME `kaze` que pisaría
+    `kaze.ventosolutions.ca` (Vercel) y además pasaría el enlace con token por un redireccionador. Nunca usar el botón
+    automático «Go to Hostinger».
+  - **Contraseña olvidada:** `https://hubvento.ventosolutions.ca/recuperar` (cuenta compartida HUB/CMS/Kaze).
 - Accesibilidad que quedó fuera de F4 (no bloquea): a 400 px «Sin conexión · N cambios en cola» es solo un punto ámbar; el
   motivo de un tope no lo ve quien navega con teclado sin lector (está en `title` y en texto para lector: haría falta una pista
   visible, cambio de diseño); los campos con `maxLength` fuera de `Entrada` (textarea de «Pegar lista», nueva pregunta,
@@ -581,7 +598,7 @@ Estado final (proyecto `kaze`, Production + Preview):
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | **Config** | `https://nrysdnavawyhaqgruunl.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Config** | `sb_publishable_…` |
-| `SUPABASE_SERVICE_ROLE_KEY` | **Secret** | `sb_secret_…` (solo servidor) |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Secret** | `sb_secret_…` (solo servidor; **reemplazada el 2026-12-13**: la anterior daba 401, ver «8.4 hecha») |
 
 Lo que costó media sesión descubrir: **las tres se habían creado como tipo `Secret`**, y una variable
 `Secret` en Vercel es de **solo escritura** — `vercel env pull` devuelve `[SENSITIVE]` en vez del
@@ -727,16 +744,17 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F7 y la 8.1–8.3 están cerradas (HEAD
-esperado: el commit que deja este prompt, o posterior; Next ya es 16.5.1). Siguiente: la revisión final
-de integración de toda la rama (paso 4 de la 8.2; references/final-review.md del skill, con el ruling
-del ledger: revisión de integración en opus sobre las costuras entre fases + triage de los diferidos del
-ledger en «antes de la 8.4» / «después»; UNA ronda de arreglos y UNA re-revisión). Luego, la 8.4 conmigo.
+ejecución con superpowers:subagent-driven-development. F0–F8 están cerradas y Captura está EN
+PRODUCCIÓN desde el 2026-12-13 (HEAD esperado: el commit que deja este prompt, o posterior; Next 16.5.1).
+Siguiente: la revisión final de integración de toda la rama, ya desplegada (paso 4 de la 8.2;
+references/final-review.md del skill, con el ruling del ledger: revisión de integración en opus sobre las
+costuras entre fases + triage de los diferidos del ledger; UNA ronda de arreglos y UNA re-revisión). Lo que
+salga se despliega con push coordinado conmigo. Después, las «Decisiones pendientes del usuario» de START-HERE.
 NADA de `npm run db:reset` (la base local es compartida) ni `npm run seed` sobre la base ya sembrada.
 Re-extrae los encargos con el script task-brief (el plan cambió). Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
-Sigue desde ahí sin pararte hasta la 8.3; antes de cada tarea mira el uso
+Sigue sin pararte hasta cerrar la revisión y su ronda de arreglos; antes de cada paso mira el uso
 (mcp__ccd_session_mgmt__get_usage) y para con un relevo limpio si no alcanza
 (la 8.4, el despliegue, la hacemos juntos). Lo diferido de cada revisión está en el ledger
 del controlador (.superpowers/sdd/2026-09-24-kaze-captura-procesos/progress.md). Lee en START-HERE «Dónde va F4» y «Cómo se
