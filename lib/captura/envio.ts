@@ -14,7 +14,7 @@ import type { DiagramaLienzo } from './bpmn/revision'
 import type { Contacto, ProcesoDoc, ProcesoVista, Version, VersionId } from './tipos'
 import type { BloqueoEnvio, CampoPersona, ErrorEnvio, ResultadoEnvio } from '@/lib/data/aprobaciones'
 import { MAX_PERSONAS, reglasEnvio, type Seleccion } from './aprobacion'
-import { TEXTO_MOTIVO } from './editor'
+import { TEXTO_MOTIVO, TEXTO_OCUPADO } from './editor'
 import { conPunto } from './formato'
 import { textoTrasRecarga } from './seguimiento'
 import { MAX_SVG } from './svg'
@@ -126,6 +126,7 @@ export function falloDeEnvio(res: { error: string; dudoso?: true; conEstado?: tr
 /** Cada código de `enviarARevision` (lib/data/aprobaciones.ts, `ErrorEnvio`). Un Record: si la capa de datos suma
  *  uno, esto no compila hasta darle su texto. `e`: «As-Is v1»… */
 const ERROR_ENVIO: Record<ErrorEnvio, (e: string) => { error: string; recargar: boolean; conEstado?: true }> = {
+  ocupado: () => ({ error: TEXTO_OCUPADO, recargar: false }),
   rev: e => ({ error: 'Alguien más actualizó este proceso: no se envió ' + e + ' a revisión. Vuelve a intentarlo.', recargar: true }),
   abierta: e => ({ error: e + ' ya está en revisión.', recargar: true, conEstado: true }),
   aprobada: e => ({ error: e + ' ya está aprobada.', recargar: true, conEstado: true }),

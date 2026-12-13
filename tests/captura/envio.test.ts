@@ -143,6 +143,10 @@ describe('leerEnvio: lo que ve el usuario tras `cola.exclusivo(rev => enviarARev
     expect(leer({ ok: false, error: 'documento_grande' })).toEqual({ ok: false, recargar: false,
       error: 'No se envió As-Is v1 a revisión: el proceso es demasiado grande para enviarlo. Acorta los textos más largos.' })
   })
+  it('ocupado: otra persona tiene el proceso; dice que se reintente y no recarga', () => {
+    expect(leer({ ok: false, error: 'ocupado' })).toEqual({ ok: false, recargar: false,
+      error: 'Otra persona está actualizando este proceso en este momento. Vuelve a intentarlo en unos segundos.' })
+  })
   it('los bloqueos que el servidor volvió a encontrar (y sus códigos de la función): con sus mensajes, y se recarga', () => {
     expect(leer({ ok: false, bloqueos: ['sin_final', 'errores_diagrama'] })).toEqual({ ok: false, recargar: true,
       error: 'No se envió As-Is v1 a revisión. Elige quién aprueba al final. El diagrama tiene errores: corrígelos antes de enviarlo.' })

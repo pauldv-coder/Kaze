@@ -103,9 +103,10 @@ const ERRORES_ENVIO_SQL = ['invalido', 'no_existe', 'sin_version', 'rev', 'abier
  *  - `diagrama`: el SVG del cliente falta (null o vacío) o no se pudo sanear (decisión 2026-09-25: error
  *    visible, no un envío silencioso sin diagrama; spec §6.5, revisión de la 7.1: sin SVG no se envía).
  *  - `documento_grande`: la fotografía pasa de MAX_FOTOGRAFIA_JSON.
+ *  - `ocupado`: otra escritura del mismo proceso retuvo el bloqueo hasta agotar el lock_timeout de 2 s (55P03). Reintentable.
  *  - `invalido`: entrada mal formada que el analista no provoca: una persona de la selección que no
  *    está en el documento, un remitente sin nombre o sin correo (o que pasa de 200/320)… */
-export type ErrorEnvio = typeof ERRORES_ENVIO_SQL[number] | 'diagrama' | 'documento_grande'
+export type ErrorEnvio = typeof ERRORES_ENVIO_SQL[number] | 'diagrama' | 'documento_grande' | 'ocupado'
 /** Los bloqueos de reglasEnvio (§6.1) y `demasiadas_personas` (más de MAX_PERSONAS elegidas). */
 export type BloqueoEnvio = Bloqueo | 'demasiadas_personas'
 /** Un dato de una persona elegida pasa del máximo de la función. `contacto`: su nombre, recortado
@@ -126,6 +127,11 @@ export type DatosEnvio = {
    *  sin diagrama). */
   svg: string | null
 }
+
+/** 55P03 (lock_not_available): se agotó el `lock_timeout` de 2 s de la función esperando a otra escritura del
+ *  mismo proceso. Es esperable y reintentable: sale como un código (`ocupado`), no como excepción (que en la
+ *  acción sería el mensaje genérico). Mismo patrón que lib/data/aprobacion-publica.ts. */
+const esOcupado = (error: { code?: string } | null): boolean => error?.code === '55P03'
 
 /** Remitente = el usuario de la sesión: su id, el nombre de su perfil (leído con la misma sesión) y
  *  el correo de su cuenta (§6.1: desaparecen «tus datos para las respuestas»). null sin sesión o sin
@@ -192,6 +198,7 @@ export async function enviarARevision(db: DB, admin: DB, a: DatosEnvio): Promise
     p_remitente_nombre: remitente.nombre, p_remitente_correo: remitente.correo, p_enviada_por: remitente.id,
     p_personas: personas as never,
   })
+  if (esOcupado(error)) return { ok: false, error: 'ocupado' }
   if (error) throw error
   const r = objetoDe(data, 'aprobacion_enviar')
   if (r.error !== undefined) return { ok: false, error: codigoDe(r.error, ERRORES_ENVIO_SQL, 'aprobacion_enviar') }
@@ -344,8 +351,9 @@ const ERRORES_VERSION_SQL = ['invalido', 'no_existe', 'rev', 'estado', 'document
  *  - `estado`: la versión siguiente solo se crea desde revisión o aprobado.
  *  - `ya_existe`: el To-Be ya estaba creado.
  *  - `documento`: el documento guardado no tiene `versiones` (no se puede poner el To-Be).
+ *  - `ocupado`: otra escritura del mismo proceso retuvo el bloqueo hasta agotar el lock_timeout de 2 s (55P03). Reintentable.
  *  El editor recarga el proceso tras un ok (el documento ya no viaja en la respuesta). */
-export type ErrorVersion = typeof ERRORES_VERSION_SQL[number] | 'ya_existe'
+export type ErrorVersion = typeof ERRORES_VERSION_SQL[number] | 'ya_existe' | 'ocupado'
 export type ResultadoVersion = { ok: true; numero: number; rev: number } | { ok: false; error: ErrorVersion }
 
 function resultadoVersion(data: Json): ResultadoVersion {
@@ -363,6 +371,7 @@ export async function crearVersionSiguiente(db: DB, admin: DB, a: { procesoId: s
   const { data, error } = await admin.rpc('crear_version_siguiente', {
     p_proceso: a.procesoId, p_version: a.version, p_rev: a.rev, p_tobe: null as never,
   })
+  if (esOcupado(error)) return { ok: false, error: 'ocupado' }
   if (error) throw error
   return resultadoVersion(data)
 }
@@ -381,6 +390,7 @@ export async function crearTobe(db: DB, admin: DB, a: { procesoId: string; rev: 
   const { data, error } = await admin.rpc('crear_version_siguiente', {
     p_proceso: a.procesoId, p_version: 'tobe', p_rev: a.rev, p_tobe: crearTobeModelo(p.documento.versiones.asis) as never,
   })
+  if (esOcupado(error)) return { ok: false, error: 'ocupado' }
   if (error) throw error
   return resultadoVersion(data)
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { adminDb, anonDb, sesionDe, crearProcesoPrueba, limpiarProcesos, docSemilla, type DB } from './_captura'
+import { adminDb, anonDb, sesionDe, crearProcesoPrueba, limpiarProcesos, docSemilla, retener, cronometrar, type DB } from './_captura'
 import * as A from '@/lib/data/aprobaciones'
 import { obtenerProceso } from '@/lib/data/procesos'
 import { seleccionInicial } from '@/lib/captura/aprobacion'
@@ -513,5 +513,40 @@ describe('un no miembro (sesión válida sin perfil) no puede nada, aunque la ca
     expect(await fila(q.id)).toMatchObject({ rev: r.rev, numero_asis: 1 })
     expect((await solicitud(r.solicitudId)).estado).toBe('revision')
     expect((await persona(r.solicitudId, CODIGOS.marta)).decision).toBe('pendiente')
+  })
+})
+
+describe('un bloqueo que se agota (55P03) sale como ocupado, no como excepción', () => {
+  it('enviar, crear To-Be y versión siguiente con el proceso retenido: ocupado tras ~2 s; liberado, la misma llamada entra', async () => {
+    const p = await crearProcesoPrueba()
+    const retenida = retener(`select 1 from kaze.procesos where id = '${p.id}' for update`, 7)
+    await retenida.listo
+    const env = await cronometrar(enviar(p))
+    const tobe = await cronometrar(A.crearTobe(db, admin, { procesoId: p.id, rev: p.rev }))
+    const ver = await cronometrar(A.crearVersionSiguiente(db, admin, { procesoId: p.id, version: 'asis', rev: p.rev }))
+    await retenida.fin
+    for (const x of [env, tobe, ver]) {
+      expect(x.r).toEqual({ ok: false, error: 'ocupado' })
+      expect(x.ms).toBeGreaterThanOrEqual(1900)
+      expect(x.ms).toBeLessThan(5000)
+    }
+    expect(await fila(p.id)).toMatchObject({ rev: p.rev, numero_tobe: null })
+    expect(await solicitudesDe(p.id)).toBe(0)
+    // Reintentable: sin el bloqueo, la misma llamada responde como siempre.
+    expect((await enviar(p)).ok).toBe(true)
+  }, 30_000)
+  it('un error de Postgres que no es 55P03 se sigue lanzando', async () => {
+    const p = await crearProcesoPrueba()
+    const roto = new Proxy(admin, {
+      get(o, prop) {
+        const v: unknown = Reflect.get(o, prop)
+        if (typeof v !== 'function') return v
+        if (prop !== 'rpc') return v.bind(o)
+        return async () => ({ data: null, error: { code: '42P01', message: 'relation does not exist', details: null, hint: null, name: 'PostgrestError' } })
+      },
+    }) as DB
+    await expect(A.enviarARevision(db, roto, datosEnvio(p))).rejects.toMatchObject({ code: '42P01' })
+    await expect(A.crearVersionSiguiente(db, roto, { procesoId: p.id, version: 'asis', rev: p.rev })).rejects.toMatchObject({ code: '42P01' })
+    await expect(A.crearTobe(db, roto, { procesoId: p.id, rev: p.rev })).rejects.toMatchObject({ code: '42P01' })
   })
 })

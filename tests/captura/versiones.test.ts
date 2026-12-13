@@ -192,6 +192,10 @@ describe('leerCambioVersion', () => {
     expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'ya_existe' }, 'el To-Be')).toEqual({ ok: false, recargar: true,
       error: 'El To-Be ya existe: ves el más reciente.' })
   })
+  it('ocupado: otra persona tiene el proceso; se reintenta sin recargar', () => {
+    expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'ocupado' }, que)).toEqual({ ok: false, recargar: false,
+      error: 'Otra persona está actualizando este proceso en este momento. Vuelve a intentarlo en unos segundos.' })
+  })
   it('no_existe, documento e invalido: dicen qué pasó y no recargan', () => {
     expect(leerCambioVersion({ ok: true, rev: 4 }, { ok: false, error: 'no_existe' }, que))
       .toEqual({ ok: false, recargar: false, error: 'No se creó el As-Is v2: ' + TEXTO_MOTIVO.no_existe + '.' })

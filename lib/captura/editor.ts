@@ -500,9 +500,13 @@ export type RespuestaVersion = { ok: true; numero: number; rev: number } | { ok:
 /** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. */
 export type CambioVersion = { ok: true } | { ok: false; error: string; recargar: boolean }
 
+/** 55P03: otra escritura del mismo proceso retuvo el bloqueo más de 2 s. Reintentable, sin recargar: no cambió nada. */
+export const TEXTO_OCUPADO = 'Otra persona está actualizando este proceso en este momento. Vuelve a intentarlo en unos segundos.'
+
 /** Cada código de las funciones (20260924000002 y `crearTobe`). Un Record: si la capa de datos suma uno,
  *  esto no compila hasta darle su texto. `que`: «el To-Be», «el As-Is v2»… */
 const ERROR_VERSION: Record<ErrorVersion, (que: string) => { error: string; recargar: boolean }> = {
+  ocupado: () => ({ error: TEXTO_OCUPADO, recargar: false }),
   rev: que => ({ error: 'Alguien más actualizó este proceso: no se creó ' + que + '. Vuelve a intentarlo.', recargar: true }),
   estado: que => ({ error: 'No se creó ' + que + ': la versión ya no está en revisión ni aprobada. Ves su estado actual.', recargar: true }),
   ya_existe: () => ({ error: 'El To-Be ya existe: ves el más reciente.', recargar: true }),
