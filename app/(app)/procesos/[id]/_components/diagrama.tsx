@@ -14,10 +14,10 @@ import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css'
 import { useEffect, useRef, useState } from 'react'
 import type Modeler from 'bpmn-js/lib/Modeler'
 import { crearModeler } from './lienzo'
+import { ajustarLienzo, type LienzoAjustable } from '@/lib/captura/bpmn/encuadre'
 import type { ConfigKaze } from './lienzo'
 
-interface Vista { x: number; y: number; width: number; height: number }
-interface Canvas { viewbox(vista?: Vista): Vista; zoom(nivel: string | number, centro?: string): unknown }
+type Canvas = LienzoAjustable
 
 export interface DiagramaProps {
   /** El BPMN a mostrar. `null` = nada que importar todavía. Al cambiar, se vuelve a importar
@@ -83,7 +83,7 @@ export default function Diagrama({ xml, reimportar, kaze, alListo, antesDeImport
     modeler.importXML(xml).then(() => {
       if (!vivo) return
       if (vista) canvas.viewbox({ x: vista.x, y: vista.y, width: vista.width, height: vista.height })
-      else canvas.zoom('fit-viewport', 'auto')
+      else ajustarLienzo(canvas)
       primera.current = false
       cbs.current.alImportar?.(modeler, xml)
     }).catch((e: unknown) => {

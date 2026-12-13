@@ -27,6 +27,7 @@ import type Modeler from 'bpmn-js/lib/Modeler'
 import { Boton, IconoBPMN } from '@/components/kaze'
 import { clonar } from '@/lib/captura/modelo'
 import { aplicarNombre } from '@/lib/captura/editor'
+import { ajustarLienzo, type LienzoAjustable } from '@/lib/captura/bpmn/encuadre'
 import { fotoLienzo, sincronizar, topeDelLienzo } from '@/lib/captura/bpmn/sincronizar'
 import { revisionBloquea, xmlParaExportar, type OpcionesLienzo } from '@/lib/captura/bpmn/revision'
 import { nombreArchivo } from '@/lib/captura/zip'
@@ -293,7 +294,7 @@ export function TabDiagrama({ proc, modelo, version, bloq, cambiar, avisar, ir, 
     else enLienzo.current = gen
   }, [gen, proc])
 
-  const zoom = (f: number) => { const v = visor.current; if (!v) return; const c = v.get<LienzoBpmn>('canvas'); if (f === 0) c.zoom('fit-viewport', 'auto'); else c.zoom(c.zoom() * f) }
+  const zoom = (f: number) => { const v = visor.current; if (!v) return; const c = v.get<LienzoBpmn>('canvas'); if (f === 0) ajustarLienzo(c as unknown as LienzoAjustable); else c.zoom(c.zoom() * f) }
   const mostrar = (ids: string[]) => {
     const v = visor.current
     if (!v || !ids || !ids.length) return
