@@ -353,7 +353,11 @@ function publicadasEn(m: Manifiesto): string[] {
     for (const a of Object.values(acciones as Record<string, unknown>)) {
       anotar(a)
       const workers = (a as { workers?: Record<string, unknown> }).workers
-      if (workers && typeof workers === 'object') Object.values(workers).forEach(anotar)
+      // Next 16.5 (Turbopack): cada worker es solo la referencia al módulo de la página ({ moduleId, async }), sin filename:
+      // no es otra acción, es dónde se usa. Si un worker trae filename o exportedName (formato anterior), se mira como antes.
+      if (workers && typeof workers === 'object') {
+        Object.values(workers).forEach(w => { if (w && typeof w === 'object' && ('filename' in w || 'exportedName' in w)) anotar(w) })
+      }
     }
   }
   return [...claves].sort()
@@ -588,5 +592,7 @@ describe('el detector muerde', () => {
     expect(publicadasEn(m)).toEqual(['acciones/x.ts#borrar', 'app/p/page.tsx#$$RSC_SERVER_ACTION_0', 'app/x/actions.ts#a', 'server/y.ts#z'])
     expect(sinRevisar(publicadasEn(m), new Set(['app/x/actions.ts#a']))).toEqual(['acciones/x.ts#borrar', 'app/p/page.tsx#$$RSC_SERVER_ACTION_0', 'server/y.ts#z'])
     expect(publicadasEn({ node: { '00ee': { workers: {} } } })[0]).toMatch(/^\(entrada sin filename/)
+    // Los workers de Next 16.5 ({ moduleId, async }) son referencias a páginas, no acciones: no cuentan como entradas sin filename.
+    expect(publicadasEn({ node: { '00ff': { workers: { 'app/p/page': { moduleId: 1, async: false } }, filename: 'app/x/actions.ts', exportedName: 'a' } } })).toEqual(['app/x/actions.ts#a'])
   })
 })
