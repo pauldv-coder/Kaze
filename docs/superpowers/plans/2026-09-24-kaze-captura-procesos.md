@@ -3801,6 +3801,18 @@ Nada de esta tarea se hace sin un «sí» explícito del usuario en ese momento.
      `select has_function_privilege('authenticated', 'kaze.aprobacion_correo_reclamar(uuid,text,uuid,boolean)', 'execute')`;
      `select has_table_privilege('authenticated', 'kaze.aprobacion_correos', 'insert')` (y lo mismo con
      `'update'` y `'delete'`; `'select'` sí → `true`: el panel lo lee bajo `es_miembro()`).
+  4. **Después**, que lo editado en su sitio llegó de verdad (Task 7.8, re-revisión R-3). `20260924000002` (los
+     `lock_timeout` de la 7.3), `20261207120000` y `20261208120000` (el reclamo de correos, 7.6b-N4) se corrigieron
+     sin cambiar de versión: si el proyecto alojado ya tuviera registrada alguna, `db push` la salta **sin avisar** y la
+     lista del punto 1 no lo delata. Correr en el SQL del proyecto alojado y, con `docker exec supabase_db_cota psql …`,
+     en la base local (que sale de esos mismos archivos):
+     `select p.proname, p.proconfig, md5(pg_get_functiondef(p.oid)) from pg_proc p where p.pronamespace =
+     'kaze'::regnamespace and p.proname in ('aprobacion_enviar', 'aprobacion_identificar', 'aprobacion_registrar',
+     'aprobacion_retirar', 'crear_version_siguiente', 'aprobacion_correo_reclamar') order by 1;`
+     Seis filas, cada una con `{"search_path=kaze, pg_temp",lock_timeout=2s}`, y los seis `md5` **iguales** a los de la
+     local. Y `select pg_get_functiondef('kaze.aprobacion_correo_reclamar(uuid,text,uuid,boolean)'::regprocedure) like
+     '%v_fila.reclamado_at > now() - interval ''1 minute''%'` → `true`. Si algo no cuadra: parar y avisar al usuario.
+     No se arregla reeditando la migración: hace falta una migración nueva que vuelva a crear la función.
   Si la migración de Storage falla por permisos, parar y avisar.
 - [ ] **Step 4 [coordinar]:** `git push origin main` (= deploy). Esperar `● Ready`.
 - [ ] **Step 5:** Verificación en `https://kaze.ventosolutions.ca` con el admin real (el usuario entra):
