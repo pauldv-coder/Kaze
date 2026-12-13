@@ -37,6 +37,7 @@ import { ColaGuardado, type EstadoCola } from '@/lib/captura/guardado'
 import { ahora, bloqueada, conInfoDeVersiones, secuencia, sinInfoDeVersiones } from '@/lib/captura/modelo'
 import { mismoJson } from '@/lib/captura/json'
 import { etiquetaVersion, type Seleccion } from '@/lib/captura/aprobacion'
+import { textoTrasRecarga } from '@/lib/captura/seguimiento'
 import { ENVIANDO, enviarCopia, excepcionEnvio, type DiagramaDeCopia, type EnvioLeido } from '@/lib/captura/envio'
 import { conPunto } from '@/lib/captura/formato'
 import {
@@ -732,13 +733,19 @@ export function Editor({ inicial, solicitudes: solicitudesIniciales, clientes, p
         const m = histRef.current.local.versiones[e.version]
         const error = excepcionEnvio(etiquetaVersion(e.version, m?.numero ?? 1))
         setAviso(error)
-        return { ok: false, error, dudoso: true, copia: histRef.current.local }
+        // Sin «Actualizar»: si la acción ya no existe en el servidor, traer el proceso lanzaría igual (botón muerto).
+        return { ok: false, error, dudoso: false, copia: histRef.current.local }
       }
       if (!vivo()) return callado()
       if (!res.ok) {
-        setAviso(res.error)
-        if (res.recargar) await recargar({ tipo: 'ajeno', sinAviso: true })
-        return { ok: false, error: res.error, dudoso: !!res.dudoso, copia: histRef.current.local }
+        // Con `conEstado`, «Ves el estado actual» solo si la recarga lo trajo y lo aplicó; si no, pide «Actualizar» y la
+        // pestaña la ofrece (dudoso). Como `seguirAccion` (Task 8.2).
+        let aplicada = false
+        if (res.recargar) aplicada = await recargar({ tipo: 'ajeno', sinAviso: true })
+        const sinEstado = !!res.conEstado && !aplicada
+        const error = textoTrasRecarga(res, aplicada)
+        setAviso(error)
+        return { ok: false, error, dudoso: !!res.dudoso || sinEstado, copia: histRef.current.local }
       }
       let aplicada = false
       await recargar({ tipo: 'ajeno', sinAviso: true, alTraer: () => { aplicada = true } })

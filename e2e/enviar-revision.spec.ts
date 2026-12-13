@@ -449,6 +449,9 @@ test('una excepción del envío (un 500): no sabemos si llegó; lo dice junto al
   await expect(brindis(page)).toHaveText(texto)
   await expect(enviar(page)).toBeFocused()
   await expect(contenido(page)).not.toHaveAttribute('inert', '')
+  // Task 8.2: sin botón «Actualizar» (traer el proceso lanzaría igual con una acción que el servidor ya no reconoce):
+  // el texto dice «recarga la página» y no hay un botón que no haga nada.
+  await expect(page.locator('.aprob-prep').getByRole('button', { name: 'Actualizar' })).toHaveCount(0)
   expect(falla.falladas()).toBe(1)
   expect(await solicitudesE2E(id)).toEqual([])
 })

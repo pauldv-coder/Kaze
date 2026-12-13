@@ -127,10 +127,11 @@ describe('leerEnvio: lo que ve el usuario tras `cola.exclusivo(rev => enviarARev
       error: 'Alguien más actualizó este proceso: no se envió As-Is v1 a revisión. Vuelve a intentarlo.' })
   })
   it('abierta, aprobada y sin_version: el servidor ya cambió; se ve su estado actual', () => {
-    expect(leer({ ok: false, error: 'abierta' })).toEqual({ ok: false, recargar: true, error: 'As-Is v1 ya está en revisión: ves su estado actual.' })
-    expect(leer({ ok: false, error: 'aprobada' })).toEqual({ ok: false, recargar: true, error: 'As-Is v1 ya está aprobada: ves su estado actual.' })
-    expect(leer({ ok: false, error: 'sin_version' })).toEqual({ ok: false, recargar: true,
-      error: 'No se envió As-Is v1 a revisión: la versión ya no existe. Ves el estado actual.' })
+    // «Ves el estado actual» ya no se dice aquí: lo completa el editor con `textoTrasRecarga`, según la recarga lo haya traído (8.2).
+    expect(leer({ ok: false, error: 'abierta' })).toEqual({ ok: false, recargar: true, conEstado: true, error: 'As-Is v1 ya está en revisión.' })
+    expect(leer({ ok: false, error: 'aprobada' })).toEqual({ ok: false, recargar: true, conEstado: true, error: 'As-Is v1 ya está aprobada.' })
+    expect(leer({ ok: false, error: 'sin_version' })).toEqual({ ok: false, recargar: true, conEstado: true,
+      error: 'No se envió As-Is v1 a revisión: la versión ya no existe.' })
   })
   it('no_existe no recarga; invalido sí (la copia de la pantalla puede ser vieja)', () => {
     expect(leer({ ok: false, error: 'no_existe' })).toEqual({ ok: false, recargar: false, error: 'No se envió As-Is v1 a revisión: ' + TEXTO_MOTIVO.no_existe + '.' })

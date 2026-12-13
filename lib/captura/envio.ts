@@ -103,8 +103,10 @@ export type RespuestaEnvio = ResultadoEnvio | { ok: false; error: string }
 export const ENVIANDO = 'Enviando a revisión…'
 
 /** `recargar`: traer lo del servidor, que pudo cambiar sin que la cola lo sepa. `dudoso`: no se sabe si se envió (la
- *  acción pudo correr y su respuesta no llegó): el aviso pide «Actualizar», y la pestaña lo ofrece junto al error. */
-export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true }
+ *  acción pudo correr y su respuesta no llegó): el aviso pide «Actualizar», y la pestaña lo ofrece junto al error.
+ *  `conEstado`: el texto promete que se ve lo vigente: el editor lo completa con `textoTrasRecarga` según la recarga
+ *  de después lo haya traído o no (Task 8.2). */
+export type EnvioLeido = { ok: true } | { ok: false; error: string; recargar: boolean; dudoso?: true; conEstado?: true }
 
 const noSeEnvio = (e: string) => 'No se envió ' + e + ' a revisión'
 
@@ -115,11 +117,11 @@ export const excepcionEnvio = (e: string): string => 'No pudimos confirmar si ' 
 
 /** Cada código de `enviarARevision` (lib/data/aprobaciones.ts, `ErrorEnvio`). Un Record: si la capa de datos suma
  *  uno, esto no compila hasta darle su texto. `e`: «As-Is v1»… */
-const ERROR_ENVIO: Record<ErrorEnvio, (e: string) => { error: string; recargar: boolean }> = {
+const ERROR_ENVIO: Record<ErrorEnvio, (e: string) => { error: string; recargar: boolean; conEstado?: true }> = {
   rev: e => ({ error: 'Alguien más actualizó este proceso: no se envió ' + e + ' a revisión. Vuelve a intentarlo.', recargar: true }),
-  abierta: e => ({ error: e + ' ya está en revisión: ves su estado actual.', recargar: true }),
-  aprobada: e => ({ error: e + ' ya está aprobada: ves su estado actual.', recargar: true }),
-  sin_version: e => ({ error: noSeEnvio(e) + ': la versión ya no existe. Ves el estado actual.', recargar: true }),
+  abierta: e => ({ error: e + ' ya está en revisión.', recargar: true, conEstado: true }),
+  aprobada: e => ({ error: e + ' ya está aprobada.', recargar: true, conEstado: true }),
+  sin_version: e => ({ error: noSeEnvio(e) + ': la versión ya no existe.', recargar: true, conEstado: true }),
   no_existe: e => ({ error: noSeEnvio(e) + ': ' + TEXTO_MOTIVO.no_existe + '.', recargar: false }),
   // Una persona de la selección que no está en el documento guardado: la copia de la pantalla puede ser vieja.
   invalido: e => ({ error: noSeEnvio(e) + ': ' + TEXTO_MOTIVO.respuesta + '.', recargar: true }),
