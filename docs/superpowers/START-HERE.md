@@ -18,7 +18,7 @@
   una cookie `httpOnly` firmada (HMAC) por solicitud y persona.
 - Se agrega `@playwright/test`: los escenarios de `ESCENARIOS.md` se automatizan en `e2e/`.
 
-**Estado de las fases (§3 del plan), a 2026-12-02:**
+**Estado de las fases (§3 del plan), a 2026-12-12:**
 
 | Fase | Tareas | Estado |
 |---|---|---|
@@ -29,8 +29,8 @@
 | F4 Editor | 4.1–4.13 (+4.6b, 4.6c, 4.7a/b) | ✅ hasta `fb62e88` (+ el A\* de F5, adelantado) — **1063 tests de Captura** (1490 en total) + **292 e2e** (7 omitidos) |
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
-| F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 ✅** (`814db12`…`e86b7f5`, ronda de seguridad re-revisada); **7.4b ✅** (`abe44a1`…`8b9b369`: topes elegidos por el usuario 285 actividades / 30 decisiones / 40 eventos por versión → SVG de envío 1,79 MB; historial de cambios pedidos); **7.6b ✅** (`635f70e`…`1ad9cd9`: correos automáticos con Resend, tabla `aprobacion_correos`, migraciones `2026120…` nuevas — ver ledger). Falta **7.7, 7.8**. **Para ti antes de la 8.4:** verificar `ventosolutions.ca` en Resend, `RESEND_API_KEY` (Secret, solo Production) y `KAZE_URL` en Vercel; `KAZE_CORREO_BUZON` jamás en Vercel; copy nuevo de la 7.6b en `task-7.6b-report.md` |
-| F8 Cierre y despliegue | 8.1–8.4 | ⬜ |
+| F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 ✅** (`814db12`…`e86b7f5`, ronda de seguridad re-revisada); **7.4b ✅** (`abe44a1`…`8b9b369`: topes elegidos por el usuario 285 actividades / 30 decisiones / 40 eventos por versión → SVG de envío 1,79 MB; historial de cambios pedidos); **7.6b ✅** (`635f70e`…`1ad9cd9`: correos automáticos con Resend, tabla `aprobacion_correos`, migraciones `2026120…` nuevas — ver ledger). **7.6c ✅** (`ecc9f47`, `dd00712`: remitente `info@ventosolutions.ca`, `maxDuration = 60` en el editor y `/aprobar`); **7.7 ✅** (`6f14d59`, `93305ad`: e2e K y L, cada caso mapeado a una prueba, correos automáticos con el buzón); **7.8 ✅** (`6a8a968`…`336ed99`: revisión de seguridad adversarial + re-revisión; carries de 7.6/7.6b, `lock_timeout` 2 s en `aprobacion_enviar` y `crear_version_siguiente`, `nosniff` + CSP sin nonces, enlaces neutralizados en el correo de cambios, **Next 16.5.1**). ✅ **F7 cerrada 2026-12-12** — 1922 tests + 494 e2e (9 omitidos), bundle limpio |
+| F8 Cierre y despliegue | 8.1–8.4 | ⬜ siguiente: 8.1–8.3 (R3); la **8.4 (despliegue) con el usuario** |
 
 **Dónde va F2:**
 
@@ -127,11 +127,20 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   (`1b1aeac`…`c7bb605`): el reenvío conserva la etapa de visto bueno aunque su contacto ya no exista; lo que no se sabe se
   dice («no pudimos confirmar…»); `aprobacion_retirar` con `lock_timeout` 2 s (migración editada en su sitio + `alter
   function` en local). Ledger: decisiones, diferidos y copy en `task-7.1-report.md` y `task-7.2-7.4-report.md`.
-- **React #310 (Next 16.2.10), sin arreglar a propósito:** si algo revienta al pintar con una server action en vuelo, el
-  límite lo atrapa pero el `Router` de Next queda roto y el siguiente cambio de URL muestra «This page couldn't load» (en el
-  editor: un conflicto de guardado que trae un documento que rompe una pestaña, y luego cambiar de pestaña). Reproducido en
-  una app mínima: falla en 16.2.10 y 16.2.12, **no en 16.3.0+**. Detalle en la nota de la Task 4.13 del plan; lo fija tal cual
-  hoy la tercera prueba de `e2e/limites-error.spec.ts` (hay que invertirla al subir).
+- **F7 cerrada (2026-12-12):** 7.5–7.6 `/aprobar` (testigo de identidad y «¿No eres …?»; ahora lee hasta 16 cookies
+  `kz_aprobar` y, si valen varias, usa la que vence más tarde), 7.6b correos automáticos (Resend; «en Vercel» =
+  `VERCEL_ENV` production/preview, así que el buzón de prueba no se usa nunca allí; la vuelta de correos tras responder en
+  `/aprobar` tiene 45 s; un 409 de Resend por clave repetida con otro cuerpo ya no atasca el correo; el enfriamiento de
+  «Reenviar» se cuenta con el reloj de la base), 7.7 e2e K/L, 7.8 revisión de seguridad. **El comentario de quien pide
+  cambios llega al analista con los enlaces neutralizados y «Texto escrito por {nombre}; Kaze no revisa los enlaces que
+  contenga.»** (decisión del usuario, spec §6.8). La checklist de la 8.4 del plan está al día (7 migraciones, permisos del
+  reclamo de correos, Storage y comprobación tras el push de que las migraciones editadas en su sitio llegaron).
+- **Next 16.5.1 (7.8, decisión del usuario 2026-12-12):** 16.2.10 tenía 25 avisos publicados (dos altos: DoS con server
+  actions, y `/aprobar` es anónima). Subido `next` + `eslint-config-next`; `catchError`/`retry` estables; `images:
+  { unoptimized: true }`; test de versión mínima (`tests/data/dependencias.test.ts`). **El React #310 queda arreglado** (la
+  tercera prueba de `e2e/limites-error.spec.ts` está invertida). Cambió el protocolo de acciones: id desconocido → 409 y la
+  redirección de una acción → 200 con `x-action-redirect` (ajustado en `e2e/sesion-caducada.spec.ts`). **Afecta también al
+  Editor A3** (mismo `node_modules`): al retomarlo, `npm install` y sus pruebas.
 
 **Cómo se trabaja (lecciones de esta sesión, no redescubrir):**
 - **Rigor por nivel de riesgo** (§3b del plan): R1 completo con revisión adversarial y re-revisión si hubo Critical o
@@ -174,9 +183,11 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   guarda): en una versión aprobada puede cambiar después. ¿Guardarlos en la fotografía al enviar?
 - **Portada del Word (6.3):** hoy solo muestra las solicitudes **aprobadas**, como dice el plan; el prototipo también
   mostraba la solicitud abierta («Pendiente» / «Pidió cambios»). ¿Se recupera?
-- **¿Subir Next a ≥ 16.3?** Arregla el React #310 (ver «Dónde va F4»). Al subir: `unstable_catchError` → `catchError`,
-  `unstable_retry` → `retry`, e invertir la tercera prueba de `e2e/limites-error.spec.ts`. Afecta a toda la app (y a la otra
-  sesión): decisión del usuario.
+- ~~¿Subir Next a ≥ 16.3?~~ **Hecho en la 7.8: Next 16.5.1** (ver «F7 cerrada»).
+- **Pendientes menores de F7 (no bloquean; decidir si se quieren):** un `lock_timeout` (55P03) al enviar, crear la versión
+  siguiente o el To-Be sale con el error genérico de la acción en vez de «ocupado» (necesita copy); el neutralizado de
+  enlaces no toca una IPv4 suelta sin esquema (informativo); `npm audit` aún marca `source-map-js` (alto) y
+  `baseline-browser-mapping` (moderado), solo de compilación; el reenvío forzado espera ~52–60 s tras el envío anterior.
 - Accesibilidad que quedó fuera de F4 (no bloquea): a 400 px «Sin conexión · N cambios en cola» es solo un punto ámbar; el
   motivo de un tope no lo ve quien navega con teclado sin lector (está en `title` y en texto para lector: haría falta una pista
   visible, cambio de diseño); los campos con `maxLength` fuera de `Entrada` (textarea de «Pegar lista», nueva pregunta,
@@ -708,10 +719,11 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F6 y la 7.1–7.6b están cerradas
-(HEAD esperado: el commit que deja este prompt, o posterior). Siguiente: 7.7 (R2: e2e de aprobación K y
-L, incluye los correos automáticos con el buzón de prueba `KAZE_CORREO_BUZON`), 7.8 (revisión de
-seguridad de F7: lleva los «carry» N1–N4 de la 7.6b y N1/N2 de la 7.6 que están en el ledger), 8.1–8.3.
+ejecución con superpowers:subagent-driven-development. F0–F7 están cerradas (HEAD esperado: el
+commit que deja este prompt, o posterior; Next ya es 16.5.1). Siguiente: 8.1–8.3 (R3), y luego la
+revisión final de toda la rama (references/final-review.md del skill). OJO 8.1/8.2: NADA de
+`npm run db:reset` (la base local es compartida) y `scripts/seed.ts` no se puede re-ejecutar sobre una
+base ya sembrada: el proceso de ejemplo se inserta de forma idempotente (ruling en el ledger).
 Re-extrae los encargos con el script task-brief (el plan cambió). Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
