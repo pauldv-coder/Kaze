@@ -13,6 +13,13 @@ test('A1 · la lista y el ítem activo', async ({ page }) => {
     await expect(page.getByRole('link', { name: 'Captura de procesos' })).toHaveClass(/font-semibold/)
   }
   await expect(page.getByRole('heading', { name: 'Captura de procesos' })).toBeVisible()
+  // El proceso de ejemplo que siembra scripts/seed.ts (solo local, A3-014): su fila lleva el código del
+  // documento, el cliente, el proyecto A3 y el estado de su única versión.
+  const fila = page.getByRole('row', { name: /Conciliación bancaria mensual/ })
+  await expect(fila).toContainText('PR-CON-01')
+  await expect(fila).toContainText('Despacho Andrade & Vega')
+  await expect(fila).toContainText('A3-014')
+  await expect(fila).toContainText('Borrador')
   // A 400 px nada desborda a lo ancho: la tabla scrollea dentro de su propio contenedor.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
