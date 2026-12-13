@@ -30,7 +30,7 @@
 | F5 Diagrama | 5.1–5.3 | ✅ `2d63da5`…`edeedea` — **1111 tests de Captura** (1538 en total) + **324 e2e** (7 omitidos) |
 | F6 Documento y Storage | 6.1–6.3 | ✅ `928b0c7`…`b9500a9` (6.1 R1 con dos rondas; 6.2+6.3 con su ronda de arreglos `6f1b72a`…`b9500a9`) — **1588 tests** (1136 de Captura) + **374 e2e** (7 omitidos) |
 | F7 Aprobación | 7.1–7.8 (+7.4b, 7.6b) | 🔄 **7.1–7.4 ✅** (`3645052`…`c7bb605`); **7.5 + 7.6 ✅** (`814db12`…`e86b7f5`, ronda de seguridad re-revisada); **7.4b ✅** (`abe44a1`…`8b9b369`: topes elegidos por el usuario 285 actividades / 30 decisiones / 40 eventos por versión → SVG de envío 1,79 MB; historial de cambios pedidos); **7.6b ✅** (`635f70e`…`1ad9cd9`: correos automáticos con Resend, tabla `aprobacion_correos`, migraciones `2026120…` nuevas — ver ledger). **7.6c ✅** (`ecc9f47`, `dd00712`: remitente `info@ventosolutions.ca`, `maxDuration = 60` en el editor y `/aprobar`); **7.7 ✅** (`6f14d59`, `93305ad`: e2e K y L, cada caso mapeado a una prueba, correos automáticos con el buzón); **7.8 ✅** (`6a8a968`…`336ed99`: revisión de seguridad adversarial + re-revisión; carries de 7.6/7.6b, `lock_timeout` 2 s en `aprobacion_enviar` y `crear_version_siguiente`, `nosniff` + CSP sin nonces, enlaces neutralizados en el correo de cambios, **Next 16.5.1**). ✅ **F7 cerrada 2026-12-12** — 1922 tests + 494 e2e (9 omitidos), bundle limpio |
-| F8 Cierre y despliegue | 8.1–8.4 | ⬜ siguiente: 8.1–8.3 (R3); la **8.4 (despliegue) con el usuario** |
+| F8 Cierre y despliegue | 8.1–8.4 | 🔄 **8.1–8.3 ✅** (`b292960`…`56554d3`: proceso de ejemplo en el seed, idempotente y **solo local** (`scripts/seed-proceso.ts`); verificación completa: 1923 tests ×3 en verde, 498 e2e (9 omitidos), #418 de «hace N s» arreglado, tiempos de 1 s medidos en CPU sin subir límites, textos tras un fallo al enviar; documentación en AGENTS.md/DEPLOY.md). **Falta:** la revisión final de integración de toda la rama (paso 4 de la 8.2, la hace el controlador) y la **8.4 (despliegue) con el usuario** |
 
 **Dónde va F2:**
 
@@ -188,6 +188,14 @@ se dividió en dos (nota al principio de la Task 4.7 del plan):
   siguiente o el To-Be sale con el error genérico de la acción en vez de «ocupado» (necesita copy); el neutralizado de
   enlaces no toca una IPv4 suelta sin esquema (informativo); `npm audit` aún marca `source-map-js` (alto) y
   `baseline-browser-mapping` (moderado), solo de compilación; el reenvío forzado espera ~52–60 s tras el envío anterior.
+- **Visto en el recorrido de la 8.2** (capturas en `.superpowers/sdd/2026-09-24-kaze-captura-procesos/capturas-8.2/`): el
+  diagrama abre con el borde izquierdo algo recortado. Sin errores en consola.
+- **Conocidos para después de F8 (no bloquean):** limpieza de huérfanos de Storage; menú móvil; importar .bpmn; IA;
+  `seed-captura.ts` solo si se pide el ejemplo en producción (hoy `sembrarProcesoEjemplo` se niega fuera de local).
+- **Para la 8.4 (contigo):** Vercel ya tiene `RESEND_API_KEY`, `KAZE_URL` y `KAZE_APROBAR_SECRETO` (Production);
+  `KAZE_CORREO_BUZON` nunca. Antes del `db push`: las comprobaciones de Storage de más abajo y la checklist de la Task 8.4
+  del plan (7 migraciones de Captura, permisos, y tras el push comparar `proconfig`/md5 de las funciones editadas en su
+  sitio). El push a `main` despliega **toda** la app con **Next 16.5.1** y arrastra también los commits del Editor A3.
 - Accesibilidad que quedó fuera de F4 (no bloquea): a 400 px «Sin conexión · N cambios en cola» es solo un punto ámbar; el
   motivo de un tope no lo ve quien navega con teclado sin lector (está en `title` y en texto para lector: haría falta una pista
   visible, cambio de diseño); los campos con `maxLength` fuera de `Entrada` (textarea de «Pegar lista», nueva pregunta,
@@ -719,11 +727,12 @@ git status (rama main, origin github.com/pauldv-coder/Kaze).
 
 El plan docs/superpowers/plans/2026-09-24-kaze-captura-procesos.md (spec
 docs/superpowers/specs/2026-09-24-kaze-captura-procesos-design.md) está APROBADO y en
-ejecución con superpowers:subagent-driven-development. F0–F7 están cerradas (HEAD esperado: el
-commit que deja este prompt, o posterior; Next ya es 16.5.1). Siguiente: 8.1–8.3 (R3), y luego la
-revisión final de toda la rama (references/final-review.md del skill). OJO 8.1/8.2: NADA de
-`npm run db:reset` (la base local es compartida) y `scripts/seed.ts` no se puede re-ejecutar sobre una
-base ya sembrada: el proceso de ejemplo se inserta de forma idempotente (ruling en el ledger).
+ejecución con superpowers:subagent-driven-development. F0–F7 y la 8.1–8.3 están cerradas (HEAD
+esperado: el commit que deja este prompt, o posterior; Next ya es 16.5.1). Siguiente: la revisión final
+de integración de toda la rama (paso 4 de la 8.2; references/final-review.md del skill, con el ruling
+del ledger: revisión de integración en opus sobre las costuras entre fases + triage de los diferidos del
+ledger en «antes de la 8.4» / «después»; UNA ronda de arreglos y UNA re-revisión). Luego, la 8.4 conmigo.
+NADA de `npm run db:reset` (la base local es compartida) ni `npm run seed` sobre la base ya sembrada.
 Re-extrae los encargos con el script task-brief (el plan cambió). Mira en el ledger los
 «carry» y diferidos (p. ej. KAZE_URL para la 8.3). Medida: un bloque R1 gasta ~70 % del límite de
 5 horas; cuando el límite corta a un subagente, se reanuda con SendMessage tras el reinicio.
