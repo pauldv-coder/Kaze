@@ -12,6 +12,7 @@ import { mismoJson } from '@/lib/captura/json'
 import { fusionarTrasBloqueo } from '@/lib/captura/editor'
 import { revisarDecision } from '@/lib/captura/secuencia'
 import { documentoParaGuardar } from '@/lib/data/procesos'
+import { medirMs } from './_tiempo'
 
 /* Spec §5.3 (Task 4.6c): todo lo que consume el documento es lineal. Cada documento del corpus hostil
    (dentro de los topes) pasa por cada consumidor en menos de 1 s: el mejor de dos intentos (el trabajo
@@ -28,11 +29,7 @@ const TOPE_MS_DE: Record<string, number> = {
   'todo al tope, con textos de 50 000 en 10 actividades': 3000,
 }
 
-function medir(f: () => unknown): number {
-  let ms = Infinity
-  for (let i = 0; i < 2; i++) { const t0 = performance.now(); f(); ms = Math.min(ms, performance.now() - t0) }
-  return ms
-}
+const medir = (f: () => unknown): number => medirMs(f)  // CPU del proceso, mejor de dos (ver _tiempo.ts)
 
 describe('corpus hostil: cada consumidor en menos de 1 s (3 s el «todo al tope», spec §5.3)', () => {
   it('los límites especiales son de documentos que existen en el corpus', () => {

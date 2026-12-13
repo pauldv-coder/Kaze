@@ -5,6 +5,7 @@ import * as M from '@/lib/captura/modelo'
 import { revisarDiagrama } from '@/lib/captura/bpmn/validar'
 import { procesoHostil, procesoRealista, type CantidadesHostiles } from './_procesos-grandes'
 import { leerDocumento, TOPES } from '@/lib/captura/documento'
+import { medirMs } from './_tiempo'
 
 /* El tiempo del diagrama está acotado por el algoritmo (spec §5.3, Task 4.6c). Los procesos realistas de
    las medidas de la ronda 3 dan EXACTAMENTE el mismo XML que antes de acotar el enrutado (huellas tomadas
@@ -20,10 +21,9 @@ const ANTES: [number, string][] = [
 describe('procesos realistas grandes', () => {
   it.each(ANTES)('%i actividades: mismo XML que antes, sin agotar el presupuesto y en menos de 1 s', (n, esperada) => {
     const d = procesoRealista(n)
-    const t0 = performance.now()
-    const g = generarBPMN(d, d.versiones.asis)
-    const r = revisarDiagrama(d, d.versiones.asis, g)
-    const ms = performance.now() - t0
+    let g!: ReturnType<typeof generarBPMN>
+    let r!: ReturnType<typeof revisarDiagrama>
+    const ms = medirMs(() => { g = generarBPMN(d, d.versiones.asis); r = revisarDiagrama(d, d.versiones.asis, g) }, 1)
     console.log('[tiempo] realista ' + n + ': ' + Math.round(ms) + ' ms')
     expect(huella(g.xml)).toBe(esperada)
     expect(r.errores).toEqual([])
@@ -36,10 +36,9 @@ describe('el enrutado tiene un presupuesto de trabajo determinista por generaci�
   const hostil = () => procesoHostil({ actividades: 300, eventosPorActividad: 5, decisiones: 150, salidasPorDecision: 5, roles: 100 })
   it('un proceso hostil genera en menos de 1 s, siempre igual, y lo que no se pudo esquivar queda marcado', () => {
     const d = hostil()
-    const t0 = performance.now()
-    const g = generarBPMN(d, d.versiones.asis)
-    const r = revisarDiagrama(d, d.versiones.asis, g)
-    const ms = performance.now() - t0
+    let g!: ReturnType<typeof generarBPMN>
+    let r!: ReturnType<typeof revisarDiagrama>
+    const ms = medirMs(() => { g = generarBPMN(d, d.versiones.asis); r = revisarDiagrama(d, d.versiones.asis, g) }, 1)
     console.log('[tiempo] hostil 300×5, 150 decisiones de 5 salidas, 100 roles: ' + Math.round(ms) + ' ms')
     expect(ms).toBeLessThan(TOPE_MS)
     expect(g.avisos.map(a => a.texto).join(' ')).toMatch(/sin esquivar/)
@@ -86,12 +85,7 @@ describe('el documento más hostil dentro de los topes genera el diagrama en men
     const d = procesoHostil(c)
     expect(leerDocumento(d).descartes).toEqual([])          // está dentro de los topes
     // El trabajo es determinista; el reloj no (GC, otra carga en la máquina): el mejor de dos intentos.
-    let ms = Infinity
-    for (let i = 0; i < 2; i++) {
-      const t0 = performance.now()
-      revisarDiagrama(d, d.versiones.asis, generarBPMN(d, d.versiones.asis))
-      ms = Math.min(ms, performance.now() - t0)
-    }
+    const ms = medirMs(() => revisarDiagrama(d, d.versiones.asis, generarBPMN(d, d.versiones.asis)))
     console.log('[tiempo] al tope · ' + _ + ': ' + Math.round(ms) + ' ms')
     expect(ms).toBeLessThan(TOPE_MS)
   }, 120_000)

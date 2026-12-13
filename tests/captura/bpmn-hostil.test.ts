@@ -7,6 +7,7 @@ import { procesoRealista } from './_procesos-grandes'
 import { TAREAS_ESPECIALES } from '@/lib/captura/leer'
 import { documentoDesdePrototipo } from '@/lib/captura/importar'
 import type { ProcesoDoc, Version } from '@/lib/captura/tipos'
+import { medirMs } from './_tiempo'
 import { semillaPrototipo } from './_fixtures'
 
 /* generarBPMN con entradas hostiles que NO pasaron por leerDocumento (revisión adversarial de la 4.6c,
@@ -17,9 +18,8 @@ const semilla = (): ProcesoDoc => documentoDesdePrototipo(semillaPrototipo(), {}
 const TOPE_MS = 500
 /** Genera y mide; devuelve el XML. */
 function generarMedido(d: ProcesoDoc, m: Version, ajustes?: AjustesDiagrama, nombre = ''): string {
-  const t0 = performance.now()
-  const g = generarBPMN(d, m, ajustes === undefined ? {} : { ajustes })
-  const ms = performance.now() - t0
+  let g!: ReturnType<typeof generarBPMN>
+  const ms = medirMs(() => { g = generarBPMN(d, m, ajustes === undefined ? {} : { ajustes }) }, 1)
   console.log('[tiempo] generarBPMN ' + nombre + ': ' + Math.round(ms) + ' ms')
   expect(ms, nombre + ': ' + Math.round(ms) + ' ms').toBeLessThan(TOPE_MS)
   expect(g.xml, nombre).not.toBeNull()
@@ -104,23 +104,24 @@ describe('C2 · números enormes en los ajustes no bloquean ni matan el proceso'
 
 describe('crearRuteador: el índice de celdas tiene tope', () => {
   it('obstáculos gigantes o en 1e300 no cuelgan ni agotan la memoria', () => {
-    const t0 = performance.now()
-    const r = crearRuteador({
-      obstaculos: [{ x: 1e300, y: 0, w: 10, h: 10, id: 'a' }, { x: 0, y: 0, w: 1e9, h: 1e9, id: 'b' }, { x: -1e300, y: -1e300, w: 1e300, h: 1e300, id: 'c' },
-        { x: NaN, y: 0, w: 10, h: 10, id: 'd' }],
-      canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 },
-    })
-    expect(performance.now() - t0).toBeLessThan(TOPE_MS)
+    let r!: ReturnType<typeof crearRuteador>
+    const ms = medirMs(() => {
+      r = crearRuteador({
+        obstaculos: [{ x: 1e300, y: 0, w: 10, h: 10, id: 'a' }, { x: 0, y: 0, w: 1e9, h: 1e9, id: 'b' }, { x: -1e300, y: -1e300, w: 1e300, h: 1e300, id: 'c' },
+          { x: NaN, y: 0, w: 10, h: 10, id: 'd' }],
+        canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 },
+      })
+    }, 1)
+    expect(ms).toBeLessThan(TOPE_MS)
     expect(typeof r.dentro(100, 100)).toBe('boolean')
   })
 })
 
 describe('crearRuteador: un obstáculo con NaN no desactiva el tope de celdas', () => {
   it('NaN primero y después obstáculos que llenan el rango entero de la llave', () => {
-    const t0 = performance.now()
     const enormes = Array.from({ length: 20 }, (_, i) => ({ x: -2e5, y: -2e5, w: 4e5, h: 4e5, id: 'g' + i }))
-    crearRuteador({ obstaculos: [{ x: NaN, y: NaN, w: 10, h: 10, id: 'nan' }, ...enormes], canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 } })
-    expect(performance.now() - t0).toBeLessThan(TOPE_MS)
+    const ms = medirMs(() => { crearRuteador({ obstaculos: [{ x: NaN, y: NaN, w: 10, h: 10, id: 'nan' }, ...enormes], canales: {}, area: { x1: 0, y1: 0, x2: 2000, y2: 1000 } }) }, 1)
+    expect(ms).toBeLessThan(TOPE_MS)
   })
 })
 
@@ -149,8 +150,7 @@ describe('N1 · revisarDiagrama con rutas guardadas enormes (sin pasar por leerD
       rutas[id] = { firma: fr(geo.final[c.src]) + '|' + fr(geo.final[c.tgt]), puntos: Array.from({ length: 1000 }, (_, i): [number, number] => [i % 2 ? 99_000 : -99_000, i % 2 ? -99_000 : 99_000]) }
     })
     const g = generarBPMN(d, d.versiones.asis, { ajustes: { rutas } })
-    let ms = Infinity
-    for (let i = 0; i < 2; i++) { const t0 = performance.now(); revisarDiagrama(d, d.versiones.asis, g); ms = Math.min(ms, performance.now() - t0) }
+    const ms = medirMs(() => revisarDiagrama(d, d.versiones.asis, g))
     console.log('[tiempo] N1 revisarDiagrama: ' + Math.round(ms) + ' ms')
     expect(ms).toBeLessThan(TOPE_MS)
   }, 120_000)
