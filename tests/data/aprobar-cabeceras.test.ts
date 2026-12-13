@@ -60,4 +60,9 @@ describe('cabeceras de /aprobar', () => {
   it('se conserva el tope de 4 MB de las server actions (el envío a revisión lleva el SVG)', () => {
     expect(nextConfig.experimental?.serverActions?.bodySizeLimit).toBe('4mb')
   })
+
+  // Task 7.8 (7.8-I1): nada usa next/image; sin el optimizador, /_next/image no procesa nada.
+  it('el optimizador de imágenes está apagado', () => {
+    expect(nextConfig.images?.unoptimized).toBe(true)
+  })
 })

@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Nada usa next/image: sin el optimizador, /_next/image no procesa nada (una superficie menos; revisión de seguridad
+  // de la 7.8, 7.8-I1). Lo fija tests/data/aprobar-cabeceras.test.ts.
+  images: { unoptimized: true },
   experimental: {
     // Un proceso grande (reference/captura/ejemplos/grande.json) y el envío a revisión, que lleva el
     // SVG del diagrama (≤ 2 MB), pasan del 1 MB por defecto. Vercel corta en 4,5 MB.

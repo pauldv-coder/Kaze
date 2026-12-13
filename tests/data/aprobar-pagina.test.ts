@@ -318,7 +318,7 @@ describe('fix round 1: el formulario del código, «¿No eres…?», todas las c
   })
 
   it('error.tsx de la ruta: copy para quien aprueba (reintentar o avisar a quien envió el enlace), no la del equipo', () => {
-    const h = renderToStaticMarkup(AprobarError({ error: new Error('boom'), unstable_retry: () => {} }))
+    const h = renderToStaticMarkup(AprobarError({ error: new Error('boom'), retry: () => {} }))
     const t = texto(h)
     expect(t).toContain('No se pudo cargar esta solicitud.')
     expect(t).toContain('Vuelve a intentarlo en unos minutos. Si sigue sin cargar, avisa a quien te envió el enlace.')

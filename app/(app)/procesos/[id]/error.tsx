@@ -9,11 +9,11 @@
 
    Sin el mensaje del error: en producción, el del servidor llega cambiado por uno genérico en inglés, y
    el del cliente puede traer texto técnico (copy del sistema de diseño: «sin culpar ni mostrar texto
-   técnico»). `unstable_retry` vuelve a pedir la página al servidor (node_modules/next/dist/docs/01-app/
-   03-api-reference/03-file-conventions/error.md). */
+   técnico»). `retry` (estable desde Next 16.3; antes `unstable_retry`) vuelve a pedir la página al servidor
+   (node_modules/next/dist/docs/app/api-reference/file-conventions/error.md). */
 import Link from 'next/link'
 
-export default function ErrorProceso({ unstable_retry }: { error: Error & { digest?: string }; unstable_retry: () => void }) {
+export default function ErrorProceso({ retry }: { error: Error & { digest?: string }; retry: () => void }) {
   return (
     <div className="grid min-h-full place-items-center px-7">
       <div className="max-w-md text-center" role="alert">
@@ -22,7 +22,7 @@ export default function ErrorProceso({ unstable_retry }: { error: Error & { dige
           Algo en sus datos no se pudo mostrar. Reintenta; si persiste, avisa al equipo.
         </p>
         <div className="mt-4 flex justify-center gap-2">
-          <button onClick={() => unstable_retry()}
+          <button onClick={() => retry()}
             className="rounded-md border border-borde px-3 py-2 text-sm font-semibold hover:bg-panel">
             Reintentar
           </button>
