@@ -157,23 +157,29 @@ test.describe('peticiones sin sesión', () => {
     expect(new URL(r.headers().location, baseURL).pathname).toBe('/login')
   })
 
+  // Desde Next 16.5 (Task 7.8, 7.8-I1) un id desconocido con cuerpo de acción (texto o multipart) responde 409
+  // «Server Action unavailable.» con `x-nextjs-action-not-found: 1`; el urlencoded sigue en el 404. Con 16.2.10 eran
+  // los tres 404. Lo que se fija es lo mismo: nunca un 200 y nunca la página protegida.
   test('(b) un id de acción inventado no pinta la página protegida', async ({ request, baseURL }) => {
     for (const ruta of ['/procesos', '/admin', '/cuenta/contrasena', '/proyectos']) {
-      for (const [tipo, cuerpo] of [
-        ['text/plain;charset=UTF-8', '[]'],
-        ['multipart/form-data; boundary=----x', '------x--\r\n'],
-        ['application/x-www-form-urlencoded', 'a=1'],
+      for (const [tipo, cuerpo, estado] of [
+        ['text/plain;charset=UTF-8', '[]', 409],
+        ['multipart/form-data; boundary=----x', '------x--\r\n', 409],
+        ['application/x-www-form-urlencoded', 'a=1', 404],
       ] as const) {
         const r = await request.post(ruta, {
           headers: { 'next-action': INVENTADO, 'content-type': tipo, origin: baseURL! }, data: cuerpo, maxRedirects: 0,
         })
         const texto = await r.text()
-        expect(r.status(), `${ruta} ${tipo}`).toBe(404)
+        expect(r.status(), `${ruta} ${tipo}`).toBe(estado)
+        if (estado === 409) expect(r.headers()['x-nextjs-action-not-found'], `${ruta} ${tipo}`).toBe('1')
         expect(texto, `${ruta} ${tipo}`).not.toMatch(PROTEGIDO)
       }
     }
   })
 
+  // Desde Next 16.5 (Task 7.8, 7.8-I1) la redirección de una acción por fetch responde 200 (no 303): la manda
+  // `x-action-redirect` y el cuerpo puede traer ya el RSC del destino (aquí /login, pública).
   test('(b) una acción real sin sesión responde con redirección de acción a /login, sin la página', async ({ request, baseURL }) => {
     const eliminar = idDe('eliminarProcesoAction')
     const guardar = idDe('guardarProcesoAction')
@@ -186,7 +192,7 @@ test.describe('peticiones sin sesión', () => {
         headers: { 'next-action': accion, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component', origin: baseURL! },
         data: JSON.stringify(args), maxRedirects: 0,
       })
-      expect(r.status(), ruta).toBe(303)
+      expect(r.status(), ruta).toBe(200)
       expect(r.headers()['x-action-redirect'] ?? '', ruta).toMatch(/^\/login(;|$)/)
       expect(await r.text(), ruta).not.toMatch(PROTEGIDO)
     }
